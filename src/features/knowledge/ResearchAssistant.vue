@@ -1,45 +1,129 @@
 <script setup lang="ts">
-import { ref, shallowRef } from 'vue'
-import { askPreset, openPreset, presetName } from '../../application/researchPreset'
-import { paperWorks, type PaperAnswer } from '../../domain/paperQA'
-const shelf = openPreset()
-const works = paperWorks(shelf)
-const question = ref('')
-const answer = shallowRef<PaperAnswer>()
-function ask() {
-  if (!question.value.trim()) return
-  answer.value = askPreset(shelf, { question: question.value, previous: answer.value?.scope })
-  question.value = ''
+import { computed } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
+import { useSession } from '../../application/session'
+import { openPreset, presetName } from '../../application/researchPreset'
+import { usePapers } from './usePapers'
+import ResearchRoom from './ResearchRoom.vue'
+const session = useSession(),
+  route = useRoute(),
+  router = useRouter()
+const libraries = computed(
+  () =>
+    session.data?.knowledge.libraries.filter(
+      (l) => l.research && l.level >= 5 && l.state === '使用中',
+    ) || [],
+)
+const library = computed(() => libraries.value.find((l) => l.id === route.query.library))
+const preset = !('library' in route.query) ? openPreset() : undefined
+const { shelf, error, load } = usePapers({
+  get library() {
+    return library.value
+  },
+})
+function switchLibrary(e: Event) {
+  const id = (e.target as HTMLSelectElement).value
+  router.push({ path: '/knowledge/assistant', query: id ? { library: id } : {} })
 }
 </script>
 <template>
-  <section class="view stack">
-    <RouterLink to="/knowledge">返回知识库</RouterLink>
-    <h1>科研智能助手</h1>
-    <p>
-      {{ presetName }} · {{ works.length }} 项研究 · {{ shelf.editions.length }} 份材料 · 本地核验
-    </p>
-    <form class="fields" @submit.prevent="ask">
-      <input
-        class="field"
-        aria-label="科研问题"
-        maxlength="500"
-        v-model="question"
-        placeholder="输入你的论文问题"
-      /><button class="action solid" :disabled="!question.trim()">发送</button>
-    </form>
-    <article v-if="answer" class="stack">
-      <strong>{{ answer.summary }}</strong>
-      <p v-for="n in answer.notice" :key="n">{{ n }}</p>
-      <a
-        v-for="f in answer.facts"
-        :key="f.id"
-        :href="f.source.path"
-        target="_blank"
-        rel="noreferrer"
-        >{{ f.label }} · 第 {{ f.source.page }} 页 · {{ f.text }}</a
+  <section class="kb assistant">
+    <header>
+      <RouterLink to="/knowledge">知识库</RouterLink><span>/</span>
+      <h1>科研智能助手</h1>
+      <select
+        v-if="libraries.length"
+        :value="library?.id || ''"
+        aria-label="选择科研知识库"
+        @change="switchLibrary"
       >
-    </article>
-    <RouterLink to="/knowledge/research">科研案例与错引测试</RouterLink>
+        <option value="">{{ presetName }}</option>
+        <option v-for="l in libraries" :key="l.id" :value="l.id">{{ l.name }}</option>
+      </select>
+      <RouterLink class="action push" to="/knowledge/research">案例与错引测试</RouterLink>
+    </header>
+    <ResearchRoom v-if="preset" :shelf="preset" />
+    <ResearchRoom
+      v-else-if="library && shelf"
+      :library="library"
+      :shelf="shelf"
+      :key="[library.id, library.revision, session.data?.knowledge.accessRevision].join('/')"
+    />
+    <div class="unavailable" v-else>
+      <p>
+        {{
+          !library
+            ? '当前身份无权使用该科研库，或知识库已不可用。'
+            : error || '正在核对可用论文与权限…'
+        }}
+      </p>
+      <button v-if="error" class="action" @click="load">重试</button>
+      <RouterLink class="action" to="/knowledge/assistant">回到公开示范库</RouterLink>
+    </div>
   </section>
 </template>
+<style scoped>
+.assistant {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  container-type: inline-size;
+  container-name: assistant;
+}
+header {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 62px;
+  padding: 12px 22px;
+  border-bottom: 1px solid var(--line);
+  flex-wrap: wrap;
+}
+header h1 {
+  font-size: 16px;
+  line-height: 22px;
+}
+header > a:first-child {
+  color: var(--secondary);
+}
+header > a:first-child:hover {
+  color: var(--kb-accent);
+}
+header span {
+  color: var(--zinc-300);
+}
+select {
+  max-width: 240px;
+  background: var(--soft);
+  border: 0;
+  padding: 6px;
+  border-radius: 8px;
+  font-size: 13px;
+}
+.unavailable {
+  text-align: center;
+  margin: auto;
+  line-height: 3;
+}
+@container (max-width:620px) {
+  header {
+    padding: 8px 10px;
+    gap: 6px;
+    min-height: 50px;
+  }
+  header h1 {
+    font-size: 14px;
+  }
+  header a {
+    font-size: 12px;
+  }
+  .action {
+    padding: 4px 6px;
+    min-height: 28px;
+  }
+  select {
+    order: 3;
+    max-width: 100%;
+  }
+}
+</style>

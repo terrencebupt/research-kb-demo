@@ -120,6 +120,11 @@ async function ask() {
         <RouterLink class="action" :to="'/knowledge/' + library.id + '/evaluation'"
           >评测中心</RouterLink
         ><button class="action" @click="clear"><Plus :size="14" />新会话</button>
+        <RouterLink
+          class="action"
+          :to="{ path: '/knowledge/assistant', query: { library: library.id } }"
+          >对话工作区</RouterLink
+        >
         <button
           v-if="assistant || ['a', 'b', 'editor'].includes(s.role)"
           class="action"

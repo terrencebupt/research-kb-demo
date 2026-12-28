@@ -3,7 +3,7 @@ import { useSession } from '../../application/session'
 import { readPaperShelf } from '../../application/service'
 import { published } from '../../domain/documents'
 import { effective, type LibraryView } from '../../domain/knowledge'
-export function usePapers(props: { library: LibraryView }) {
+export function usePapers(props: { library?: LibraryView }) {
   const s = useSession()
   const shelf = shallowRef<Awaited<ReturnType<typeof readPaperShelf>>>()
   const error = ref(''),
@@ -12,7 +12,7 @@ export function usePapers(props: { library: LibraryView }) {
     const ticket = ++generation
     shelf.value = undefined
     error.value = ''
-    if (!s.data || !props.library.research) return
+    if (!s.data || !props.library?.research) return
     try {
       const data = await readPaperShelf(s.data.context, props.library.id)
       if (ticket === generation) shelf.value = data
@@ -24,13 +24,13 @@ export function usePapers(props: { library: LibraryView }) {
   watch(
     () =>
       [
-        props.library.id,
-        props.library.research,
-        props.library.revision,
+        props.library?.id,
+        props.library?.research,
+        props.library?.revision,
         s.role,
         s.data?.knowledge.accessRevision,
         s.data?.context.session,
-        props.library.items
+        props.library?.items
           .map((i) => {
             const v = published(i)
             return [i.id, i.access, i.published, v && effective(v)].join('-')

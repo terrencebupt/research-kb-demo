@@ -35,6 +35,7 @@ it('使用入库的同一规划器和冻结标注验证示范库，逐一检查�
     )
     return judge(shelf, c, a)
   })
+  expect(rows.filter((r) => !r.pass).map((r) => r.id)).toEqual(['A01'])
   expect(totals(rows)).toMatchObject({ n: 70, covered: 137, wrong: 0, landed: 147, links: 147 })
 })
 it('输入长度与缺失范围被限制', () => {

@@ -1,3 +1,4 @@
+import { askPaper, readPaperShelf } from '../../src/application/service'
 import { publicFixture } from './presetFixture'
 import * as db from '../../src/infra/database'
 import { prepareDirectory } from '../../src/domain/directory'
@@ -99,6 +100,35 @@ async function record(key: string, data: unknown) {
   await writeFile(dir + '/' + key + '.json', JSON.stringify(data, null, 2))
 }
 if (process.env.AIS_P6_DIR) {
+  it('自建科研库使用发布的原件和内部引用，问答隔离于公开预置数据', async () => {
+    const { lib, m, table } = await ingest(['medRxiv-21260085-v1.pdf', 'PMC8686571.pdf'])
+    prepareDirectory(m)
+    const ctx = {
+      role: 'a' as const,
+      epoch: m.epoch,
+      session: m.sessions.a.revision,
+      generation: m.directory?.changes.a,
+    }
+    const tx = vi.spyOn(db, 'transact').mockImplementation(async (_mode, fn) => fn(m, table))
+    try {
+      const s = await readPaperShelf(ctx, lib.id)
+      expect(s.editions).toHaveLength(2)
+      const ask = (question: string, previous?: import('../../src/domain/paperQA').PaperContext) =>
+        askPaper(ctx, { library: lib.id, question, previous, remote: false })
+      const first = await ask('四药联合能显著降低28天死亡率吗？')
+      expect(first.facts.length).toBeGreaterThan(1)
+      const next = await ask('只看正式版', first.scope)
+      expect(next.facts.map((f) => f.source.page)).toEqual([3, 8])
+      expect(next.facts.every((f) => f.source.path.startsWith('/knowledge/' + lib.id + '/'))).toBe(
+        true,
+      )
+      expect((await ask('穿心莲研究的肺炎发生率是多少？')).facts).toHaveLength(0)
+      m.sessions.a.active = false
+      await expect(ask('只看正式版', first.scope)).rejects.toThrow()
+    } finally {
+      tx.mockRestore()
+    }
+  }, 30000)
   it('无关论文不能进入固定评测或随问题发送给模型', async () => {
     const { lib, m, table } = await ingest(['PMC7884931.pdf'])
     prepareDirectory(m)

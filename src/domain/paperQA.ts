@@ -136,9 +136,10 @@ export function planPaper(s: Shelf, name: string, input: Question): PaperAnswer 
   const counting = /人数|计数|分母|死亡数据|病例数/.test(q)
   const combined = counting && /结论|生存分析|p\s*值|风险差/.test(q)
   const explicit = multiEffect || combined ? '' : typeOf(q)
-  const follow = /^(那|再|它|这|还有|而|同一|改看|换|两版|另一|之前)|呢[?？]?$|前面|上面|刚才/.test(
-    q,
-  )
+  const follow =
+    /^(那|再|它|这|还有|而|同一|改看|换|两版|两个版本|另一|之前|只看|仅看|只给|仅给|为什么|为何|最早|正式版|预印本|初稿|原文|所以|哪个版本|两者|刚才|对比一下)|呢[?？]?$|前面|上面|刚才/.test(
+      q,
+    )
   const selected = works.find((w) => w.id === input.work)
   if (input.work && !selected) return stop('所选研究已变化，请重新选择。')
   const score = (e: Edition) => {
@@ -172,8 +173,24 @@ export function planPaper(s: Shelf, name: string, input: Question): PaperAnswer 
   const clear = best.n > 0 && best.n !== ranked[1]?.n
   if (selected && clear && best.n >= 5 && best.w.id !== selected.id)
     return stop('问题指向另一项研究，请切换研究或使用自动识别。')
+  // A metric or withdrawal keyword alone should not silently switch the paper in a follow-up.
+  const continuation =
+    follow &&
+    prev &&
+    !topic &&
+    !numeric.length &&
+    !/穿心莲|andrographis|10\.\d{4}|nct\d+|切到|改查|换到/.test(q)
   const work =
-    selected ?? (clear ? best.w : follow && prev ? prev : works.length === 1 ? works[0] : undefined)
+    selected ??
+    (continuation
+      ? prev
+      : clear
+        ? best.w
+        : follow && prev
+          ? prev
+          : works.length === 1
+            ? works[0]
+            : undefined)
   if (!work) return stop('请明确研究、指标或论文题名，也可在上方选择一项研究。')
   const same = work.id === input.previous?.work
   const all = work.editions
@@ -402,7 +419,14 @@ export function planPaper(s: Shelf, name: string, input: Question): PaperAnswer 
   )
   const correction =
     numericMatch && chosen.length > 0 && !narrowed.some(({ o }) => o.estimates.some(numbers))
-  const usable = correction ? chosen : narrowed
+  const correctPair =
+    correction &&
+    !!target &&
+    onlyPub &&
+    explicit === 'P' &&
+    /对吗|是不是|证明|正确吗/.test(q) &&
+    !/只|仅/.test(q)
+  const usable = correctPair ? picked : correction ? chosen : narrowed
   if (!usable.length) return stop('当前可用材料中没有该版本或终点的可核验证据，无法给出对应结论。')
   if (
     !target &&
@@ -456,7 +480,7 @@ export function planPaper(s: Shelf, name: string, input: Question): PaperAnswer 
     const label = outcomeName(o.endpoint)
     result.scope.endpoint = o.endpoint
     const values = o.estimates.filter((v) =>
-      numericMatch && !expandNumber
+      numericMatch && !expandNumber && !correctPair
         ? numbers(v)
         : (expandNumber && (numbers(v) || (v.metric === 'aRD' && /调整后/.test(q)))) ||
           (metric
@@ -573,22 +597,39 @@ export function planPaper(s: Shelf, name: string, input: Question): PaperAnswer 
       )
     }
   }
+  const initial = result.facts[1]
   if (
-    !numericMatch &&
     paired &&
-    !ignored &&
     !incomplete &&
-    list.length === 2 &&
+    !ignored &&
     primary.metric === 'P' &&
-    target?.category === '显著性变化'
-  )
-    return stop(
-      '同一终点的 P 值由 ' +
-        list[1].o.estimates[0].value +
-        ' [E2] 变为 ' +
-        list[0].o.estimates[0].value +
-        ' [E1]，统计显著性发生变化。',
-    )
+    initial?.metric === 'P' &&
+    journal(list[0].e) &&
+    historical(list[1].e)
+  ) {
+    const current =
+      '正式版报告的' +
+      outcomeName(primary.endpoint || '') +
+      '组间差异' +
+      (primary.significant ? '达到' : '未达到') +
+      '统计显著性（P = ' +
+      primary.value?.[0] +
+      '）[E1]。'
+    const draft = '预印本报告 P = ' + initial.value?.[0] + ' [E2]。'
+    if (correctPair) return stop('所查数字来自预印本 [E2]。' + current)
+    if (!numericMatch && target?.category === '显著性变化') {
+      const notice = result.facts.find(
+        (f) => f.metric === '撤回' && f.text.includes('统计分析错误'),
+      )
+      const reason =
+        notice && /为什么|原因|为何|怎么会/.test(q)
+          ? '作者在撤回声明中说明原统计分析有误 [' +
+            notice.id +
+            ']，现有摘录不足以还原具体计算过程。'
+          : ''
+      return stop(current + draft + reason)
+    }
+  }
   if (!numericMatch && metric !== 'count' && result.facts.length === 1)
     return stop(
       primary.label.split(' · ')[0] +
