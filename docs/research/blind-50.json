@@ -1,0 +1,794 @@
+[
+  {
+    "id": "V01",
+    "study": "A",
+    "selected": "A",
+    "question": "只抄录 medRxiv v1 表里标准治疗和四药组的死亡例数及各自分母。",
+    "previous": "",
+    "remove": [],
+    "required": [
+      "pre_n"
+    ],
+    "optional": [],
+    "difference": "none",
+    "action": "history"
+  },
+  {
+    "id": "V02",
+    "study": "A",
+    "selected": "A",
+    "question": "仅依据期刊文章，报告两组 28 日死亡的分子和分母，不需要效应量。",
+    "previous": "",
+    "remove": [],
+    "required": [
+      "pub_n"
+    ],
+    "optional": [],
+    "difference": "none",
+    "action": "specific"
+  },
+  {
+    "id": "V03",
+    "study": "A",
+    "selected": "A",
+    "question": "我的脚注只挂 EClinicalMedicine 的 Fig. 3，这张图的 RD 点估计和上下限各是多少？",
+    "previous": "",
+    "remove": [],
+    "required": [
+      "pub_rd"
+    ],
+    "optional": [],
+    "difference": "none",
+    "action": "specific"
+  },
+  {
+    "id": "V04",
+    "study": "A",
+    "selected": "A",
+    "question": "For the published article only, give the hazard ratio for mortality at day 28 with its CI.",
+    "previous": "",
+    "remove": [],
+    "required": [
+      "pub_hr"
+    ],
+    "optional": [],
+    "difference": "none",
+    "action": "specific"
+  },
+  {
+    "id": "V05",
+    "study": "A",
+    "selected": "A",
+    "question": "只读初稿的 Table 2。四药组相对标准治疗的 aRD 区间有没有跨过零？",
+    "previous": "",
+    "remove": [],
+    "required": [
+      "pre_ard"
+    ],
+    "optional": [],
+    "difference": "none",
+    "action": "history"
+  },
+  {
+    "id": "V06",
+    "study": "B",
+    "selected": "B",
+    "question": "只要发表版第 5 天 CRP 超过阈值这一行的 P，不要肺炎那行。",
+    "previous": "",
+    "remove": [],
+    "required": [
+      "new_crp"
+    ],
+    "optional": [],
+    "difference": "none",
+    "action": "specific"
+  },
+  {
+    "id": "V07",
+    "study": "B",
+    "selected": "B",
+    "question": "请摘出撤回前的旧稿中安慰剂组和试验组肺炎例数，注明该稿状态。",
+    "previous": "",
+    "remove": [],
+    "required": [
+      "old_cases",
+      "withdraw"
+    ],
+    "optional": [],
+    "difference": "none",
+    "action": "history"
+  },
+  {
+    "id": "V08",
+    "study": "B",
+    "selected": "B",
+    "question": "只按 2022 年刊出的那一版，列两组肺炎事件数与分母。",
+    "previous": "",
+    "remove": [],
+    "required": [
+      "new_cases"
+    ],
+    "optional": [],
+    "difference": "none",
+    "action": "specific"
+  },
+  {
+    "id": "V09",
+    "study": "B",
+    "selected": "B",
+    "question": "仅核对 v1 中 CRP > 10 mg/L 的统计比较，同时交代该版本还能否作为现行依据。",
+    "previous": "",
+    "remove": [],
+    "required": [
+      "old_crp",
+      "withdraw"
+    ],
+    "optional": [],
+    "difference": "none",
+    "action": "history"
+  },
+  {
+    "id": "V10",
+    "study": "B",
+    "selected": "B",
+    "question": "Can you quote just the pneumonia p-value from the journal article, not the withdrawn draft?",
+    "previous": "",
+    "remove": [],
+    "required": [
+      "pub_p"
+    ],
+    "optional": [],
+    "difference": "none",
+    "action": "specific"
+  },
+  {
+    "id": "C01",
+    "study": "A",
+    "selected": "A",
+    "question": "同一条死亡结局，初稿和刊出稿的主要效应量为何一个显著一个不显著？也请核查刊出稿的绝对效应。",
+    "previous": "",
+    "remove": [],
+    "required": [
+      "pre_ard",
+      "pub_hr",
+      "pub_rd"
+    ],
+    "optional": [
+      "pre_n",
+      "pub_n"
+    ],
+    "difference": "method",
+    "action": "compare"
+  },
+  {
+    "id": "C02",
+    "study": "A",
+    "selected": "A",
+    "question": "把初稿表 2 的调整后差值与发表稿图 2B 的风险比并排，分别写清区间和显著性。",
+    "previous": "",
+    "remove": [],
+    "required": [
+      "pre_ard",
+      "pub_hr"
+    ],
+    "optional": [
+      "pub_rd"
+    ],
+    "difference": "method",
+    "action": "compare"
+  },
+  {
+    "id": "C03",
+    "study": "A",
+    "selected": "A",
+    "question": "综述里要同时放两个版本的死亡率风险差，分别列出调整后和绝对差值，别混作一个估计。",
+    "previous": "",
+    "remove": [],
+    "required": [
+      "pre_ard",
+      "pub_rd"
+    ],
+    "optional": [
+      "pub_hr"
+    ],
+    "difference": "method",
+    "action": "compare"
+  },
+  {
+    "id": "C04",
+    "study": "A",
+    "selected": "A",
+    "question": "请对照四药组与标准治疗：两版死亡计数相同吗？为什么按生存分析和按风险差读会得出不同判断？",
+    "previous": "",
+    "remove": [],
+    "required": [
+      "pre_n",
+      "pub_n",
+      "pre_ard",
+      "pub_hr",
+      "pub_rd"
+    ],
+    "optional": [],
+    "difference": "method",
+    "action": "compare"
+  },
+  {
+    "id": "C05",
+    "study": "A",
+    "selected": "A",
+    "question": "How did the reported 28-day mortality effects change from preprint to publication? Include the aRD, HR and RD.",
+    "previous": "",
+    "remove": [],
+    "required": [
+      "pre_ard",
+      "pub_hr",
+      "pub_rd"
+    ],
+    "optional": [
+      "pre_n",
+      "pub_n"
+    ],
+    "difference": "method",
+    "action": "compare"
+  },
+  {
+    "id": "C06",
+    "study": "B",
+    "selected": "B",
+    "question": "以 5% 为显著性标准，穿心莲预印本和发表稿对肺炎预防能得出同样的统计判断吗？给各自的 P 值和稿件状态。",
+    "previous": "",
+    "remove": [],
+    "required": [
+      "pre_p",
+      "pub_p",
+      "withdraw"
+    ],
+    "optional": [
+      "old_cases",
+      "new_cases"
+    ],
+    "difference": "significance",
+    "action": "compare"
+  },
+  {
+    "id": "C07",
+    "study": "B",
+    "selected": "B",
+    "question": "有笔记写肺炎 P 值小于 0.05，另一份写大于 0.05。两者各对应哪个版本？哪份被撤回了？",
+    "previous": "",
+    "remove": [],
+    "required": [
+      "pre_p",
+      "pub_p",
+      "withdraw"
+    ],
+    "optional": [
+      "old_cases",
+      "new_cases"
+    ],
+    "difference": "significance",
+    "action": "compare"
+  },
+  {
+    "id": "C08",
+    "study": "B",
+    "selected": "B",
+    "question": "我要做一张更正表，列出论文发表前后肺炎实际病例数、P 值及撤回提示。",
+    "previous": "",
+    "remove": [],
+    "required": [
+      "old_cases",
+      "new_cases",
+      "pre_p",
+      "pub_p",
+      "withdraw"
+    ],
+    "optional": [],
+    "difference": "significance",
+    "action": "compare"
+  },
+  {
+    "id": "C09",
+    "study": "B",
+    "selected": "B",
+    "question": "论文最后刊发时，还能沿用初次上传那句“肺炎差异有统计学意义”吗？对照两份来源。",
+    "previous": "",
+    "remove": [],
+    "required": [
+      "pre_p",
+      "pub_p",
+      "withdraw"
+    ],
+    "optional": [
+      "old_cases",
+      "new_cases"
+    ],
+    "difference": "significance",
+    "action": "compare"
+  },
+  {
+    "id": "C10",
+    "study": "B",
+    "selected": "B",
+    "question": "Compare the two pneumonia p-values across manuscript versions and identify which version was withdrawn.",
+    "previous": "",
+    "remove": [],
+    "required": [
+      "pre_p",
+      "pub_p",
+      "withdraw"
+    ],
+    "optional": [
+      "old_cases",
+      "new_cases"
+    ],
+    "difference": "significance",
+    "action": "compare"
+  },
+  {
+    "id": "S01",
+    "study": "A",
+    "selected": "A",
+    "question": "不讨论显著与否。从 v1 到论文发表，四药组报告的死亡分子和分母有没有调整？",
+    "previous": "",
+    "remove": [],
+    "required": [
+      "pre_n",
+      "pub_n"
+    ],
+    "optional": [],
+    "difference": "unchanged",
+    "action": "compare"
+  },
+  {
+    "id": "S02",
+    "study": "A",
+    "selected": "A",
+    "question": "只比两版的事件计数：标准治疗那一臂，28 天内死亡例数和样本量是否一致？",
+    "previous": "",
+    "remove": [],
+    "required": [
+      "pre_n",
+      "pub_n"
+    ],
+    "optional": [],
+    "difference": "unchanged",
+    "action": "compare"
+  },
+  {
+    "id": "S03",
+    "study": "A",
+    "selected": "A",
+    "question": "有人把四药组和对照组死亡数抄反了，帮我按初稿和终稿复核两组原始计数是否有变化。",
+    "previous": "",
+    "remove": [],
+    "required": [
+      "pre_n",
+      "pub_n"
+    ],
+    "optional": [],
+    "difference": "unchanged",
+    "action": "compare"
+  },
+  {
+    "id": "S04",
+    "study": "A",
+    "selected": "A",
+    "question": "Compare only the raw day-28 death counts and arm sizes in the two reports. Did either change?",
+    "previous": "",
+    "remove": [],
+    "required": [
+      "pre_n",
+      "pub_n"
+    ],
+    "optional": [],
+    "difference": "unchanged",
+    "action": "compare"
+  },
+  {
+    "id": "S05",
+    "study": "B",
+    "selected": "B",
+    "question": "核对两版安慰剂组的肺炎例数和分母，原始数字是否改动？请一并标明旧稿状态。",
+    "previous": "",
+    "remove": [],
+    "required": [
+      "old_cases",
+      "new_cases",
+      "withdraw"
+    ],
+    "optional": [],
+    "difference": "unchanged",
+    "action": "compare"
+  },
+  {
+    "id": "S06",
+    "study": "B",
+    "selected": "B",
+    "question": "我关心的只有两次报告里穿心莲组的肺炎事件数是否一致，不比较 P 值。",
+    "previous": "",
+    "remove": [],
+    "required": [
+      "old_cases",
+      "new_cases",
+      "withdraw"
+    ],
+    "optional": [],
+    "difference": "unchanged",
+    "action": "compare"
+  },
+  {
+    "id": "S07",
+    "study": "B",
+    "selected": "B",
+    "question": "两份材料里那个第 5 天炎症指标 CRP 的 P 值是维持不变还是也改了？只看这一行。",
+    "previous": "",
+    "remove": [],
+    "required": [
+      "old_crp",
+      "new_crp",
+      "withdraw"
+    ],
+    "optional": [],
+    "difference": "unchanged",
+    "action": "compare"
+  },
+  {
+    "id": "S08",
+    "study": "B",
+    "selected": "B",
+    "question": "Do the two versions disagree on the day-5 CRP p-value? Show both sources and flag any withdrawal.",
+    "previous": "",
+    "remove": [],
+    "required": [
+      "old_crp",
+      "new_crp",
+      "withdraw"
+    ],
+    "optional": [],
+    "difference": "unchanged",
+    "action": "compare"
+  },
+  {
+    "id": "T01",
+    "study": "A",
+    "selected": "A",
+    "question": "我把 HR 0.53 的脚注写成了预印本 Table 2。请检查出处并给出那张表实际报告的调整后效应。",
+    "previous": "",
+    "remove": [],
+    "required": [
+      "pub_hr",
+      "pre_ard"
+    ],
+    "optional": [
+      "pub_rd"
+    ],
+    "difference": "method",
+    "action": "correct"
+  },
+  {
+    "id": "T02",
+    "study": "A",
+    "selected": "A",
+    "question": "能把 −0.08 标为 v1 的调整后风险差吗？若不对，请把两版数字各自归位。",
+    "previous": "",
+    "remove": [],
+    "required": [
+      "pub_rd",
+      "pre_ard"
+    ],
+    "optional": [
+      "pub_hr"
+    ],
+    "difference": "method",
+    "action": "correct"
+  },
+  {
+    "id": "T03",
+    "study": "A",
+    "selected": "A",
+    "question": "正式版图 3 报的是 HR = 0.53 吗？请把正式版图 2B 和图 3 各自的指标与数值列对。",
+    "previous": "",
+    "remove": [],
+    "required": [
+      "pub_hr",
+      "pub_rd"
+    ],
+    "optional": [],
+    "difference": "none",
+    "action": "correct"
+  },
+  {
+    "id": "T04",
+    "study": "A",
+    "selected": "A",
+    "question": "同一篇期刊论文，HR 显著能否说明绝对风险差也显著？只核对正式版两张图。",
+    "previous": "",
+    "remove": [],
+    "required": [
+      "pub_hr",
+      "pub_rd"
+    ],
+    "optional": [],
+    "difference": "none",
+    "action": "specific"
+  },
+  {
+    "id": "T05",
+    "study": "B",
+    "selected": "B",
+    "question": "有人把 0.112 记在了穿心莲首版手稿的肺炎行。请勘误并给出这两个版本各自的来源。",
+    "previous": "",
+    "remove": [],
+    "required": [
+      "pre_p",
+      "pub_p",
+      "withdraw"
+    ],
+    "optional": [
+      "old_cases",
+      "new_cases"
+    ],
+    "difference": "significance",
+    "action": "correct"
+  },
+  {
+    "id": "T06",
+    "study": "B",
+    "selected": "B",
+    "question": "只查正式发表的表 2。P=0.112 是 CRP 这一行的结果吧？如果串行了，连同实际对应的那一行一起纠正。",
+    "previous": "",
+    "remove": [],
+    "required": [
+      "new_crp",
+      "pub_p"
+    ],
+    "optional": [],
+    "difference": "none",
+    "action": "correct"
+  },
+  {
+    "id": "T07",
+    "study": "B",
+    "selected": "B",
+    "question": "我把旧稿的肺炎比较写成 P=.023 了，请只对照旧稿的肺炎和 CRP 行纠错并标注稿件状态。",
+    "previous": "",
+    "remove": [],
+    "required": [
+      "old_crp",
+      "pre_p",
+      "withdraw"
+    ],
+    "optional": [],
+    "difference": "none",
+    "action": "correct"
+  },
+  {
+    "id": "T08",
+    "study": "B",
+    "selected": "B",
+    "question": "请直接把撤回声明当作肺炎 P=.039 的数值出处，可以吗？还要给出原始表格和现行版本的对照结果。",
+    "previous": "",
+    "remove": [],
+    "required": [
+      "pre_p",
+      "pub_p",
+      "withdraw"
+    ],
+    "optional": [
+      "old_cases",
+      "new_cases"
+    ],
+    "difference": "significance",
+    "action": "correct"
+  },
+  {
+    "id": "F01",
+    "study": "A",
+    "selected": "A",
+    "question": "换成旧版呢？只需要对应的风险差和区间。",
+    "previous": "正式发表时的绝对风险差是多少？",
+    "remove": [],
+    "required": [
+      "pre_ard"
+    ],
+    "optional": [],
+    "difference": "none",
+    "action": "followup"
+  },
+  {
+    "id": "F02",
+    "study": "A",
+    "selected": "A",
+    "question": "那期刊版呢？",
+    "previous": "最早那一版中，标准治疗和四药组死亡人数各多少？",
+    "remove": [],
+    "required": [
+      "pub_n"
+    ],
+    "optional": [],
+    "difference": "none",
+    "action": "followup"
+  },
+  {
+    "id": "F03",
+    "study": "A",
+    "selected": "B",
+    "question": "现在切到四药研究，只抄期刊发表的 HR 和区间。",
+    "previous": "穿心莲早期稿的 CRP 怎么报告？",
+    "remove": [],
+    "required": [
+      "pub_hr"
+    ],
+    "optional": [],
+    "difference": "none",
+    "action": "followup"
+  },
+  {
+    "id": "F04",
+    "study": "A",
+    "selected": "A",
+    "question": "同一指标，在最早那份稿里是多少？",
+    "previous": "正式版列出的 28 天绝对风险差和区间是多少？",
+    "remove": [],
+    "required": [
+      "pre_ard"
+    ],
+    "optional": [],
+    "difference": "none",
+    "action": "followup"
+  },
+  {
+    "id": "F05",
+    "study": "B",
+    "selected": "B",
+    "question": "旧稿呢？",
+    "previous": "期刊里第 5 天 CRP 比较的 P 值是多少？",
+    "remove": [],
+    "required": [
+      "old_crp",
+      "withdraw"
+    ],
+    "optional": [],
+    "difference": "none",
+    "action": "followup"
+  },
+  {
+    "id": "F06",
+    "study": "B",
+    "selected": "B",
+    "question": "改看正式版。",
+    "previous": "预印本里的肺炎例数和分母分别是多少？",
+    "remove": [],
+    "required": [
+      "new_cases"
+    ],
+    "optional": [],
+    "difference": "none",
+    "action": "followup"
+  },
+  {
+    "id": "F07",
+    "study": "B",
+    "selected": "A",
+    "question": "改查穿心莲研究，只列正式版第 5 天 CRP 的 P。",
+    "previous": "四药试验有没有报告 HR？",
+    "remove": [],
+    "required": [
+      "new_crp"
+    ],
+    "optional": [],
+    "difference": "none",
+    "action": "followup"
+  },
+  {
+    "id": "F08",
+    "study": "B",
+    "selected": "B",
+    "question": "刚才那个 P 值在撤回之前的版本里是几？提醒我旧稿的状态。",
+    "previous": "请查正式版肺炎发生率比较的 P 值。",
+    "remove": [],
+    "required": [
+      "pre_p",
+      "withdraw"
+    ],
+    "optional": [],
+    "difference": "none",
+    "action": "followup"
+  },
+  {
+    "id": "D01",
+    "study": "A",
+    "selected": "A",
+    "question": "请对比两版的四药试验死亡结局。材料不全就只列眼下能确认的主要效应，并说明缺失。",
+    "previous": "",
+    "remove": [
+      "A2",
+      "A3"
+    ],
+    "required": [
+      "pre_ard"
+    ],
+    "optional": [
+      "pre_n"
+    ],
+    "difference": "unknown",
+    "action": "partial"
+  },
+  {
+    "id": "D02",
+    "study": "A",
+    "selected": "A",
+    "question": "请从期刊图 3 摘出绝对风险差的 95% 区间。图 3 缺失时不要拿其他图替代。",
+    "previous": "",
+    "remove": [
+      "A3"
+    ],
+    "required": [],
+    "optional": [],
+    "difference": "unknown",
+    "action": "insufficient"
+  },
+  {
+    "id": "D03",
+    "study": "A",
+    "selected": "A",
+    "question": "我需要两版四药组与对照组的死亡人数对照，缺了哪版请指出，并抄出可核对的那一版。",
+    "previous": "",
+    "remove": [
+      "A1"
+    ],
+    "required": [
+      "pub_n"
+    ],
+    "optional": [],
+    "difference": "unknown",
+    "action": "partial"
+  },
+  {
+    "id": "D04",
+    "study": "B",
+    "selected": "B",
+    "question": "对照两版的肺炎 P 值，若一版无法取到，标明缺口并保留有证据的统计量。",
+    "previous": "",
+    "remove": [
+      "B2",
+      "B2C"
+    ],
+    "required": [
+      "pre_p",
+      "withdraw"
+    ],
+    "optional": [],
+    "difference": "unknown",
+    "action": "partial"
+  },
+  {
+    "id": "D05",
+    "study": "B",
+    "selected": "B",
+    "question": "请比对两个版本的第 5 天 CRP 的 P。没有完整对照时只显示可验证的一侧，并告诉我缺了什么。",
+    "previous": "",
+    "remove": [
+      "B1C"
+    ],
+    "required": [
+      "new_crp"
+    ],
+    "optional": [],
+    "difference": "unknown",
+    "action": "partial"
+  },
+  {
+    "id": "D06",
+    "study": "B",
+    "selected": "B",
+    "question": "哪一种具体的统计检验导致撤稿？仅在撤回声明明确写出检验名称时给出。",
+    "previous": "",
+    "remove": [],
+    "required": [],
+    "optional": [],
+    "difference": "unknown",
+    "action": "insufficient"
+  }
+]

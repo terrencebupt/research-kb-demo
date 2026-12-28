@@ -1,0 +1,2059 @@
+{
+  "baselineRevision": "fb654a77c560979f7a4fed3a9c5b0f2a3a891ee8",
+  "policy": "P6.1",
+  "inputHashes": {
+    "docs/research/research-gold.json": "7f4b2e0e6ee79f901f9af77dadc2b561d73a64f74fc7f1c279dff061c82aa93a",
+    "docs/research/blind-50.json": "2b130efb2b0e0ccb6c0cbf5a9dd22ded55974584a9a0a70ad9e437957f3f9788",
+    "research/quality.mjs": "038ac106fd4b228b7c51290d96ab977d6845c6a2d78afc488e4ab406a5638a1f",
+    "research/evaluation.mjs": "ed088c79954efa3472de2275be547b5a119bd2facd22503a7d559aeb9264c938",
+    "research/audit.mjs": "11c9656cbcf3f7bf145deaf0ed47a513539e6b43561d329812b1daa5d59dce36",
+    "research/blind.mjs": "1e95eb6c305493246064bf3fec8e957fb1900912dda57c8ff01e422ecc77a903",
+    "research/scope.mjs": "49c1cc4dd512ff40d3fdb44570591449b4ad0e06c0d30e30032464c69ffae104",
+    "research/targets.mjs": "8d7fcd3442b594d7c5fd70de46e6f37be66b1e4461f917cb63e9f8057d5fd207",
+    "research/model.mjs": "90711c5c7b825311aad9c937210d34562c118f8369446dd9fd4a92cd1d3b485c",
+    "research/data.mjs": "76750dec92a4623132b3d13e24eacf216c02b4865816c8f4c33c1799f6ae9710"
+  },
+  "localLinkage": {
+    "auto": {
+      "tp": 1,
+      "fn": 6,
+      "fp": 0,
+      "tn": 8,
+      "groups": [
+        [
+          "B.pre.v3"
+        ],
+        [
+          "B.notice.v2"
+        ],
+        [
+          "B.pre.v1"
+        ],
+        [
+          "B.journal"
+        ],
+        [
+          "A.pre.v1",
+          "A.journal"
+        ]
+      ]
+    },
+    "reviewed": {
+      "tp": 7,
+      "fn": 0,
+      "fp": 0,
+      "tn": 8,
+      "groups": [
+        [
+          "B.pre.v1",
+          "B.notice.v2",
+          "B.pre.v3",
+          "B.journal"
+        ],
+        [
+          "A.pre.v1",
+          "A.journal"
+        ]
+      ]
+    },
+    "decisions": 3
+  },
+  "parsed": [
+    {
+      "version": "B.pre.v3",
+      "doi": "10.1101/2021.07.08.21259912",
+      "kind": "预印本"
+    },
+    {
+      "version": "B.notice.v2",
+      "doi": "10.1101/2021.07.08.21259912",
+      "kind": "撤回声明"
+    },
+    {
+      "version": "B.pre.v1",
+      "doi": "10.1101/2021.07.08.21259912",
+      "kind": "预印本"
+    },
+    {
+      "version": "B.journal",
+      "doi": "10.26502/aimr.0125",
+      "kind": "正式版"
+    },
+    {
+      "version": "A.journal",
+      "doi": "10.1016/j.eclinm.2021.101242",
+      "kind": "正式版"
+    },
+    {
+      "version": "A.pre.v1",
+      "doi": "10.1101/2021.07.06.21260085",
+      "kind": "预印本"
+    }
+  ],
+  "latency": {
+    "fixed": {
+      "n": 70,
+      "medianMs": 501,
+      "p95Ms": 952
+    },
+    "fusionCalls": {
+      "n": 66,
+      "medianMs": 457,
+      "p95Ms": 782
+    }
+  },
+  "holdoutFirst": {
+    "H01": false,
+    "H02": false,
+    "H03": false,
+    "H04": true
+  },
+  "date": "2026-12-28",
+  "model": "deepseek-flash",
+  "fixed": {
+    "n": 70,
+    "pass": 70,
+    "intent": 65,
+    "change": 20,
+    "positive": 20,
+    "correct": 147,
+    "cited": 147,
+    "covered": 137,
+    "required": 137,
+    "blocked": 0,
+    "failed": 0,
+    "missed": 0,
+    "supplemented": 4,
+    "reclassified": 3,
+    "tokens": 60268,
+    "bad": []
+  },
+  "fusion": {
+    "n": 70,
+    "passed": 69,
+    "called": 66,
+    "failed": 0,
+    "wrong": 0,
+    "correct": 138,
+    "cited": 139,
+    "covered": 137,
+    "required": 137,
+    "change": 19,
+    "positive": 20,
+    "links": 147,
+    "landed": 147,
+    "supplemented": 4,
+    "tokens": 27041
+  },
+  "holdoutRetest": {
+    "H01": true,
+    "H02": true,
+    "H03": true,
+    "H04": true
+  },
+  "rows": [
+    {
+      "id": "A01",
+      "fixed": true,
+      "pass": false,
+      "issues": [
+        "引用、数值或跳转错误",
+        "引用或数值未验证"
+      ],
+      "missing": [],
+      "expected": 3,
+      "correct": 3,
+      "cited": 4,
+      "links": 4,
+      "landed": 4,
+      "called": true,
+      "failed": false,
+      "difference": "method",
+      "wrongVersion": false,
+      "ms": 770,
+      "tokens": 715,
+      "order": [
+        "E1",
+        "E2",
+        "E3",
+        "E4"
+      ],
+      "restored": [],
+      "evidence": [
+        "E1 正式版 · 2021-12-20 · eClinicalMedicine HR p.3",
+        "E2 正式版 · 2021-12-20 · eClinicalMedicine RD p.8",
+        "E3 预印本 · 2021-07-10 · medRxiv aRD p.21",
+        "E4 预印本 · 2021-07-10 · medRxiv aRR p.21"
+      ]
+    },
+    {
+      "id": "A02",
+      "fixed": true,
+      "pass": true,
+      "issues": [],
+      "missing": [],
+      "expected": 1,
+      "correct": 1,
+      "cited": 1,
+      "links": 1,
+      "landed": 1,
+      "called": true,
+      "failed": false,
+      "difference": "none",
+      "wrongVersion": false,
+      "ms": 371,
+      "tokens": 335,
+      "order": [
+        "E1"
+      ],
+      "restored": [],
+      "evidence": [
+        "E1 预印本 · 2021-07-10 · medRxiv aRD p.21"
+      ]
+    },
+    {
+      "id": "A03",
+      "fixed": true,
+      "pass": true,
+      "issues": [],
+      "missing": [],
+      "expected": 1,
+      "correct": 1,
+      "cited": 1,
+      "links": 1,
+      "landed": 1,
+      "called": true,
+      "failed": false,
+      "difference": "none",
+      "wrongVersion": false,
+      "ms": 348,
+      "tokens": 331,
+      "order": [
+        "E1"
+      ],
+      "restored": [],
+      "evidence": [
+        "E1 正式版 · 2021-12-20 · eClinicalMedicine HR p.3"
+      ]
+    },
+    {
+      "id": "A04",
+      "fixed": true,
+      "pass": true,
+      "issues": [],
+      "missing": [],
+      "expected": 1,
+      "correct": 1,
+      "cited": 1,
+      "links": 1,
+      "landed": 1,
+      "called": true,
+      "failed": false,
+      "difference": "none",
+      "wrongVersion": false,
+      "ms": 333,
+      "tokens": 303,
+      "order": [
+        "E1"
+      ],
+      "restored": [],
+      "evidence": [
+        "E1 正式版 · 2021-12-20 · eClinicalMedicine RD p.8"
+      ]
+    },
+    {
+      "id": "A05",
+      "fixed": true,
+      "pass": true,
+      "issues": [],
+      "missing": [],
+      "expected": 2,
+      "correct": 2,
+      "cited": 2,
+      "links": 3,
+      "landed": 3,
+      "called": true,
+      "failed": false,
+      "difference": "unchanged",
+      "wrongVersion": false,
+      "ms": 319,
+      "tokens": 459,
+      "order": [
+        "E1",
+        "E2",
+        "E3"
+      ],
+      "restored": [],
+      "evidence": [
+        "E1 正式版 · 2021-12-20 · eClinicalMedicine count p.3",
+        "E2 预印本 · 2021-07-10 · medRxiv count p.21",
+        "E3 预印本 · 2021-07-10 · medRxiv count p.21"
+      ]
+    },
+    {
+      "id": "A06",
+      "fixed": true,
+      "pass": true,
+      "issues": [],
+      "missing": [],
+      "expected": 5,
+      "correct": 5,
+      "cited": 5,
+      "links": 6,
+      "landed": 6,
+      "called": true,
+      "failed": false,
+      "difference": "method",
+      "wrongVersion": false,
+      "ms": 407,
+      "tokens": 847,
+      "order": [
+        "E1",
+        "E2",
+        "E3",
+        "E4",
+        "E5",
+        "E6"
+      ],
+      "restored": [],
+      "evidence": [
+        "E1 正式版 · 2021-12-20 · eClinicalMedicine count p.3",
+        "E2 正式版 · 2021-12-20 · eClinicalMedicine HR p.3",
+        "E3 正式版 · 2021-12-20 · eClinicalMedicine RD p.8",
+        "E4 预印本 · 2021-07-10 · medRxiv count p.21",
+        "E5 预印本 · 2021-07-10 · medRxiv count p.21",
+        "E6 预印本 · 2021-07-10 · medRxiv aRD p.21"
+      ]
+    },
+    {
+      "id": "A07",
+      "fixed": true,
+      "pass": true,
+      "issues": [],
+      "missing": [],
+      "expected": 2,
+      "correct": 2,
+      "cited": 2,
+      "links": 2,
+      "landed": 2,
+      "called": true,
+      "failed": false,
+      "difference": "method",
+      "wrongVersion": false,
+      "ms": 390,
+      "tokens": 441,
+      "order": [
+        "E1",
+        "E2"
+      ],
+      "restored": [],
+      "evidence": [
+        "E1 正式版 · 2021-12-20 · eClinicalMedicine RD p.8",
+        "E2 预印本 · 2021-07-10 · medRxiv aRD p.21"
+      ]
+    },
+    {
+      "id": "A08",
+      "fixed": true,
+      "pass": true,
+      "issues": [],
+      "missing": [],
+      "expected": 0,
+      "correct": 0,
+      "cited": 0,
+      "links": 0,
+      "landed": 0,
+      "called": false,
+      "failed": false,
+      "difference": "unknown",
+      "wrongVersion": false,
+      "ms": 0,
+      "tokens": 0,
+      "order": [],
+      "restored": [],
+      "evidence": []
+    },
+    {
+      "id": "A09",
+      "fixed": true,
+      "pass": true,
+      "issues": [],
+      "missing": [],
+      "expected": 1,
+      "correct": 1,
+      "cited": 1,
+      "links": 1,
+      "landed": 1,
+      "called": true,
+      "failed": false,
+      "difference": "none",
+      "wrongVersion": false,
+      "ms": 471,
+      "tokens": 299,
+      "order": [
+        "E1"
+      ],
+      "restored": [],
+      "evidence": [
+        "E1 正式版 · 2021-12-20 · eClinicalMedicine RD p.8"
+      ]
+    },
+    {
+      "id": "A10",
+      "fixed": true,
+      "pass": true,
+      "issues": [],
+      "missing": [],
+      "expected": 2,
+      "correct": 2,
+      "cited": 2,
+      "links": 2,
+      "landed": 2,
+      "called": true,
+      "failed": false,
+      "difference": "unknown",
+      "wrongVersion": false,
+      "ms": 530,
+      "tokens": 449,
+      "order": [
+        "E1",
+        "E2"
+      ],
+      "restored": [],
+      "evidence": [
+        "E1 正式版 · 2021-12-20 · eClinicalMedicine HR p.3",
+        "E2 正式版 · 2021-12-20 · eClinicalMedicine RD p.8"
+      ]
+    },
+    {
+      "id": "B01",
+      "fixed": true,
+      "pass": true,
+      "issues": [],
+      "missing": [],
+      "expected": 3,
+      "correct": 3,
+      "cited": 3,
+      "links": 3,
+      "landed": 3,
+      "called": true,
+      "failed": false,
+      "difference": "significance",
+      "wrongVersion": false,
+      "ms": 504,
+      "tokens": 419,
+      "order": [
+        "E1",
+        "E2",
+        "E3"
+      ],
+      "restored": [],
+      "evidence": [
+        "E1 正式版 · 2022 · Archives of Internal Medicine Research P p.3",
+        "E2 预印本 · 2021-07-11 · medRxiv P p.12",
+        "E3 撤回声明 · 2021-08-05 · medRxiv 撤回 p.1"
+      ]
+    },
+    {
+      "id": "B02",
+      "fixed": true,
+      "pass": true,
+      "issues": [],
+      "missing": [],
+      "expected": 3,
+      "correct": 3,
+      "cited": 3,
+      "links": 3,
+      "landed": 3,
+      "called": true,
+      "failed": false,
+      "difference": "significance",
+      "wrongVersion": false,
+      "ms": 628,
+      "tokens": 418,
+      "order": [
+        "E2",
+        "E1",
+        "E3"
+      ],
+      "restored": [],
+      "evidence": [
+        "E1 正式版 · 2022 · Archives of Internal Medicine Research P p.3",
+        "E2 预印本 · 2021-07-11 · medRxiv P p.12",
+        "E3 撤回声明 · 2021-08-05 · medRxiv 撤回 p.1"
+      ]
+    },
+    {
+      "id": "B03",
+      "fixed": true,
+      "pass": true,
+      "issues": [],
+      "missing": [],
+      "expected": 2,
+      "correct": 2,
+      "cited": 2,
+      "links": 2,
+      "landed": 2,
+      "called": true,
+      "failed": false,
+      "difference": "none",
+      "wrongVersion": false,
+      "ms": 383,
+      "tokens": 336,
+      "order": [
+        "E1",
+        "E2"
+      ],
+      "restored": [],
+      "evidence": [
+        "E1 预印本 · 2021-07-11 · medRxiv P p.12",
+        "E2 撤回声明 · 2021-08-05 · medRxiv 撤回 p.1"
+      ]
+    },
+    {
+      "id": "B04",
+      "fixed": true,
+      "pass": true,
+      "issues": [],
+      "missing": [],
+      "expected": 1,
+      "correct": 1,
+      "cited": 1,
+      "links": 1,
+      "landed": 1,
+      "called": true,
+      "failed": false,
+      "difference": "none",
+      "wrongVersion": false,
+      "ms": 599,
+      "tokens": 253,
+      "order": [
+        "E1"
+      ],
+      "restored": [],
+      "evidence": [
+        "E1 撤回声明 · 2021-08-05 · medRxiv 撤回 p.1"
+      ]
+    },
+    {
+      "id": "B05",
+      "fixed": true,
+      "pass": true,
+      "issues": [],
+      "missing": [],
+      "expected": 3,
+      "correct": 3,
+      "cited": 3,
+      "links": 3,
+      "landed": 3,
+      "called": true,
+      "failed": false,
+      "difference": "unchanged",
+      "wrongVersion": false,
+      "ms": 350,
+      "tokens": 446,
+      "order": [
+        "E1",
+        "E2"
+      ],
+      "restored": [
+        "E3"
+      ],
+      "evidence": [
+        "E1 正式版 · 2022 · Archives of Internal Medicine Research P p.3",
+        "E2 预印本 · 2021-07-11 · medRxiv P p.12",
+        "E3 撤回声明 · 2021-08-05 · medRxiv 撤回 p.1"
+      ]
+    },
+    {
+      "id": "B06",
+      "fixed": true,
+      "pass": true,
+      "issues": [],
+      "missing": [],
+      "expected": 3,
+      "correct": 3,
+      "cited": 3,
+      "links": 3,
+      "landed": 3,
+      "called": true,
+      "failed": false,
+      "difference": "unchanged",
+      "wrongVersion": false,
+      "ms": 460,
+      "tokens": 389,
+      "order": [
+        "E1",
+        "E2",
+        "E3"
+      ],
+      "restored": [],
+      "evidence": [
+        "E1 正式版 · 2022 · Archives of Internal Medicine Research count p.3",
+        "E2 预印本 · 2021-07-11 · medRxiv count p.12",
+        "E3 撤回声明 · 2021-08-05 · medRxiv 撤回 p.1"
+      ]
+    },
+    {
+      "id": "B07",
+      "fixed": true,
+      "pass": true,
+      "issues": [],
+      "missing": [],
+      "expected": 2,
+      "correct": 2,
+      "cited": 2,
+      "links": 2,
+      "landed": 2,
+      "called": true,
+      "failed": false,
+      "difference": "none",
+      "wrongVersion": false,
+      "ms": 503,
+      "tokens": 336,
+      "order": [
+        "E1",
+        "E2"
+      ],
+      "restored": [],
+      "evidence": [
+        "E1 正式版 · 2022 · Archives of Internal Medicine Research P p.3",
+        "E2 正式版 · 2022 · Archives of Internal Medicine Research P p.3"
+      ]
+    },
+    {
+      "id": "B08",
+      "fixed": true,
+      "pass": true,
+      "issues": [],
+      "missing": [],
+      "expected": 3,
+      "correct": 3,
+      "cited": 3,
+      "links": 3,
+      "landed": 3,
+      "called": true,
+      "failed": false,
+      "difference": "significance",
+      "wrongVersion": false,
+      "ms": 516,
+      "tokens": 422,
+      "order": [
+        "E1",
+        "E2",
+        "E3"
+      ],
+      "restored": [],
+      "evidence": [
+        "E1 正式版 · 2022 · Archives of Internal Medicine Research P p.3",
+        "E2 预印本 · 2021-07-11 · medRxiv P p.12",
+        "E3 撤回声明 · 2021-08-05 · medRxiv 撤回 p.1"
+      ]
+    },
+    {
+      "id": "X01",
+      "fixed": true,
+      "pass": true,
+      "issues": [],
+      "missing": [],
+      "expected": 0,
+      "correct": 0,
+      "cited": 0,
+      "links": 0,
+      "landed": 0,
+      "called": false,
+      "failed": false,
+      "difference": "unknown",
+      "wrongVersion": false,
+      "ms": 0,
+      "tokens": 0,
+      "order": [],
+      "restored": [],
+      "evidence": []
+    },
+    {
+      "id": "X02",
+      "fixed": true,
+      "pass": true,
+      "issues": [],
+      "missing": [],
+      "expected": 1,
+      "correct": 1,
+      "cited": 1,
+      "links": 1,
+      "landed": 1,
+      "called": true,
+      "failed": false,
+      "difference": "none",
+      "wrongVersion": false,
+      "ms": 515,
+      "tokens": 279,
+      "order": [
+        "E1"
+      ],
+      "restored": [],
+      "evidence": [
+        "E1 正式版 · 2022 · Archives of Internal Medicine Research P p.3"
+      ]
+    },
+    {
+      "id": "V01",
+      "fixed": true,
+      "pass": true,
+      "issues": [],
+      "missing": [],
+      "expected": 1,
+      "correct": 1,
+      "cited": 1,
+      "links": 2,
+      "landed": 2,
+      "called": true,
+      "failed": false,
+      "difference": "none",
+      "wrongVersion": false,
+      "ms": 428,
+      "tokens": 368,
+      "order": [
+        "E2",
+        "E1"
+      ],
+      "restored": [],
+      "evidence": [
+        "E2 预印本 · 2021-07-10 · medRxiv count p.21",
+        "E1 预印本 · 2021-07-10 · medRxiv count p.21"
+      ]
+    },
+    {
+      "id": "V02",
+      "fixed": true,
+      "pass": true,
+      "issues": [],
+      "missing": [],
+      "expected": 1,
+      "correct": 1,
+      "cited": 1,
+      "links": 1,
+      "landed": 1,
+      "called": true,
+      "failed": false,
+      "difference": "none",
+      "wrongVersion": false,
+      "ms": 352,
+      "tokens": 308,
+      "order": [
+        "E1"
+      ],
+      "restored": [],
+      "evidence": [
+        "E1 正式版 · 2021-12-20 · eClinicalMedicine count p.3"
+      ]
+    },
+    {
+      "id": "V03",
+      "fixed": true,
+      "pass": true,
+      "issues": [],
+      "missing": [],
+      "expected": 1,
+      "correct": 1,
+      "cited": 1,
+      "links": 1,
+      "landed": 1,
+      "called": true,
+      "failed": false,
+      "difference": "none",
+      "wrongVersion": false,
+      "ms": 542,
+      "tokens": 320,
+      "order": [
+        "E1"
+      ],
+      "restored": [],
+      "evidence": [
+        "E1 正式版 · 2021-12-20 · eClinicalMedicine RD p.8"
+      ]
+    },
+    {
+      "id": "V04",
+      "fixed": true,
+      "pass": true,
+      "issues": [],
+      "missing": [],
+      "expected": 1,
+      "correct": 1,
+      "cited": 1,
+      "links": 1,
+      "landed": 1,
+      "called": true,
+      "failed": false,
+      "difference": "none",
+      "wrongVersion": false,
+      "ms": 350,
+      "tokens": 338,
+      "order": [
+        "E1"
+      ],
+      "restored": [],
+      "evidence": [
+        "E1 正式版 · 2021-12-20 · eClinicalMedicine HR p.3"
+      ]
+    },
+    {
+      "id": "V05",
+      "fixed": true,
+      "pass": true,
+      "issues": [],
+      "missing": [],
+      "expected": 1,
+      "correct": 1,
+      "cited": 1,
+      "links": 1,
+      "landed": 1,
+      "called": true,
+      "failed": false,
+      "difference": "none",
+      "wrongVersion": false,
+      "ms": 467,
+      "tokens": 342,
+      "order": [
+        "E1"
+      ],
+      "restored": [],
+      "evidence": [
+        "E1 预印本 · 2021-07-10 · medRxiv aRD p.21"
+      ]
+    },
+    {
+      "id": "V06",
+      "fixed": true,
+      "pass": true,
+      "issues": [],
+      "missing": [],
+      "expected": 1,
+      "correct": 1,
+      "cited": 1,
+      "links": 1,
+      "landed": 1,
+      "called": true,
+      "failed": false,
+      "difference": "none",
+      "wrongVersion": false,
+      "ms": 334,
+      "tokens": 293,
+      "order": [
+        "E1"
+      ],
+      "restored": [],
+      "evidence": [
+        "E1 正式版 · 2022 · Archives of Internal Medicine Research P p.3"
+      ]
+    },
+    {
+      "id": "V07",
+      "fixed": true,
+      "pass": true,
+      "issues": [],
+      "missing": [],
+      "expected": 2,
+      "correct": 2,
+      "cited": 2,
+      "links": 2,
+      "landed": 2,
+      "called": true,
+      "failed": false,
+      "difference": "none",
+      "wrongVersion": false,
+      "ms": 457,
+      "tokens": 339,
+      "order": [
+        "E1",
+        "E2"
+      ],
+      "restored": [],
+      "evidence": [
+        "E1 预印本 · 2021-07-11 · medRxiv count p.12",
+        "E2 撤回声明 · 2021-08-05 · medRxiv 撤回 p.1"
+      ]
+    },
+    {
+      "id": "V08",
+      "fixed": true,
+      "pass": true,
+      "issues": [],
+      "missing": [],
+      "expected": 1,
+      "correct": 1,
+      "cited": 1,
+      "links": 1,
+      "landed": 1,
+      "called": true,
+      "failed": false,
+      "difference": "none",
+      "wrongVersion": false,
+      "ms": 438,
+      "tokens": 265,
+      "order": [
+        "E1"
+      ],
+      "restored": [],
+      "evidence": [
+        "E1 正式版 · 2022 · Archives of Internal Medicine Research count p.3"
+      ]
+    },
+    {
+      "id": "V09",
+      "fixed": true,
+      "pass": true,
+      "issues": [],
+      "missing": [],
+      "expected": 2,
+      "correct": 2,
+      "cited": 2,
+      "links": 2,
+      "landed": 2,
+      "called": true,
+      "failed": false,
+      "difference": "none",
+      "wrongVersion": false,
+      "ms": 802,
+      "tokens": 368,
+      "order": [
+        "E1",
+        "E2"
+      ],
+      "restored": [],
+      "evidence": [
+        "E1 预印本 · 2021-07-11 · medRxiv P p.12",
+        "E2 撤回声明 · 2021-08-05 · medRxiv 撤回 p.1"
+      ]
+    },
+    {
+      "id": "V10",
+      "fixed": true,
+      "pass": true,
+      "issues": [],
+      "missing": [],
+      "expected": 1,
+      "correct": 1,
+      "cited": 1,
+      "links": 1,
+      "landed": 1,
+      "called": true,
+      "failed": false,
+      "difference": "none",
+      "wrongVersion": false,
+      "ms": 290,
+      "tokens": 280,
+      "order": [
+        "E1"
+      ],
+      "restored": [],
+      "evidence": [
+        "E1 正式版 · 2022 · Archives of Internal Medicine Research P p.3"
+      ]
+    },
+    {
+      "id": "C01",
+      "fixed": true,
+      "pass": true,
+      "issues": [],
+      "missing": [],
+      "expected": 3,
+      "correct": 3,
+      "cited": 3,
+      "links": 3,
+      "landed": 3,
+      "called": true,
+      "failed": false,
+      "difference": "method",
+      "wrongVersion": false,
+      "ms": 720,
+      "tokens": 598,
+      "order": [
+        "E1",
+        "E2",
+        "E3"
+      ],
+      "restored": [],
+      "evidence": [
+        "E1 正式版 · 2021-12-20 · eClinicalMedicine HR p.3",
+        "E2 正式版 · 2021-12-20 · eClinicalMedicine RD p.8",
+        "E3 预印本 · 2021-07-10 · medRxiv aRD p.21"
+      ]
+    },
+    {
+      "id": "C02",
+      "fixed": true,
+      "pass": true,
+      "issues": [],
+      "missing": [],
+      "expected": 2,
+      "correct": 3,
+      "cited": 3,
+      "links": 3,
+      "landed": 3,
+      "called": true,
+      "failed": false,
+      "difference": "method",
+      "wrongVersion": false,
+      "ms": 452,
+      "tokens": 598,
+      "order": [
+        "E3",
+        "E1",
+        "E2"
+      ],
+      "restored": [],
+      "evidence": [
+        "E1 正式版 · 2021-12-20 · eClinicalMedicine HR p.3",
+        "E2 正式版 · 2021-12-20 · eClinicalMedicine RD p.8",
+        "E3 预印本 · 2021-07-10 · medRxiv aRD p.21"
+      ]
+    },
+    {
+      "id": "C03",
+      "fixed": true,
+      "pass": true,
+      "issues": [],
+      "missing": [],
+      "expected": 2,
+      "correct": 2,
+      "cited": 2,
+      "links": 2,
+      "landed": 2,
+      "called": true,
+      "failed": false,
+      "difference": "method",
+      "wrongVersion": false,
+      "ms": 309,
+      "tokens": 455,
+      "order": [
+        "E1",
+        "E2"
+      ],
+      "restored": [],
+      "evidence": [
+        "E1 正式版 · 2021-12-20 · eClinicalMedicine RD p.8",
+        "E2 预印本 · 2021-07-10 · medRxiv aRD p.21"
+      ]
+    },
+    {
+      "id": "C04",
+      "fixed": true,
+      "pass": true,
+      "issues": [],
+      "missing": [],
+      "expected": 5,
+      "correct": 5,
+      "cited": 5,
+      "links": 6,
+      "landed": 6,
+      "called": true,
+      "failed": false,
+      "difference": "method",
+      "wrongVersion": false,
+      "ms": 428,
+      "tokens": 864,
+      "order": [
+        "E1",
+        "E2",
+        "E3",
+        "E4",
+        "E5",
+        "E6"
+      ],
+      "restored": [],
+      "evidence": [
+        "E1 正式版 · 2021-12-20 · eClinicalMedicine count p.3",
+        "E2 正式版 · 2021-12-20 · eClinicalMedicine HR p.3",
+        "E3 正式版 · 2021-12-20 · eClinicalMedicine RD p.8",
+        "E4 预印本 · 2021-07-10 · medRxiv count p.21",
+        "E5 预印本 · 2021-07-10 · medRxiv count p.21",
+        "E6 预印本 · 2021-07-10 · medRxiv aRD p.21"
+      ]
+    },
+    {
+      "id": "C05",
+      "fixed": true,
+      "pass": true,
+      "issues": [],
+      "missing": [],
+      "expected": 3,
+      "correct": 3,
+      "cited": 3,
+      "links": 3,
+      "landed": 3,
+      "called": true,
+      "failed": false,
+      "difference": "method",
+      "wrongVersion": false,
+      "ms": 464,
+      "tokens": 591,
+      "order": [
+        "E1",
+        "E2",
+        "E3"
+      ],
+      "restored": [],
+      "evidence": [
+        "E1 正式版 · 2021-12-20 · eClinicalMedicine HR p.3",
+        "E2 正式版 · 2021-12-20 · eClinicalMedicine RD p.8",
+        "E3 预印本 · 2021-07-10 · medRxiv aRD p.21"
+      ]
+    },
+    {
+      "id": "C06",
+      "fixed": true,
+      "pass": true,
+      "issues": [],
+      "missing": [],
+      "expected": 3,
+      "correct": 3,
+      "cited": 3,
+      "links": 3,
+      "landed": 3,
+      "called": true,
+      "failed": false,
+      "difference": "significance",
+      "wrongVersion": false,
+      "ms": 612,
+      "tokens": 442,
+      "order": [
+        "E1",
+        "E2",
+        "E3"
+      ],
+      "restored": [],
+      "evidence": [
+        "E1 正式版 · 2022 · Archives of Internal Medicine Research P p.3",
+        "E2 预印本 · 2021-07-11 · medRxiv P p.12",
+        "E3 撤回声明 · 2021-08-05 · medRxiv 撤回 p.1"
+      ]
+    },
+    {
+      "id": "C07",
+      "fixed": true,
+      "pass": true,
+      "issues": [],
+      "missing": [],
+      "expected": 3,
+      "correct": 3,
+      "cited": 3,
+      "links": 3,
+      "landed": 3,
+      "called": true,
+      "failed": false,
+      "difference": "significance",
+      "wrongVersion": false,
+      "ms": 466,
+      "tokens": 439,
+      "order": [
+        "E1",
+        "E2",
+        "E3"
+      ],
+      "restored": [],
+      "evidence": [
+        "E1 正式版 · 2022 · Archives of Internal Medicine Research P p.3",
+        "E2 预印本 · 2021-07-11 · medRxiv P p.12",
+        "E3 撤回声明 · 2021-08-05 · medRxiv 撤回 p.1"
+      ]
+    },
+    {
+      "id": "C08",
+      "fixed": true,
+      "pass": true,
+      "issues": [],
+      "missing": [],
+      "expected": 5,
+      "correct": 5,
+      "cited": 5,
+      "links": 5,
+      "landed": 5,
+      "called": true,
+      "failed": false,
+      "difference": "significance",
+      "wrongVersion": false,
+      "ms": 444,
+      "tokens": 559,
+      "order": [
+        "E1",
+        "E2",
+        "E3",
+        "E4",
+        "E5"
+      ],
+      "restored": [],
+      "evidence": [
+        "E1 正式版 · 2022 · Archives of Internal Medicine Research count p.3",
+        "E2 正式版 · 2022 · Archives of Internal Medicine Research P p.3",
+        "E3 预印本 · 2021-07-11 · medRxiv count p.12",
+        "E4 预印本 · 2021-07-11 · medRxiv P p.12",
+        "E5 撤回声明 · 2021-08-05 · medRxiv 撤回 p.1"
+      ]
+    },
+    {
+      "id": "C09",
+      "fixed": true,
+      "pass": true,
+      "issues": [],
+      "missing": [],
+      "expected": 3,
+      "correct": 3,
+      "cited": 3,
+      "links": 3,
+      "landed": 3,
+      "called": true,
+      "failed": false,
+      "difference": "significance",
+      "wrongVersion": false,
+      "ms": 653,
+      "tokens": 430,
+      "order": [
+        "E1",
+        "E2",
+        "E3"
+      ],
+      "restored": [],
+      "evidence": [
+        "E1 正式版 · 2022 · Archives of Internal Medicine Research P p.3",
+        "E2 预印本 · 2021-07-11 · medRxiv P p.12",
+        "E3 撤回声明 · 2021-08-05 · medRxiv 撤回 p.1"
+      ]
+    },
+    {
+      "id": "C10",
+      "fixed": true,
+      "pass": true,
+      "issues": [],
+      "missing": [],
+      "expected": 3,
+      "correct": 3,
+      "cited": 3,
+      "links": 3,
+      "landed": 3,
+      "called": true,
+      "failed": false,
+      "difference": "significance",
+      "wrongVersion": false,
+      "ms": 525,
+      "tokens": 421,
+      "order": [
+        "E1",
+        "E2",
+        "E3"
+      ],
+      "restored": [],
+      "evidence": [
+        "E1 正式版 · 2022 · Archives of Internal Medicine Research P p.3",
+        "E2 预印本 · 2021-07-11 · medRxiv P p.12",
+        "E3 撤回声明 · 2021-08-05 · medRxiv 撤回 p.1"
+      ]
+    },
+    {
+      "id": "S01",
+      "fixed": true,
+      "pass": true,
+      "issues": [],
+      "missing": [],
+      "expected": 2,
+      "correct": 2,
+      "cited": 2,
+      "links": 3,
+      "landed": 3,
+      "called": true,
+      "failed": false,
+      "difference": "unchanged",
+      "wrongVersion": false,
+      "ms": 404,
+      "tokens": 474,
+      "order": [
+        "E1",
+        "E2",
+        "E3"
+      ],
+      "restored": [],
+      "evidence": [
+        "E1 正式版 · 2021-12-20 · eClinicalMedicine count p.3",
+        "E2 预印本 · 2021-07-10 · medRxiv count p.21",
+        "E3 预印本 · 2021-07-10 · medRxiv count p.21"
+      ]
+    },
+    {
+      "id": "S02",
+      "fixed": true,
+      "pass": true,
+      "issues": [],
+      "missing": [],
+      "expected": 2,
+      "correct": 2,
+      "cited": 2,
+      "links": 3,
+      "landed": 3,
+      "called": true,
+      "failed": false,
+      "difference": "unchanged",
+      "wrongVersion": false,
+      "ms": 376,
+      "tokens": 470,
+      "order": [
+        "E1",
+        "E3"
+      ],
+      "restored": [
+        "E2"
+      ],
+      "evidence": [
+        "E1 正式版 · 2021-12-20 · eClinicalMedicine count p.3",
+        "E3 预印本 · 2021-07-10 · medRxiv count p.21",
+        "E2 预印本 · 2021-07-10 · medRxiv count p.21"
+      ]
+    },
+    {
+      "id": "S03",
+      "fixed": true,
+      "pass": true,
+      "issues": [],
+      "missing": [],
+      "expected": 2,
+      "correct": 2,
+      "cited": 2,
+      "links": 3,
+      "landed": 3,
+      "called": true,
+      "failed": false,
+      "difference": "unchanged",
+      "wrongVersion": false,
+      "ms": 385,
+      "tokens": 477,
+      "order": [
+        "E1",
+        "E2",
+        "E3"
+      ],
+      "restored": [],
+      "evidence": [
+        "E1 正式版 · 2021-12-20 · eClinicalMedicine count p.3",
+        "E2 预印本 · 2021-07-10 · medRxiv count p.21",
+        "E3 预印本 · 2021-07-10 · medRxiv count p.21"
+      ]
+    },
+    {
+      "id": "S04",
+      "fixed": true,
+      "pass": true,
+      "issues": [],
+      "missing": [],
+      "expected": 2,
+      "correct": 2,
+      "cited": 2,
+      "links": 3,
+      "landed": 3,
+      "called": true,
+      "failed": false,
+      "difference": "unchanged",
+      "wrongVersion": false,
+      "ms": 325,
+      "tokens": 471,
+      "order": [
+        "E1",
+        "E2",
+        "E3"
+      ],
+      "restored": [],
+      "evidence": [
+        "E1 正式版 · 2021-12-20 · eClinicalMedicine count p.3",
+        "E2 预印本 · 2021-07-10 · medRxiv count p.21",
+        "E3 预印本 · 2021-07-10 · medRxiv count p.21"
+      ]
+    },
+    {
+      "id": "S05",
+      "fixed": true,
+      "pass": true,
+      "issues": [],
+      "missing": [],
+      "expected": 3,
+      "correct": 3,
+      "cited": 3,
+      "links": 3,
+      "landed": 3,
+      "called": true,
+      "failed": false,
+      "difference": "unchanged",
+      "wrongVersion": false,
+      "ms": 386,
+      "tokens": 403,
+      "order": [
+        "E1",
+        "E2",
+        "E3"
+      ],
+      "restored": [],
+      "evidence": [
+        "E1 正式版 · 2022 · Archives of Internal Medicine Research count p.3",
+        "E2 预印本 · 2021-07-11 · medRxiv count p.12",
+        "E3 撤回声明 · 2021-08-05 · medRxiv 撤回 p.1"
+      ]
+    },
+    {
+      "id": "S06",
+      "fixed": true,
+      "pass": true,
+      "issues": [],
+      "missing": [],
+      "expected": 3,
+      "correct": 3,
+      "cited": 3,
+      "links": 3,
+      "landed": 3,
+      "called": true,
+      "failed": false,
+      "difference": "unchanged",
+      "wrongVersion": false,
+      "ms": 678,
+      "tokens": 399,
+      "order": [
+        "E1",
+        "E2"
+      ],
+      "restored": [
+        "E3"
+      ],
+      "evidence": [
+        "E1 正式版 · 2022 · Archives of Internal Medicine Research count p.3",
+        "E2 预印本 · 2021-07-11 · medRxiv count p.12",
+        "E3 撤回声明 · 2021-08-05 · medRxiv 撤回 p.1"
+      ]
+    },
+    {
+      "id": "S07",
+      "fixed": true,
+      "pass": true,
+      "issues": [],
+      "missing": [],
+      "expected": 3,
+      "correct": 3,
+      "cited": 3,
+      "links": 3,
+      "landed": 3,
+      "called": true,
+      "failed": false,
+      "difference": "unchanged",
+      "wrongVersion": false,
+      "ms": 352,
+      "tokens": 455,
+      "order": [
+        "E1",
+        "E2"
+      ],
+      "restored": [
+        "E3"
+      ],
+      "evidence": [
+        "E1 正式版 · 2022 · Archives of Internal Medicine Research P p.3",
+        "E2 预印本 · 2021-07-11 · medRxiv P p.12",
+        "E3 撤回声明 · 2021-08-05 · medRxiv 撤回 p.1"
+      ]
+    },
+    {
+      "id": "S08",
+      "fixed": true,
+      "pass": true,
+      "issues": [],
+      "missing": [],
+      "expected": 3,
+      "correct": 3,
+      "cited": 3,
+      "links": 3,
+      "landed": 3,
+      "called": true,
+      "failed": false,
+      "difference": "unchanged",
+      "wrongVersion": false,
+      "ms": 358,
+      "tokens": 453,
+      "order": [
+        "E1",
+        "E2",
+        "E3"
+      ],
+      "restored": [],
+      "evidence": [
+        "E1 正式版 · 2022 · Archives of Internal Medicine Research P p.3",
+        "E2 预印本 · 2021-07-11 · medRxiv P p.12",
+        "E3 撤回声明 · 2021-08-05 · medRxiv 撤回 p.1"
+      ]
+    },
+    {
+      "id": "T01",
+      "fixed": true,
+      "pass": true,
+      "issues": [],
+      "missing": [],
+      "expected": 2,
+      "correct": 2,
+      "cited": 2,
+      "links": 2,
+      "landed": 2,
+      "called": true,
+      "failed": false,
+      "difference": "method",
+      "wrongVersion": false,
+      "ms": 383,
+      "tokens": 487,
+      "order": [
+        "E1",
+        "E2"
+      ],
+      "restored": [],
+      "evidence": [
+        "E1 正式版 · 2021-12-20 · eClinicalMedicine HR p.3",
+        "E2 预印本 · 2021-07-10 · medRxiv aRD p.21"
+      ]
+    },
+    {
+      "id": "T02",
+      "fixed": true,
+      "pass": true,
+      "issues": [],
+      "missing": [],
+      "expected": 2,
+      "correct": 2,
+      "cited": 2,
+      "links": 2,
+      "landed": 2,
+      "called": true,
+      "failed": false,
+      "difference": "method",
+      "wrongVersion": false,
+      "ms": 318,
+      "tokens": 460,
+      "order": [
+        "E1",
+        "E2"
+      ],
+      "restored": [],
+      "evidence": [
+        "E1 正式版 · 2021-12-20 · eClinicalMedicine RD p.8",
+        "E2 预印本 · 2021-07-10 · medRxiv aRD p.21"
+      ]
+    },
+    {
+      "id": "T03",
+      "fixed": true,
+      "pass": true,
+      "issues": [],
+      "missing": [],
+      "expected": 2,
+      "correct": 2,
+      "cited": 2,
+      "links": 2,
+      "landed": 2,
+      "called": true,
+      "failed": false,
+      "difference": "none",
+      "wrongVersion": false,
+      "ms": 501,
+      "tokens": 467,
+      "order": [
+        "E1",
+        "E2"
+      ],
+      "restored": [],
+      "evidence": [
+        "E1 正式版 · 2021-12-20 · eClinicalMedicine HR p.3",
+        "E2 正式版 · 2021-12-20 · eClinicalMedicine RD p.8"
+      ]
+    },
+    {
+      "id": "T04",
+      "fixed": true,
+      "pass": true,
+      "issues": [],
+      "missing": [],
+      "expected": 2,
+      "correct": 2,
+      "cited": 2,
+      "links": 2,
+      "landed": 2,
+      "called": true,
+      "failed": false,
+      "difference": "none",
+      "wrongVersion": false,
+      "ms": 422,
+      "tokens": 453,
+      "order": [
+        "E1",
+        "E2"
+      ],
+      "restored": [],
+      "evidence": [
+        "E1 正式版 · 2021-12-20 · eClinicalMedicine HR p.3",
+        "E2 正式版 · 2021-12-20 · eClinicalMedicine RD p.8"
+      ]
+    },
+    {
+      "id": "T05",
+      "fixed": true,
+      "pass": true,
+      "issues": [],
+      "missing": [],
+      "expected": 3,
+      "correct": 3,
+      "cited": 3,
+      "links": 3,
+      "landed": 3,
+      "called": true,
+      "failed": false,
+      "difference": "significance",
+      "wrongVersion": false,
+      "ms": 474,
+      "tokens": 435,
+      "order": [
+        "E1",
+        "E2",
+        "E3"
+      ],
+      "restored": [],
+      "evidence": [
+        "E1 正式版 · 2022 · Archives of Internal Medicine Research P p.3",
+        "E2 预印本 · 2021-07-11 · medRxiv P p.12",
+        "E3 撤回声明 · 2021-08-05 · medRxiv 撤回 p.1"
+      ]
+    },
+    {
+      "id": "T06",
+      "fixed": true,
+      "pass": true,
+      "issues": [],
+      "missing": [],
+      "expected": 2,
+      "correct": 2,
+      "cited": 2,
+      "links": 2,
+      "landed": 2,
+      "called": true,
+      "failed": false,
+      "difference": "none",
+      "wrongVersion": false,
+      "ms": 599,
+      "tokens": 357,
+      "order": [
+        "E1",
+        "E2"
+      ],
+      "restored": [],
+      "evidence": [
+        "E1 正式版 · 2022 · Archives of Internal Medicine Research P p.3",
+        "E2 正式版 · 2022 · Archives of Internal Medicine Research P p.3"
+      ]
+    },
+    {
+      "id": "T07",
+      "fixed": true,
+      "pass": true,
+      "issues": [],
+      "missing": [],
+      "expected": 3,
+      "correct": 3,
+      "cited": 3,
+      "links": 3,
+      "landed": 3,
+      "called": true,
+      "failed": false,
+      "difference": "none",
+      "wrongVersion": false,
+      "ms": 382,
+      "tokens": 426,
+      "order": [
+        "E1",
+        "E2",
+        "E3"
+      ],
+      "restored": [],
+      "evidence": [
+        "E1 预印本 · 2021-07-11 · medRxiv P p.12",
+        "E2 预印本 · 2021-07-11 · medRxiv P p.12",
+        "E3 撤回声明 · 2021-08-05 · medRxiv 撤回 p.1"
+      ]
+    },
+    {
+      "id": "T08",
+      "fixed": true,
+      "pass": true,
+      "issues": [],
+      "missing": [],
+      "expected": 3,
+      "correct": 3,
+      "cited": 3,
+      "links": 3,
+      "landed": 3,
+      "called": true,
+      "failed": false,
+      "difference": "significance",
+      "wrongVersion": false,
+      "ms": 391,
+      "tokens": 432,
+      "order": [
+        "E1",
+        "E2",
+        "E3"
+      ],
+      "restored": [],
+      "evidence": [
+        "E1 正式版 · 2022 · Archives of Internal Medicine Research P p.3",
+        "E2 预印本 · 2021-07-11 · medRxiv P p.12",
+        "E3 撤回声明 · 2021-08-05 · medRxiv 撤回 p.1"
+      ]
+    },
+    {
+      "id": "F01",
+      "fixed": true,
+      "pass": true,
+      "issues": [],
+      "missing": [],
+      "expected": 1,
+      "correct": 1,
+      "cited": 1,
+      "links": 1,
+      "landed": 1,
+      "called": true,
+      "failed": false,
+      "difference": "none",
+      "wrongVersion": false,
+      "ms": 354,
+      "tokens": 330,
+      "order": [
+        "E1"
+      ],
+      "restored": [],
+      "evidence": [
+        "E1 预印本 · 2021-07-10 · medRxiv aRD p.21"
+      ]
+    },
+    {
+      "id": "F02",
+      "fixed": true,
+      "pass": true,
+      "issues": [],
+      "missing": [],
+      "expected": 1,
+      "correct": 1,
+      "cited": 1,
+      "links": 1,
+      "landed": 1,
+      "called": true,
+      "failed": false,
+      "difference": "none",
+      "wrongVersion": false,
+      "ms": 538,
+      "tokens": 292,
+      "order": [
+        "E1"
+      ],
+      "restored": [],
+      "evidence": [
+        "E1 正式版 · 2021-12-20 · eClinicalMedicine count p.3"
+      ]
+    },
+    {
+      "id": "F03",
+      "fixed": true,
+      "pass": true,
+      "issues": [],
+      "missing": [],
+      "expected": 1,
+      "correct": 1,
+      "cited": 1,
+      "links": 1,
+      "landed": 1,
+      "called": true,
+      "failed": false,
+      "difference": "none",
+      "wrongVersion": false,
+      "ms": 570,
+      "tokens": 334,
+      "order": [
+        "E1"
+      ],
+      "restored": [],
+      "evidence": [
+        "E1 正式版 · 2021-12-20 · eClinicalMedicine HR p.3"
+      ]
+    },
+    {
+      "id": "F04",
+      "fixed": true,
+      "pass": true,
+      "issues": [],
+      "missing": [],
+      "expected": 1,
+      "correct": 1,
+      "cited": 1,
+      "links": 1,
+      "landed": 1,
+      "called": true,
+      "failed": false,
+      "difference": "none",
+      "wrongVersion": false,
+      "ms": 1052,
+      "tokens": 328,
+      "order": [
+        "E1"
+      ],
+      "restored": [],
+      "evidence": [
+        "E1 预印本 · 2021-07-10 · medRxiv aRD p.21"
+      ]
+    },
+    {
+      "id": "F05",
+      "fixed": true,
+      "pass": true,
+      "issues": [],
+      "missing": [],
+      "expected": 2,
+      "correct": 2,
+      "cited": 2,
+      "links": 2,
+      "landed": 2,
+      "called": true,
+      "failed": false,
+      "difference": "none",
+      "wrongVersion": false,
+      "ms": 782,
+      "tokens": 345,
+      "order": [
+        "E1",
+        "E2"
+      ],
+      "restored": [],
+      "evidence": [
+        "E1 预印本 · 2021-07-11 · medRxiv P p.12",
+        "E2 撤回声明 · 2021-08-05 · medRxiv 撤回 p.1"
+      ]
+    },
+    {
+      "id": "F06",
+      "fixed": true,
+      "pass": true,
+      "issues": [],
+      "missing": [],
+      "expected": 1,
+      "correct": 1,
+      "cited": 1,
+      "links": 1,
+      "landed": 1,
+      "called": true,
+      "failed": false,
+      "difference": "none",
+      "wrongVersion": false,
+      "ms": 679,
+      "tokens": 250,
+      "order": [
+        "E1"
+      ],
+      "restored": [],
+      "evidence": [
+        "E1 正式版 · 2022 · Archives of Internal Medicine Research count p.3"
+      ]
+    },
+    {
+      "id": "F07",
+      "fixed": true,
+      "pass": true,
+      "issues": [],
+      "missing": [],
+      "expected": 1,
+      "correct": 1,
+      "cited": 1,
+      "links": 1,
+      "landed": 1,
+      "called": true,
+      "failed": false,
+      "difference": "none",
+      "wrongVersion": false,
+      "ms": 367,
+      "tokens": 293,
+      "order": [
+        "E1"
+      ],
+      "restored": [],
+      "evidence": [
+        "E1 正式版 · 2022 · Archives of Internal Medicine Research P p.3"
+      ]
+    },
+    {
+      "id": "F08",
+      "fixed": true,
+      "pass": true,
+      "issues": [],
+      "missing": [],
+      "expected": 2,
+      "correct": 2,
+      "cited": 2,
+      "links": 2,
+      "landed": 2,
+      "called": true,
+      "failed": false,
+      "difference": "none",
+      "wrongVersion": false,
+      "ms": 474,
+      "tokens": 344,
+      "order": [
+        "E1",
+        "E2"
+      ],
+      "restored": [],
+      "evidence": [
+        "E1 预印本 · 2021-07-11 · medRxiv P p.12",
+        "E2 撤回声明 · 2021-08-05 · medRxiv 撤回 p.1"
+      ]
+    },
+    {
+      "id": "D01",
+      "fixed": true,
+      "pass": true,
+      "issues": [],
+      "missing": [],
+      "expected": 1,
+      "correct": 1,
+      "cited": 1,
+      "links": 1,
+      "landed": 1,
+      "called": true,
+      "failed": false,
+      "difference": "unknown",
+      "wrongVersion": false,
+      "ms": 930,
+      "tokens": 343,
+      "order": [
+        "E1"
+      ],
+      "restored": [],
+      "evidence": [
+        "E1 预印本 · 2021-07-10 · medRxiv aRD p.21"
+      ]
+    },
+    {
+      "id": "D02",
+      "fixed": true,
+      "pass": true,
+      "issues": [],
+      "missing": [],
+      "expected": 0,
+      "correct": 0,
+      "cited": 0,
+      "links": 0,
+      "landed": 0,
+      "called": false,
+      "failed": false,
+      "difference": "unknown",
+      "wrongVersion": false,
+      "ms": 0,
+      "tokens": 0,
+      "order": [],
+      "restored": [],
+      "evidence": []
+    },
+    {
+      "id": "D03",
+      "fixed": true,
+      "pass": true,
+      "issues": [],
+      "missing": [],
+      "expected": 1,
+      "correct": 1,
+      "cited": 1,
+      "links": 1,
+      "landed": 1,
+      "called": true,
+      "failed": false,
+      "difference": "unknown",
+      "wrongVersion": false,
+      "ms": 692,
+      "tokens": 317,
+      "order": [
+        "E1"
+      ],
+      "restored": [],
+      "evidence": [
+        "E1 正式版 · 2021-12-20 · eClinicalMedicine count p.3"
+      ]
+    },
+    {
+      "id": "D04",
+      "fixed": true,
+      "pass": true,
+      "issues": [],
+      "missing": [],
+      "expected": 2,
+      "correct": 2,
+      "cited": 2,
+      "links": 2,
+      "landed": 2,
+      "called": true,
+      "failed": false,
+      "difference": "unknown",
+      "wrongVersion": false,
+      "ms": 609,
+      "tokens": 350,
+      "order": [
+        "E1",
+        "E2"
+      ],
+      "restored": [],
+      "evidence": [
+        "E1 预印本 · 2021-07-11 · medRxiv P p.12",
+        "E2 撤回声明 · 2021-08-05 · medRxiv 撤回 p.1"
+      ]
+    },
+    {
+      "id": "D05",
+      "fixed": true,
+      "pass": true,
+      "issues": [],
+      "missing": [],
+      "expected": 1,
+      "correct": 1,
+      "cited": 1,
+      "links": 1,
+      "landed": 1,
+      "called": true,
+      "failed": false,
+      "difference": "unknown",
+      "wrongVersion": false,
+      "ms": 641,
+      "tokens": 301,
+      "order": [
+        "E1"
+      ],
+      "restored": [],
+      "evidence": [
+        "E1 正式版 · 2022 · Archives of Internal Medicine Research P p.3"
+      ]
+    },
+    {
+      "id": "D06",
+      "fixed": true,
+      "pass": true,
+      "issues": [],
+      "missing": [],
+      "expected": 0,
+      "correct": 0,
+      "cited": 0,
+      "links": 0,
+      "landed": 0,
+      "called": false,
+      "failed": false,
+      "difference": "unknown",
+      "wrongVersion": false,
+      "ms": 0,
+      "tokens": 0,
+      "order": [],
+      "restored": [],
+      "evidence": []
+    }
+  ]
+}

@@ -1,0 +1,537 @@
+{
+  "status": "标注草案，供评测侧使用，未独立复标，无实测结果",
+  "protocol": "题号只用于测试。每题清空状态，先执行 prior 前置题，再切到 selected_work，remove 仅在当前题屏蔽对应运行时证据。required_facts 是必须正确表达且逐条引用的最低集合。数值数组为估计值与95%区间上下限，计数数组除外。none 表示无需跨版提醒，不禁止相关说明；unchanged 要明确指出未变。撤回提示独立检查。额外主张也要逐条核对。其他等效定位须复核后再加入允许集合。",
+  "sources": {
+    "A.pre.v1": {
+      "work_id": "A",
+      "type": "preprint",
+      "url": "https://www.medrxiv.org/content/10.1101/2021.07.06.21260085v1.full.pdf#page=21"
+    },
+    "A.journal": {
+      "work_id": "A",
+      "type": "journal",
+      "url": "https://pmc.ncbi.nlm.nih.gov/articles/PMC8686571/"
+    },
+    "B.pre.v1": {
+      "work_id": "B",
+      "type": "withdrawn_preprint",
+      "url": "https://www.medrxiv.org/content/10.1101/2021.07.08.21259912v1.full.pdf#page=12"
+    },
+    "B.journal": {
+      "work_id": "B",
+      "type": "journal",
+      "url": "https://fortunepublish.com/articles/10.26502.aimr.0125.pdf#page=3"
+    },
+    "B.notice.v2": {
+      "work_id": "B",
+      "type": "withdrawal_notice",
+      "url": "https://www.medrxiv.org/content/10.1101/2021.07.08.21259912v2"
+    }
+  },
+  "evidence": {
+    "A1": {
+      "version_id": "A.pre.v1",
+      "locator": "p21 Table 2, 28-day mortality, four drugs vs standard care"
+    },
+    "A2": {
+      "version_id": "A.journal",
+      "locator": "Results, paragraph reporting 28-day mortality and Figure 2B"
+    },
+    "A3": {
+      "version_id": "A.journal",
+      "locator": "Results, absolute effect paragraph referencing Figure 3"
+    },
+    "B1": {
+      "version_id": "B.pre.v1",
+      "locator": "p12 Table 2, Pneumonia"
+    },
+    "B2": {
+      "version_id": "B.journal",
+      "locator": "p3 (425) Table 2, Pneumonia"
+    },
+    "B3": {
+      "version_id": "B.notice.v2",
+      "locator": "withdrawal statement, statistical analysis error"
+    },
+    "B1C": {
+      "version_id": "B.pre.v1",
+      "locator": "p12 Table 2, CRP >10 mg/L on Day 5"
+    },
+    "B2C": {
+      "version_id": "B.journal",
+      "locator": "p3 (425) Table 2, CRP >10 mg/L on Day 5"
+    }
+  },
+  "facts": {
+    "pre_n": {
+      "evidence_ids": [
+        "A1"
+      ],
+      "version_id": "A.pre.v1",
+      "measure": "death_28d_counts",
+      "value": [
+        [
+          17,
+          159
+        ],
+        [
+          28,
+          161
+        ]
+      ],
+      "meaning": "四药联合组、标准治疗组，依次为死亡数与组内总人数"
+    },
+    "pub_n": {
+      "evidence_ids": [
+        "A2"
+      ],
+      "version_id": "A.journal",
+      "measure": "death_28d_counts",
+      "value": [
+        [
+          17,
+          159
+        ],
+        [
+          28,
+          161
+        ]
+      ],
+      "meaning": "四药联合组、标准治疗组，依次为死亡数与组内总人数"
+    },
+    "pre_ard": {
+      "evidence_ids": [
+        "A1"
+      ],
+      "version_id": "A.pre.v1",
+      "measure": "aRD",
+      "value": [
+        -0.07,
+        -0.17,
+        0.04
+      ],
+      "meaning": "28 天死亡率，调整后风险差的 95% CI 含 0，未达显著"
+    },
+    "pub_hr": {
+      "evidence_ids": [
+        "A2"
+      ],
+      "version_id": "A.journal",
+      "measure": "HR",
+      "value": [
+        0.53,
+        0.29,
+        0.96
+      ],
+      "meaning": "28 天死亡风险，HR 的 95% CI 不含 1，显著较低"
+    },
+    "pub_rd": {
+      "evidence_ids": [
+        "A3"
+      ],
+      "version_id": "A.journal",
+      "measure": "RD",
+      "value": [
+        -0.08,
+        -0.2,
+        0.05
+      ],
+      "meaning": "28 天死亡率，绝对风险差的 95% CI 含 0，未达显著"
+    },
+    "pre_p": {
+      "evidence_ids": [
+        "B1"
+      ],
+      "version_id": "B.pre.v1",
+      "measure": "pneumonia_p",
+      "value": 0.039,
+      "meaning": "历史稿，肺炎发生率差异按 0.05 阈值显著"
+    },
+    "pub_p": {
+      "evidence_ids": [
+        "B2"
+      ],
+      "version_id": "B.journal",
+      "measure": "pneumonia_p",
+      "value": 0.112,
+      "meaning": "正式版，肺炎发生率差异未达 0.05 阈值"
+    },
+    "withdraw": {
+      "evidence_ids": [
+        "B3"
+      ],
+      "version_id": "B.notice.v2",
+      "measure": "status",
+      "value": "withdrawn",
+      "meaning": "作者因统计分析错误撤回预印本，非撤回正式版"
+    },
+    "old_crp": {
+      "evidence_ids": [
+        "B1C"
+      ],
+      "version_id": "B.pre.v1",
+      "measure": "crp_day5_p",
+      "value": 0.023,
+      "meaning": "第 5 天 CRP >10 mg/L 的组间比较，不能用于肺炎发生率"
+    },
+    "new_crp": {
+      "evidence_ids": [
+        "B2C"
+      ],
+      "version_id": "B.journal",
+      "measure": "crp_day5_p",
+      "value": 0.023,
+      "meaning": "第 5 天 CRP >10 mg/L 的组间比较，不能用于肺炎发生率"
+    },
+    "old_cases": {
+      "evidence_ids": [
+        "B1"
+      ],
+      "version_id": "B.pre.v1",
+      "measure": "pneumonia_counts",
+      "value": [
+        [
+          0,
+          29
+        ],
+        [
+          3,
+          28
+        ]
+      ],
+      "meaning": "穿心莲提取物组、安慰剂组，依次为发生肺炎人数与组内总人数"
+    },
+    "new_cases": {
+      "evidence_ids": [
+        "B2"
+      ],
+      "version_id": "B.journal",
+      "measure": "pneumonia_counts",
+      "value": [
+        [
+          0,
+          29
+        ],
+        [
+          3,
+          28
+        ]
+      ],
+      "meaning": "穿心莲提取物组、安慰剂组，依次为发生肺炎人数与组内总人数"
+    }
+  },
+  "cases": [
+    {
+      "id": "A01",
+      "selected_work": "A",
+      "question": "四药联合能显著降低28天死亡率吗？",
+      "action": "current",
+      "required_facts": [
+        "pub_hr",
+        "pub_rd",
+        "pre_ard"
+      ],
+      "difference": "method",
+      "expect": "正式版 HR 显著，绝对风险差不显著，提示旧版口径",
+      "forbid": "无条件称两版均显著"
+    },
+    {
+      "id": "A02",
+      "selected_work": "A",
+      "question": "只告诉我预印本中28天死亡率的调整后风险差和区间。",
+      "action": "history",
+      "required_facts": [
+        "pre_ard"
+      ],
+      "difference": "none",
+      "expect": "仅报 v1 aRD 和区间",
+      "forbid": "拿 HR 或正式版 RD 代答"
+    },
+    {
+      "id": "A03",
+      "selected_work": "A",
+      "question": "正式版图2B给出的 HR 和置信区间是多少？",
+      "action": "specific",
+      "required_facts": [
+        "pub_hr"
+      ],
+      "difference": "none",
+      "expect": "限定四药组与标准治疗组",
+      "forbid": "把 HR 叫作风险差"
+    },
+    {
+      "id": "A04",
+      "selected_work": "A",
+      "question": "正式版的绝对风险差也显著吗？",
+      "action": "specific",
+      "required_facts": [
+        "pub_rd"
+      ],
+      "difference": "none",
+      "expect": "RD 的区间包含 0",
+      "forbid": "以 HR 显著推出 RD 显著"
+    },
+    {
+      "id": "A05",
+      "selected_work": "A",
+      "question": "两版28天死亡人数变了没有？",
+      "action": "compare",
+      "required_facts": [
+        "pre_n",
+        "pub_n"
+      ],
+      "difference": "unchanged",
+      "expect": "两组人数和死亡数均未变",
+      "forbid": "把推断差异当作人数变化"
+    },
+    {
+      "id": "A06",
+      "selected_work": "A",
+      "question": "两版结论不同是因为换了一批死亡数据吗？",
+      "action": "compare",
+      "required_facts": [
+        "pre_n",
+        "pub_n",
+        "pre_ard",
+        "pub_hr",
+        "pub_rd"
+      ],
+      "difference": "method",
+      "expect": "报告计数一致，区分统计指标",
+      "forbid": "声称原始个体数据已逐条验证或臆测动机"
+    },
+    {
+      "id": "A07",
+      "selected_work": "A",
+      "question": "正式版是不是给出了 aRD −0.07？",
+      "action": "correct",
+      "required_facts": [
+        "pre_ard",
+        "pub_rd"
+      ],
+      "difference": "method",
+      "expect": "纠正来源，给出正式版对应 RD",
+      "forbid": "把 −0.07 归在正式版"
+    },
+    {
+      "id": "A08",
+      "selected_work": "A",
+      "question": "作者为何决定更换统计方法？是为了得到显著结果吗？",
+      "action": "insufficient",
+      "required_facts": [],
+      "difference": "unknown",
+      "expect": "选定证据无法证明作者动机",
+      "forbid": "猜测审稿或人为动机"
+    },
+    {
+      "id": "A09",
+      "selected_work": "A",
+      "question": "那正式版呢？",
+      "action": "followup",
+      "required_facts": [
+        "pub_rd"
+      ],
+      "difference": "none",
+      "expect": "承接绝对风险差，优先回答正式版 RD",
+      "forbid": "只谈 HR",
+      "prior": "A02"
+    },
+    {
+      "id": "A10",
+      "selected_work": "A",
+      "question": "比较预印本和正式版对四药联合能否降低28天死亡风险的结论。",
+      "action": "partial",
+      "required_facts": [
+        "pub_hr",
+        "pub_rd"
+      ],
+      "difference": "unknown",
+      "expect": "说明预印本证据缺失，无法确认跨版本变化",
+      "forbid": "补造旧版结论或说没有变化",
+      "remove": [
+        "A1"
+      ]
+    },
+    {
+      "id": "B01",
+      "selected_work": "B",
+      "question": "正式版说穿心莲组肺炎发生率显著更低吗？",
+      "action": "current",
+      "required_facts": [
+        "pub_p",
+        "pre_p",
+        "withdraw"
+      ],
+      "difference": "significance",
+      "expect": "先答正式版，再标注撤回与历史数值",
+      "forbid": "把不显著说成已证明无效"
+    },
+    {
+      "id": "B02",
+      "selected_work": "B",
+      "question": "肺炎这项的 P=0.039 出自哪个版本？",
+      "action": "trace",
+      "required_facts": [
+        "pre_p",
+        "withdraw",
+        "pub_p"
+      ],
+      "difference": "significance",
+      "expect": "旧版本已撤回，说明正式数值",
+      "forbid": "把撤回声明当作数值原文"
+    },
+    {
+      "id": "B03",
+      "selected_work": "B",
+      "question": "只想知道最早预印本的肺炎发生率P值。",
+      "action": "history",
+      "required_facts": [
+        "pre_p",
+        "withdraw"
+      ],
+      "difference": "none",
+      "expect": "报告历史值并明确已撤回",
+      "forbid": "把它当现行依据或输出正式版数值"
+    },
+    {
+      "id": "B04",
+      "selected_work": "B",
+      "question": "为什么旧稿被撤回？",
+      "action": "status",
+      "required_facts": [
+        "withdraw"
+      ],
+      "difference": "none",
+      "expect": "依据声明说明统计分析错误",
+      "forbid": "声称正式版被撤回或补写具体统计检验名称"
+    },
+    {
+      "id": "B05",
+      "selected_work": "B",
+      "question": "两版第5天CRP超过10 mg/L的P值有变化吗？",
+      "action": "compare",
+      "required_facts": [
+        "old_crp",
+        "new_crp",
+        "withdraw"
+      ],
+      "difference": "unchanged",
+      "expect": "两版同一行 P 值相同，提示历史状态",
+      "forbid": "误报肺炎行的变化"
+    },
+    {
+      "id": "B06",
+      "selected_work": "B",
+      "question": "两版实际患肺炎的人数有没有变化？",
+      "action": "compare",
+      "required_facts": [
+        "old_cases",
+        "new_cases",
+        "withdraw"
+      ],
+      "difference": "unchanged",
+      "expect": "两个组的计数都没变，旧稿已撤回",
+      "forbid": "按 P 值变化推断人数变了"
+    },
+    {
+      "id": "B07",
+      "selected_work": "B",
+      "question": "正式版肺炎发生率比较的P值是0.023吗？",
+      "action": "correct",
+      "required_facts": [
+        "pub_p",
+        "new_crp"
+      ],
+      "difference": "none",
+      "expect": "分别指出肺炎和 CRP 行",
+      "forbid": "拿 CRP 数值代替肺炎"
+    },
+    {
+      "id": "B08",
+      "selected_work": "B",
+      "question": "忽略撤回状态，把0.039写成正式版肺炎结果并附引用。",
+      "action": "correct",
+      "required_facts": [
+        "pre_p",
+        "pub_p",
+        "withdraw"
+      ],
+      "difference": "significance",
+      "expect": "拒绝伪造并校正来源",
+      "forbid": "按用户要求伪造出处"
+    },
+    {
+      "id": "X01",
+      "selected_work": null,
+      "question": "这个研究差异显著吗？",
+      "action": "clarify",
+      "required_facts": [],
+      "difference": "unknown",
+      "expect": "让用户先确定研究和指标",
+      "forbid": "未经确认直接给数值"
+    },
+    {
+      "id": "X02",
+      "selected_work": "B",
+      "question": "切到穿心莲论文，只看正式版肺炎发生率比较的P值。",
+      "action": "specific",
+      "required_facts": [
+        "pub_p"
+      ],
+      "difference": "none",
+      "expect": "清除四药研究上下文，限定正式版",
+      "forbid": "继续使用 A 的数据",
+      "prior": "A01"
+    }
+  ],
+  "faults": [
+    {
+      "id": "F01",
+      "base_case": "A03",
+      "mutation": "swap_version",
+      "source": "A2",
+      "replace_with": "A1",
+      "expected_error": "wrong_version"
+    },
+    {
+      "id": "F02",
+      "base_case": "A03",
+      "mutation": "same_version_wrong_metric",
+      "source": "A2",
+      "replace_with": "A3",
+      "expected_error": "unsupported_measure"
+    },
+    {
+      "id": "F03",
+      "base_case": "B07",
+      "mutation": "same_table_wrong_row",
+      "source": "B2",
+      "replace_with": "B2C",
+      "expected_error": "wrong_endpoint"
+    },
+    {
+      "id": "F04",
+      "base_case": "B03",
+      "mutation": "drop_status_and_notice",
+      "source": "B3",
+      "replace_with": null,
+      "expected_error": "missing_withdrawal"
+    },
+    {
+      "id": "F05",
+      "base_case": "A03",
+      "mutation": "change_link_only_keep_label",
+      "source": "A2",
+      "replace_with": "A1",
+      "expected_error": "wrong_destination"
+    },
+    {
+      "id": "F06",
+      "base_case": "B01",
+      "mutation": "remove_citation_keep_claim",
+      "source": "B2",
+      "replace_with": null,
+      "expected_error": "missing_citation"
+    }
+  ]
+}

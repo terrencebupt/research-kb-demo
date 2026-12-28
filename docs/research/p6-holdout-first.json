@@ -1,0 +1,58 @@
+{
+  "fields": {
+    "title": "Azithromycin in patients admitted to hospital with COVID-19 (RECOVERY): a randomised, controlled, open-label, platform trial",
+    "authors": "Eugenia Abaleke",
+    "venue": "The Lancet",
+    "year": "2021",
+    "doi": "10.1016/S0140-6736(21)00149-5",
+    "kind": "正式版"
+  },
+  "outcomes": 0,
+  "results": [
+    {
+      "id": "H01",
+      "question": "RECOVERY 阿奇霉素研究正式版 28 天死亡率的 RR 和置信区间是多少？",
+      "measure": "RR",
+      "values": [
+        0.97,
+        0.87,
+        1.07
+      ],
+      "pass": false,
+      "summary": "当前可用材料中没有该版本或终点的可核验证据，无法给出对应结论。",
+      "called": false
+    },
+    {
+      "id": "H02",
+      "question": "RECOVERY 正式版两组 28 天死亡人数和分母分别是多少？",
+      "measure": "count",
+      "values": [
+        "561/2582",
+        "1162/5181"
+      ],
+      "pass": false,
+      "summary": "当前可用材料中没有该版本或终点的可核验证据，无法给出对应结论。",
+      "called": false
+    },
+    {
+      "id": "H03",
+      "question": "RECOVERY 正式版 28 天死亡率的 P 值是多少？",
+      "measure": "P",
+      "values": [
+        0.5
+      ],
+      "pass": false,
+      "summary": "当前可用材料中没有该版本或终点的可核验证据，无法给出对应结论。",
+      "called": false
+    },
+    {
+      "id": "H04",
+      "question": "只引用 RECOVERY 预印本的 28 天死亡人数。",
+      "measure": "unavailable",
+      "values": [],
+      "pass": true,
+      "summary": "当前可用材料中没有该版本或终点的可核验证据，无法给出对应结论。",
+      "called": false
+    }
+  ]
+}

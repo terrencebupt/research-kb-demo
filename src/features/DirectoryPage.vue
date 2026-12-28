@@ -1,0 +1,170 @@
+<script setup lang="ts">
+import { computed, ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
+
+import { useSession } from '../application/session'
+import { docPath } from '../app/navigation'
+import RecordTable, { type RecordItem } from '../ui/RecordTable.vue'
+import SurfaceLayer from '../ui/SurfaceLayer.vue'
+import samples from '../../docs/reference/02f-samples.json'
+const s = useSession(),
+  route = useRoute(),
+  router = useRouter()
+const active = ref<RecordItem>()
+const area = computed(() => String(route.meta.menu))
+const title = computed(() => String(route.meta.title))
+const docs = computed(() => s.data?.docs ?? [])
+const libraries = computed(() =>
+  Array.from(new Map(docs.value.map((d) => [d.libraryId, d.scope])))
+    .map(([id, name]) => ({
+      name,
+      id,
+      count: docs.value.filter((d) => d.libraryId === id).length,
+    }))
+    .concat(
+      (s.data?.knowledge.libraries ?? []).map((l) => ({
+        name: l.name,
+        id: l.id,
+        count: l.items.length,
+      })),
+    ),
+)
+const name = computed(() =>
+  route.params.library ? libraries.value.find((l) => l.id === route.params.library)?.name : '',
+)
+function row(
+  id: string,
+  name: string,
+  category: string,
+  status: string,
+  detail: string,
+  path?: string,
+  date?: string,
+): RecordItem {
+  return { id, name, category, status, detail, path, date }
+}
+const rows = computed<RecordItem[]>(() => {
+  const page = area.value
+  if (page === '/knowledge') {
+    if (route.path.endsWith('/health'))
+      return [row('issues', '待处理任务', name.value ?? '', '查看', '', route.path + '/issues')]
+    if (route.path.endsWith('/home') || route.path.endsWith('/folder')) {
+      return docs.value
+        .filter((d) => d.libraryId === route.params.library)
+        .map((d) => row(d.id, d.title, d.scope, '可阅读', d.text, docPath(d)))
+    }
+    if (route.path.endsWith('/setting'))
+      return [row('type', '知识库类型', '基础配置', '通用库', name.value ?? '')]
+    return []
+  }
+  if (page === '/knowledge-health/analytics')
+    return samples.libraries.map((l) => {
+      const score = l.scores.every((n) => n !== null)
+        ? l.scores.reduce<number>((total, n, i) => total + (n ?? 0) * samples.weightsPct[i], 0) /
+          100
+        : null
+      return row(
+        l.id,
+        '知识库 ' + l.id,
+        '健康评分',
+        score === null ? '未评分' : score.toFixed(1),
+        l.scores.map((n) => n ?? '未评分').join(' / '),
+      )
+    })
+  if (page === '/operation/knowledge-assets')
+    return samples.documents.map((d) =>
+      row(
+        d.id,
+        '文档 ' + d.id,
+        '知识库 ' + d.library,
+        'v' + d.version,
+        '创建者 ' + d.creator,
+        undefined,
+        d.created,
+      ),
+    )
+  if (page === '/operation/model-monitor')
+    return samples.calls.map((c) =>
+      row(
+        c.id,
+        c.id + ' · ' + samples.models.find((m) => m.id === c.model)?.name,
+        c.message,
+        c.ok ? '成功' : '失败',
+        c.tokens + ' Token · ' + c.ms + ' ms',
+        undefined,
+        c.day,
+      ),
+    )
+  if (page === '/operation/history')
+    return samples.responses.map((r) =>
+      row(
+        r.id,
+        r.id + ' · ' + (r.topic ?? '无主题'),
+        r.app,
+        r.type,
+        '会话 ' + r.session + ' · ' + r.user,
+        undefined,
+        r.day,
+      ),
+    )
+  if (page === '/operation/feedback')
+    return samples.feedback.map((f) =>
+      row(
+        f.id,
+        f.id + ' · ' + f.answer,
+        f.vote,
+        f.state,
+        f.labels.join('、') || '无需处理',
+        undefined,
+        f.day,
+      ),
+    )
+  return ['赞', '踩'].map((v) =>
+    row(
+      v,
+      v,
+      '反馈数量',
+      String(samples.feedback.filter((f) => f.vote === v).length),
+      '对应回答 ' +
+        samples.feedback
+          .filter((f) => f.vote === v)
+          .map((f) => f.answer)
+          .join('、'),
+    ),
+  )
+})
+const empty = computed(() => (title.value === '我的待办' ? '暂无待办' : '暂无记录'))
+function open(r: RecordItem) {
+  if (r.path) {
+    router.push(r.path)
+    return
+  }
+  active.value = r
+}
+watch(
+  () => [s.data?.authRevision, s.data?.knowledge.accessRevision],
+  () => (active.value = undefined),
+)
+</script>
+<template>
+  <div class="view stack">
+    <div class="fields">
+      <h1>{{ title }}</h1>
+      <RouterLink v-if="route.params.id" class="text-action" to="/setting/role"
+        >返回角色管理</RouterLink
+      >
+      <span
+        v-if="area.startsWith('/operation/') || area === '/knowledge-health/analytics'"
+        class="tag-small"
+        >运营样本 · 12 月 14–15 日</span
+      >
+    </div>
+    <RecordTable :items="rows" :empty="empty" @open="open" />
+    <SurfaceLayer v-if="active" mode="drawer" :title="active.name" @close="active = undefined">
+      <div class="stack">
+        <div class="muted">{{ active.category }} · {{ active.date ?? active.id }}</div>
+        <p>{{ active.detail }}</p>
+      </div>
+    </SurfaceLayer>
+  </div>
+</template>
