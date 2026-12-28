@@ -26,14 +26,22 @@ export function findingsFor(
   editions: Edition[],
   history: HistoryEntry[],
 ) {
-  const manager = libraryLevel(l, who) >= 5
+  return deriveFindings(editions, history, { m, l, who })
+}
+
+export function deriveFindings(
+  editions: Edition[],
+  history: HistoryEntry[],
+  scope?: { m: Meta; l: Library; who: Role },
+) {
+  const manager = !!scope && libraryLevel(scope.l, scope.who) >= 5
   const { works } = groupStudies(editions, history)
-  const reviews = m.paperReviews?.filter((r) => r.library === l.id) || []
+  const reviews = scope?.m.paperReviews?.filter((r) => r.library === scope.l.id) || []
   function build(d: Difference, papers: Edition[], members: Edition[]) {
     const itemIds = papers.map((e) => e.id)
-    const scope = new Set(members.map((e) => e.id))
+    const memberIds = new Set(members.map((e) => e.id))
     const events = history
-      .filter((h) => h.ids.every((id) => scope.has(id)))
+      .filter((h) => h.ids.every((id) => memberIds.has(id)))
       .map((h) => h.event || h.at)
     const signature = JSON.stringify([
       policy,
@@ -53,7 +61,7 @@ export function findingsFor(
       : d.category === '结果一致'
         ? '无变化'
         : '待确认'
-    const editable = papers.every((e) => e.editable)
+    const editable = !!scope && papers.every((e) => e.editable)
     const assignee = latest?.assignee
     const log = editable
       ? matching.map(({ action, note, actor, at, assignee }) => ({
@@ -68,12 +76,12 @@ export function findingsFor(
       manager && editable
         ? (Object.keys(roles) as Role[]).filter(
             (r) =>
-              libraryLevel(l, r) >= 4 &&
+              libraryLevel(scope.l, r) >= 4 &&
               itemIds.every(
                 (id) =>
                   itemLevel(
-                    l,
-                    l.items.find((i) => i.id === id)!,
+                    scope.l,
+                    scope.l.items.find((i) => i.id === id)!,
                     r,
                   ) >= 4,
               ),
@@ -98,7 +106,7 @@ export function findingsFor(
       log,
       people,
       assignee: editable ? assignee : undefined,
-      actions: editable ? actionsFor(status, manager, who === assignee, d.category) : [],
+      actions: editable ? actionsFor(status, manager, scope.who === assignee, d.category) : [],
       stamp: signature,
     }
   }

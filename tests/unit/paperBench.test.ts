@@ -1,3 +1,4 @@
+import { publicFixture } from './presetFixture'
 import * as db from '../../src/infra/database'
 import { prepareDirectory } from '../../src/domain/directory'
 import { beginBatch, nextTrial, readBatches } from '../../src/application/paperBench'
@@ -204,6 +205,11 @@ if (process.env.AIS_P6_DIR) {
     for (const peer of ['B.notice.v2', 'B.pre.v3', 'B.journal'])
       await act({ op: 'paperLink', item: id('B.pre.v1'), other: id(peer), decision: 'link' })
     const s = await read()
+    const fixture = 'src/domain/researchPreset.json'
+    const sample = JSON.parse(JSON.stringify(publicFixture(s)))
+    if (process.env.AIS_EXPORT_PRESET === '1')
+      await writeFile(fixture, JSON.stringify(sample, null, 2) + '\n')
+    expect(sample).toEqual(JSON.parse(await readFile(fixture, 'utf8')))
     expect(s.editions.length).toBe(6)
     const pairs = { auto: linkage(start), reviewed: linkage(s), decisions: s.history.length }
     expect(pairs.reviewed).toMatchObject({ tp: 7, fp: 0, fn: 0, tn: 8 })

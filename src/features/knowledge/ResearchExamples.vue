@@ -16,6 +16,7 @@ const libs = computed(
         <h1>科研案例</h1>
         <span class="caption">本地样例 · 公开材料整理 · 不读取库内文档</span>
         <div class="push tools">
+          <RouterLink class="action" to="/knowledge/assistant">科研助手</RouterLink>
           <template v-if="libs.length === 1">
             <RouterLink class="action" :to="'/knowledge/' + libs[0].id + '/evaluation'"
               >科研评测</RouterLink

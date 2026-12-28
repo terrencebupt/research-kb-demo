@@ -107,6 +107,13 @@ export const routes: RouteRecordRaw[] = [
     redirect: (to) => '/knowledge/' + encodeURIComponent(String(to.params.library)) + '/home',
   },
   route(
+    '/knowledge/assistant',
+    '科研智能助手',
+    '/knowledge',
+    'main',
+    () => import('../features/knowledge/ResearchAssistant.vue'),
+  ),
+  route(
     '/knowledge/research',
     '科研案例',
     '/knowledge',

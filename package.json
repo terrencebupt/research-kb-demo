@@ -42,29 +42,30 @@
     "test:research": "node --test research/tests/*.test.mjs",
     "research:check": "node research/check.mjs",
     "research:compare": "node research/compare.mjs",
-    "research:regression": "node research/regression.mjs"
+    "research:regression": "node research/regression.mjs",
+    "test:assistant": "playwright test -c playwright.research.config.ts"
   },
   "dependencies": {
-    "vue": "^3.5.0",
-    "vue-router": "^4.5.0",
-    "pinia": "^3.0.0",
-    "pdfjs-dist": "^5.4.0",
+    "fflate": "0.8.2",
     "idb": "^8.0.0",
     "lucide-vue-next": "^0.544.0",
-    "fflate": "0.8.2"
+    "pdfjs-dist": "^5.4.0",
+    "pinia": "^3.0.0",
+    "vue": "^3.5.0",
+    "vue-router": "^4.5.0"
   },
   "devDependencies": {
-    "@vitejs/plugin-vue": "^6.0.0",
-    "vite": "^7.1.0",
-    "typescript": "~5.9.0",
-    "vue-tsc": "^3.0.0",
-    "vitest": "^4.0.0",
-    "eslint": "^9.35.0",
-    "typescript-eslint": "^8.44.0",
-    "eslint-plugin-vue": "^10.4.0",
     "@playwright/test": "^1.56.0",
     "@types/node": "^24.0.0",
+    "@vitejs/plugin-vue": "^6.0.0",
+    "eslint": "^9.35.0",
+    "eslint-plugin-vue": "^10.4.0",
     "prettier": "^3.6.0",
-    "vue-eslint-parser": "^10.0.0"
+    "typescript": "~5.9.0",
+    "typescript-eslint": "^8.44.0",
+    "vite": "^7.1.0",
+    "vitest": "^4.0.0",
+    "vue-eslint-parser": "^10.0.0",
+    "vue-tsc": "^3.0.0"
   }
 }

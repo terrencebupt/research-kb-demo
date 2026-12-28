@@ -214,3 +214,13 @@ node_modules/.bin/vitest run tests/unit/paper.test.ts --testTimeout=50000 --repo
 **恢复方法**　Git 增量包须配合含 6e247f2 的原仓库使用。新建本地克隆并在该副本执行 `git fetch /path/to/AIS-integration-P7.bundle refs/heads/feat/research-version-qa:refs/heads/restore-p7`，然后 `git switch restore-p7`。独立科研版单独保留标签 research-standalone-55c4bf2。备份不包含浏览器业务数据。验收运行包可用 `node scripts/check-research-release.mjs 解压目录`，默认临时端口 4397。
 
 公开案例不自动导入 PDF。实际入库由用户选取文件，保证可核对版本且不将论文全文随包再分发。源码包只导出运行与开发所需目录、样例及文档，移除历史、原始运行记录、个人配置和内部参考截图。
+
+## P8 · 预置研究与平台入口
+
+在平台打开 `/knowledge/assistant`，也可以从知识库列表或「科研案例」进入。默认加载由六份公开原件提取的只读快照，含指纹、统计行、定位、三条关联复核记录。打开时重新组合研究、计算差异，提问走与库内相同的问答规划器。不向个人文档库写入示例，不分发 PDF 全文。预置引文跳转出版机构原件，需联网。研究资料的导入、修改与治理仍在自建科研库完成。
+
+- 六份原件与一份留出原件参与的本地单元测试 229 项通过。冻结回归的 137 条必需观点和 147 个原文目标匹配，跨版不符 0 题。专项测试 32 项、类型、Lint、构建通过。
+- 新端口冷启动实测自由输入穿心莲和四药问题，核对 3、12、1 页及 3、8、21 页链接。返回知识库可见普通库、科研助手、科研案例、创建入口，原案例页仍可打开。
+- 本机 Chrome 自动化启动时 SIGABRT，未执行 Playwright 的 IndexedDB 前后快照断言。交互使用内置浏览器核对。
+
+在 Node.js 24 下运行 `npm ci`。用 `AIS_P6_DIR=/原件所在目录 npm run test:unit` 对照原件，若需有意重建快照，再加 `AIS_EXPORT_PRESET=1`。普通回归无需原件，执行 `npm run test:unit`。构建后可运行 `npm run test:assistant`。
