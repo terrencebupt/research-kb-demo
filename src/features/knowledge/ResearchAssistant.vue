@@ -1,10 +1,12 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, shallowRef, ref, defineAsyncComponent, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useSession } from '../../application/session'
 import { openPreset, presetName } from '../../application/researchPreset'
 import { usePapers } from './usePapers'
 import ResearchRoom from './ResearchRoom.vue'
+import type { Sample } from '../../domain/paperAudit'
+const Evaluation = defineAsyncComponent(() => import('./PaperEvaluation.vue'))
 const session = useSession(),
   route = useRoute(),
   router = useRouter()
@@ -21,6 +23,15 @@ const { shelf, error, load } = usePapers({
     return library.value
   },
 })
+const evaluating = ref(route.query.view === 'evaluation')
+const sample = shallowRef<Sample>()
+function evaluate(x?: Sample) {
+  sample.value = x
+  evaluating.value = true
+}
+watch(shelf, () => {
+  sample.value = undefined
+})
 function switchLibrary(e: Event) {
   const id = (e.target as HTMLSelectElement).value
   router.push({ path: '/knowledge/assistant', query: id ? { library: id } : {} })
@@ -28,7 +39,7 @@ function switchLibrary(e: Event) {
 </script>
 <template>
   <section class="kb assistant">
-    <header>
+    <header v-if="!evaluating || !(preset || shelf)">
       <RouterLink to="/knowledge">知识库</RouterLink><span>/</span>
       <h1>科研智能助手</h1>
       <select
@@ -40,11 +51,22 @@ function switchLibrary(e: Event) {
         <option value="">{{ presetName }}</option>
         <option v-for="l in libraries" :key="l.id" :value="l.id">{{ l.name }}</option>
       </select>
-      <RouterLink class="action push" to="/knowledge/research">案例与错引测试</RouterLink>
+      <button class="action push" v-if="preset || shelf" @click="evaluate()">评测中心</button>
+      <RouterLink class="action" to="/knowledge/research">案例与错引测试</RouterLink>
     </header>
-    <ResearchRoom v-if="preset" :shelf="preset" />
+    <Evaluation
+      v-if="evaluating && (preset || shelf)"
+      :preset="preset"
+      :library="library"
+      embedded
+      :sample="sample"
+      @back="evaluating = false"
+    />
+    <ResearchRoom v-if="preset" v-show="!evaluating" @evaluate="evaluate" :shelf="preset" />
     <ResearchRoom
       v-else-if="library && shelf"
+      v-show="!evaluating"
+      @evaluate="evaluate"
       :library="library"
       :shelf="shelf"
       :key="[library.id, library.revision, session.data?.knowledge.accessRevision].join('/')"

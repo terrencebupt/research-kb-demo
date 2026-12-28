@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { ref, computed, shallowRef, onBeforeUnmount, nextTick, onMounted } from 'vue'
 import {
+  ClipboardCheck,
   BookOpenText,
   ArrowUp,
   ArrowUpRight,
@@ -44,6 +45,8 @@ import {
 import { useSession } from '../../application/session'
 import { askPaper } from '../../application/service'
 import type { LibraryView } from '../../domain/knowledge'
+import type { Sample } from '../../domain/paperAudit'
+const emit = defineEmits<{ evaluate: [sample?: Sample] }>()
 const props = defineProps<{ shelf: Shelf; library?: LibraryView }>()
 const session = useSession()
 const works = paperWorks(props.shelf)
@@ -377,6 +380,19 @@ function close() {
               ><ChevronRight :size="16" />
             </button>
             <div class="tools">
+              <button
+                class="evaluate"
+                @click="
+                  emit('evaluate', {
+                    question: t.q,
+                    work: work,
+                    previous: previousScope(turns.slice(0, i)),
+                    answer: t.a,
+                  })
+                "
+              >
+                <ClipboardCheck :size="14" />评测回答
+              </button>
               <button @click="copy(t.a, i)">
                 <Check v-if="copied === i" :size="14" /><Copy v-else :size="14" />{{
                   copied === i ? '已复制' : '复制回答'

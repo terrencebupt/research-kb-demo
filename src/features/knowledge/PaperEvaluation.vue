@@ -12,15 +12,57 @@ import {
   totals,
   editionId,
 } from '../../domain/paperBench'
+import { historyNotes } from '../../domain/paperHistory'
 import archived from '../../../docs/research/p6-results.json'
 import PaperAnswer from './PaperAnswer.vue'
 import { usePapers } from './usePapers'
-const props = defineProps<{ library: LibraryView }>()
+import { presetName, presetId } from '../../application/researchPreset'
+import { publicTrial } from '../../application/paperTracking'
+import { policy } from '../../domain/paperBench'
+import type { Sample } from '../../domain/paperAudit'
+import type { Shelf } from '../../domain/paperQA'
+import EvaluationDesk from './EvaluationDesk.vue'
+import { useRouter } from 'vue-router'
+const props = defineProps<{
+  library?: LibraryView
+  preset?: Shelf
+  embedded?: boolean
+  sample?: Sample
+}>()
+const emit = defineEmits<{ back: [] }>()
+const router = useRouter()
+const focus = shallowRef<Sample | undefined>(props.sample)
+function chat() {
+  if (props.embedded) emit('back')
+  else router.push({ path: '/knowledge/assistant', query: { library: props.library?.id } })
+}
+function firstFailed() {
+  search.value = ''
+  filter.value = '未通过'
+  detail.value = rows.value.find((r) => !r.pass)?.id || ''
+}
+function showResult(id: string) {
+  filter.value = '全部'
+  search.value = ''
+  detail.value = id
+}
+function inspectRow() {
+  if (!selected.value || !selection.value || !run.value) return
+  focus.value = {
+    question: selection.value.question,
+    row: selected.value,
+    answer: selected.value.answer,
+    batch: props.preset ? undefined : run.value.id,
+    remote: run.value.remote,
+  }
+  tab.value = tabs[3]
+}
 const s = useSession(),
-  { shelf, error } = usePapers(props)
-const base = computed(() => '/knowledge/' + props.library.id)
-const tabs = ['入库评测', '实测对照', '错误注入']
-const tab = ref(tabs[0]),
+  { shelf: loaded, error } = usePapers(props)
+const shelf = computed(() => props.preset || loaded.value)
+const base = computed(() => '/knowledge/' + (props.library?.id || presetId))
+const tabs = [props.preset ? '示范库回归' : '入库评测', '实测对照', '错误注入', 'Bad Case 跟踪']
+const tab = ref(tabs[props.sample ? 3 : 0]),
   group = ref('完整回归 · 70'),
   remote = ref(false),
   search = ref(''),
@@ -32,6 +74,48 @@ const runs = shallowRef<Batch[]>([]),
   active = shallowRef<AbortController>()
 const run = computed(() => runs.value.find((b) => b.id === current.value))
 const rows = computed(() => run.value?.rows || [])
+const comparison = computed(() => {
+  const b = run.value
+  if (!b || b.rows.length !== b.ids.length) return
+  const before = runs.value.find(
+    (v) =>
+      v.started < b.started &&
+      v.remote === b.remote &&
+      v.rows.length === v.ids.length &&
+      v.ids.length === b.ids.length &&
+      v.ids.every((id) => b.ids.includes(id)),
+  )
+  if (!before) return
+  const prev = new Map(before.rows.map((r) => [r.id, r]))
+  return {
+    before,
+    old: totals(before.rows),
+    fixed: b.rows.filter((r) => r.pass && !prev.get(r.id)?.pass),
+    newFailures: b.rows.filter((r) => !r.pass && prev.get(r.id)?.pass),
+  }
+})
+function demoBatch(ids: string[]): Batch {
+  const ctx = s.data!.context
+  return {
+    id: crypto.randomUUID(),
+    started: Date.now(),
+    ids,
+    policy,
+    owner: ctx.role,
+    library: presetId,
+    revision: props.preset!.revision,
+    access: 0,
+    remote: false,
+    sources: props.preset!.editions.map((e) => ({
+      item: e.id,
+      v: e.n,
+      kind: e.fields.kind,
+      hash: e.fingerprint!,
+      extraction: e.extractionId,
+    })),
+    rows: ids.map((id) => publicTrial(props.preset!, id)),
+  }
+}
 const stats = computed(() => totals(rows.value))
 const ids = computed(() =>
   bench
@@ -48,6 +132,12 @@ const ids = computed(() =>
 )
 const selection = computed(() => bench.find((c) => c.id === detail.value))
 const selected = computed(() => rows.value.find((r) => r.id === detail.value))
+const postmortem = computed(() => historyNotes.find((x) => x.id === detail.value))
+function oldCases() {
+  filter.value = '历史 8 题'
+  search.value = ''
+  detail.value = previousBad[0]
+}
 const history = computed(() => archived.rows.find((r) => r.id === detail.value))
 const inventory = computed(() => new Set(shelf.value?.editions.map(editionId).filter(Boolean)))
 const missing = computed(() =>
@@ -88,7 +178,15 @@ async function load() {
   const rev = ++ticket
   if (!s.data || !shelf.value) return
   try {
-    const data = await readBatches(s.data.context, props.library.id)
+    if (props.preset) {
+      if (!runs.value.length) {
+        const b = demoBatch(bench.map((c) => c.id))
+        runs.value = [b]
+        current.value = b.id
+      }
+      return
+    }
+    const data = await readBatches(s.data.context, props.library?.id || presetId)
     if (rev !== ticket) return
     runs.value = data
     if (!run.value) current.value = data[0]?.id || ''
@@ -107,7 +205,8 @@ function reset() {
 }
 watch(
   shelf,
-  () => {
+  (_, old) => {
+    if (old) focus.value = undefined
     reset()
     void load()
   },
@@ -122,12 +221,18 @@ async function start(set?: string[], resume = false) {
   if (active.value || !s.data || !shelf.value || !inventory.value.size) return
   const ctrl = new AbortController(),
     ctx = s.data.context,
-    lib = props.library.id
+    lib = props.library?.id || presetId
   active.value = ctrl
   message.value = search.value = ''
   detail.value = set?.length === 1 ? set[0] : ''
   filter.value = '全部'
   try {
+    if (props.preset) {
+      const b = demoBatch(set || ids.value)
+      runs.value = [b, ...runs.value].slice(0, 10)
+      current.value = b.id
+      return
+    }
     let b = resume ? run.value : await beginBatch(ctx, lib, set || ids.value, remote.value)
     if (!b || ctrl.signal.aborted) return
     current.value = b.id
@@ -159,9 +264,11 @@ async function start(set?: string[], resume = false) {
 async function download() {
   if (!s.data || !run.value) return
   try {
-    const b = (await readBatches(s.data.context, props.library.id)).find(
-      (v) => v.id === current.value,
-    )
+    const b = props.preset
+      ? run.value
+      : (await readBatches(s.data.context, props.library?.id || presetId)).find(
+          (v) => v.id === current.value,
+        )
     if (!b) throw Error('记录已失效')
     const data = {
       policy: b.policy,
@@ -195,14 +302,21 @@ async function download() {
 }
 </script>
 <template>
-  <section class="inner stack center">
+  <section class="inner stack center" :class="{ embedded }">
     <div class="line">
       <div>
         <h1>科研评测中心</h1>
-        <p class="caption">{{ library.name }} · 按研究、稿别、指标与原文位置核验每个观点</p>
+        <p class="caption">
+          {{ library?.name || presetName }} · 按研究、稿别、指标与原文位置核验每个观点
+        </p>
       </div>
-      <RouterLink class="action push" :to="base + '/debug?mode=papers'">科研问答</RouterLink>
-      <RouterLink class="action" :to="base + '/papers'">论文版本</RouterLink>
+      <button class="action push" @click="chat" :disabled="!!active">
+        {{ embedded ? '返回科研助手' : '对话工作区' }}
+      </button>
+      <RouterLink v-if="library" class="action" :to="base + '/debug?mode=papers'"
+        >科研问答</RouterLink
+      >
+      <RouterLink v-if="library" class="action" :to="base + '/papers'">论文版本</RouterLink>
     </div>
     <nav>
       <button
@@ -215,7 +329,23 @@ async function download() {
         {{ name }}
       </button>
     </nav>
-    <template v-if="tab === tabs[0]">
+    <template v-if="tab === tabs[3]">
+      <EvaluationDesk
+        v-if="shelf"
+        :key="
+          [s.role, s.data?.context.session, s.data?.knowledge.accessRevision, shelf.revision].join(
+            '/',
+          )
+        "
+        :shelf="shelf"
+        :library="library?.id"
+        :initial="focus"
+        @updated="load"
+        @chat="chat"
+      />
+      <p v-else>{{ error || '正在核对评测权限…' }}</p>
+    </template>
+    <template v-else-if="tab === tabs[0]">
       <div class="line">
         <select
           v-model="group"
@@ -230,7 +360,7 @@ async function download() {
             {{ g }}
           </option>
         </select>
-        <select v-model="remote" aria-label="评测模式" :disabled="!!active">
+        <select v-if="library" v-model="remote" aria-label="评测模式" :disabled="!!active">
           <option :value="false">本地核验</option>
           <option :value="true">DeepSeek 实测</option>
         </select>
@@ -239,7 +369,8 @@ async function download() {
         </button>
         <button v-else class="action" @click="active.abort()"><Pause />暂停评测</button>
         <span class="push caption"
-          >回归原件 {{ inventory.size }}/6 · 库内可用 {{ shelf?.editions.length || 0 }} 份</span
+          >{{ preset ? '预置摘录' : '回归原件' }} {{ inventory.size }}/6 · 库内可用
+          {{ shelf?.editions.length || 0 }} 份</span
         >
       </div>
       <div v-if="remote" class="warn">
@@ -302,16 +433,37 @@ async function download() {
       <p v-if="run && stats.n" class="caption">
         差异类型判对 {{ ratio(stats.detected, stats.positive) }} · 无变化误报
         {{ ratio(stats.falseAlerts, stats.unchanged) }} · 模型漏选后补齐 {{ stats.supplemented }} 题
-        <template v-if="stats.p50 !== null">
+        <template v-if="!preset && stats.p50 !== null">
           · 单题耗时中位数 {{ stats.p50 }} ms · P95 {{ stats.p95 }} ms</template
         >
       </p>
       <p class="caption">
-        仅统计已完成题目，失败计入分母。记录按当前身份和库修订隔离。切换页面后可选择同一模式继续未完成批次。
+        <template v-if="preset"
+          >基于公开摘录即时运行，不调用模型。本次保留最近 10 批。原文落点检查链接与页码，PDF
+          内容可在详情核验。</template
+        >
+        <template v-else
+          >仅统计已完成题目，失败计入分母。记录按当前身份和库修订隔离。切换页面后可选择同一模式继续未完成批次。</template
+        >
       </p>
     </template>
-    <template v-else-if="tab === tabs[1]">
+    <div v-if="comparison && tab === tabs[0]" class="delta">
+      <b>同题对比</b> {{ time(comparison.before.started) }} → 当前批次　通过
+      {{ comparison.old.passed }} → {{ stats.passed }}　版本不符 {{ comparison.old.wrong }} →
+      {{ stats.wrong }}　 修复 {{ comparison.fixed.length }} 题　新增失败
+      {{ comparison.newFailures.length }} 题
+      <button
+        class="text-action"
+        v-for="r in [...comparison.newFailures, ...comparison.fixed]"
+        :key="r.id"
+        @click="showResult(r.id)"
+      >
+        {{ r.id }}
+      </button>
+    </div>
+    <template v-if="tab === tabs[1]">
       <div class="line">
+        <button class="action" @click="oldCases()">复盘历史 8 题</button>
         <b>已保存的公开案例实测</b
         ><span class="caption">{{ archived.date }} · {{ archived.model }} · 与当前库记录分开</span>
       </div>
@@ -366,7 +518,7 @@ async function download() {
         独立留出研究 RECOVERY 首测 1/4，补齐表格解析后同题回归 4/4。后测不计入独立成绩。
       </p>
     </template>
-    <template v-else>
+    <template v-else-if="tab === tabs[2]">
       <h3>
         固定证据校验 · {{ injections.filter((i) => i.detected).length }} /
         {{ injections.length }} 检出
@@ -393,7 +545,7 @@ async function download() {
         </tbody>
       </table>
     </template>
-    <template v-if="tab !== tabs[2]">
+    <template v-if="tab === tabs[0] || tab === tabs[1]">
       <div class="line">
         <label class="lookup"
           ><Search :size="15" /><input
@@ -408,6 +560,13 @@ async function download() {
           </option>
         </select>
         <span class="caption">{{ visible.length }} 道题</span>
+        <button
+          v-if="run && tab === tabs[0] && stats.n > stats.passed"
+          class="text-action"
+          @click="firstFailed"
+        >
+          查看未通过题
+        </button>
         <button
           v-if="run && tab === tabs[0] && stats.n > stats.passed"
           class="action push"
@@ -443,7 +602,12 @@ async function download() {
           <p v-if="selection.remove.length" class="warn">
             本题模拟屏蔽 {{ selection.remove.join('、') }}
           </p>
-          <details open>
+          <div v-if="postmortem" class="delta">
+            <b>历史错题 · 独立版 DeepSeek 归档</b>
+            <p>改前回放未通过 · {{ postmortem.cause }}</p>
+            <p>改后实测{{ postmortem.outcome }} · {{ postmortem.fix }}</p>
+          </div>
+          <details :open="!postmortem">
             <summary>必需观点 · {{ selection.required.length }}</summary>
             <div v-for="k in selection.required" :key="k" class="fact">{{ expected(k) }}</div>
           </details>
@@ -463,7 +627,11 @@ async function download() {
               <p v-if="selected.rawMissing.length">
                 系统补齐 · {{ selected.rawMissing.join('、') }}
               </p>
-              <PaperAnswer v-if="selected.answer" :answer="selected.answer" />
+              <button class="action primary" @click="inspectRow" :disabled="!!active">
+                诊断与跟踪
+              </button>
+              <PaperAnswer v-if="selected.answer && !preset" :answer="selected.answer" />
+              <p v-else-if="selected.answer">{{ selected.answer.summary }}</p>
             </template>
           </template>
           <template v-else-if="history">
@@ -482,6 +650,50 @@ async function download() {
   </section>
 </template>
 <style scoped>
+.center.embedded {
+  flex: 1;
+  background: white;
+  min-height: 0;
+}
+.delta {
+  background: #f2f6ff;
+  color: #38539f;
+  border-radius: 9px;
+  font-size: 13px;
+  padding: 10px 12px;
+}
+nav {
+  overflow-x: auto;
+  white-space: nowrap;
+}
+.center nav button {
+  flex-shrink: 0;
+}
+@container assistant (max-width:620px) {
+  .center.embedded {
+    padding: 12px;
+    gap: 10px;
+  }
+  .center h1 {
+    font-size: 17px;
+  }
+  .center nav {
+    font-size: 12px;
+    gap: 9px;
+    flex-wrap: wrap;
+  }
+  .center .metrics div {
+    padding: 7px;
+  }
+  .center nav button {
+    font-size: 12px;
+    padding-inline: 0;
+  }
+  .center .metrics b {
+    font-size: 15px;
+  }
+}
+
 .center {
   display: flex;
   flex-direction: column;

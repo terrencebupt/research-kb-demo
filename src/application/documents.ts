@@ -277,6 +277,8 @@ export async function applyDocument(m: Meta, t: WriteTable, who: Role, command: 
     for (const store of ['files', 'versions', 'chunks', 'receipts'] as const)
       await t(store).delete(range(prefix))
     l.items.splice(l.items.indexOf(item), 1)
+    if (m.paperCases)
+      m.paperCases = m.paperCases.filter((b) => b.library !== l.id || !b.items.includes(item.id))
     if (m.paperBatches)
       m.paperBatches = m.paperBatches.filter(
         (b) => b.library !== l.id || !b.sources.some((x) => x.item === item.id),

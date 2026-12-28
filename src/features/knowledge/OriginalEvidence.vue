@@ -3,7 +3,7 @@ import { computed, defineAsyncComponent, shallowRef, ref, onBeforeUnmount, onMou
 import { ArrowUpRight, FileCheck2, FileUp } from 'lucide-vue-next'
 import { useSession } from '../../application/session'
 import { readVersion } from '../../application/service'
-import { originals, presetId } from '../../application/researchPreset'
+import { sourcePath, presetId } from '../../domain/paperSources'
 import type { Edition } from '../../domain/paperLinks'
 import type { Claim } from '../../domain/paperQA'
 import { checkRecord, checkOriginal, evidenceRow } from '../../domain/paperEvidence'
@@ -12,21 +12,18 @@ const props = defineProps<{ edition: Edition; claim: Claim; revision: number; li
 const session = useSession()
 const row = computed(() => evidenceRow(props.edition, props.claim, props.revision))
 const x = props.claim.source
-const original = props.library
-  ? '/knowledge/' +
-    props.library +
-    '/' +
-    props.edition.id +
-    '/preview?v=' +
-    props.edition.n +
-    '&page=' +
-    x.page +
-    '&anchor=' +
-    row.value?.start +
-    '&extraction=' +
-    props.edition.extractionId
-  : originals[props.edition.id] + '#page=' + x.page
-const valid = !!row.value && x.library === (props.library || presetId) && x.path === original
+const original = row.value
+  ? sourcePath(
+      props.library || presetId,
+      props.edition.id,
+      props.edition.n,
+      x.page,
+      row.value.start,
+      props.edition.extractionId,
+    )
+  : ''
+const valid =
+  !!original && !!row.value && x.library === (props.library || presetId) && x.path === original
 const pdf = shallowRef<Blob>()
 const error = ref('')
 const abort = new AbortController()

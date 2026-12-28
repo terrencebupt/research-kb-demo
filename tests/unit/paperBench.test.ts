@@ -1,3 +1,5 @@
+import { caseRecords } from '../../src/application/paperTracking'
+import { diagnose, createTicket, advance } from '../../src/domain/paperAudit'
 import { evidenceRow, checkRecord, checkOriginal } from '../../src/domain/paperEvidence'
 import { reviewAnswer } from '../../src/domain/paperReview'
 import { askPaper, readPaperShelf } from '../../src/application/service'
@@ -138,7 +140,19 @@ if (process.env.AIS_P6_DIR) {
         true,
       )
       expect((await ask('穿心莲研究的肺炎发生率是多少？')).facts).toHaveLength(0)
+      const sample = { question: '四药联合能显著降低28天死亡率吗？', answer: first }
+      const verdict = diagnose(s, sample, '跨版错引')
+      expect(verdict.wrong).toBe(true)
+      const ticket = createTicket(sample, '跨版错引', '版本绑定', '核对原件', verdict)
+      const access = m.knowledge.accessRevision
+      await caseRecords(ctx, s, lib.id, access, ticket)
+      expect(await caseRecords(ctx, s, lib.id, access)).toHaveLength(1)
+      await caseRecords(ctx, s, lib.id, access, advance(ticket, '处理', '核对锚点'))
+      m.knowledge.accessRevision++
+      await expect(caseRecords(ctx, s, lib.id, access)).rejects.toThrow('评测范围')
+      expect(await caseRecords(ctx, s, lib.id, access + 1)).toHaveLength(0)
       m.sessions.a.active = false
+      await expect(caseRecords(ctx, s, lib.id, access + 1)).rejects.toThrow()
       await expect(ask('只看正式版', first.scope)).rejects.toThrow()
     } finally {
       tx.mockRestore()

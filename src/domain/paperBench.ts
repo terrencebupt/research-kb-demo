@@ -1,3 +1,4 @@
+import { libraryPath, sourcePath, originals, presetId } from './paperSources'
 import gold from '../../docs/research/research-gold.json' with { type: 'json' }
 import extra from '../../docs/research/blind-50.json'
 import { score, errors } from '../../research/evaluation.mjs'
@@ -142,7 +143,7 @@ const labels: Record<string, string> = {
   boundary: '证据边界不符',
 }
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
-function mapClaim(s: Shelf, a: PaperAnswer, f: Claim) {
+function mapClaim(s: Shelf, a: PaperAnswer, f: Claim, publicLinks: boolean) {
   const x = f.source
   const e = s.editions.find((e) => e.id === x.item)
   const version = e ? editionId(e) : ''
@@ -154,19 +155,16 @@ function mapClaim(s: Shelf, a: PaperAnswer, f: Claim) {
     s.revision === x.paperRevision &&
     e.n === x.v &&
     row.page === x.page &&
+    x.path &&
     x.path ===
-      '/knowledge/' +
-        a.library +
-        '/' +
-        e.id +
-        '/preview?v=' +
-        e.n +
-        '&page=' +
-        row.page +
-        '&anchor=' +
-        row.start +
-        '&extraction=' +
-        e.extractionId
+      (publicLinks ? sourcePath : libraryPath)(
+        a.library,
+        e.id,
+        e.n,
+        row.page,
+        row.start,
+        e.extractionId,
+      )
   )
   const endpoint = f.endpoint || ''
   const measure =
@@ -240,7 +238,13 @@ function mapClaim(s: Shelf, a: PaperAnswer, f: Claim) {
     verified,
     foreign:
       (!!e && !bound) ||
-      s.editions.some((other) => other.id !== x.item && other.id === x.path.split('/')[3]),
+      s.editions.some(
+        (other) =>
+          other.id !== x.item &&
+          (publicLinks && a.library === presetId
+            ? x.path.startsWith(originals[other.id] + '#page=')
+            : other.id === x.path.split('/')[3]),
+      ),
     claim: f,
   }
 }
@@ -269,8 +273,13 @@ export function failedRow(c: Trial, message: string, called = false): ReportRow 
     retrieved: [],
   }
 }
-export function judge(s: Shelf, c: Trial, a: PaperAnswer): ReportRow {
-  const mapped = a.facts.map((f) => mapClaim(s, a, f))
+export function judge(
+  s: Shelf,
+  c: Trial,
+  a: PaperAnswer,
+  destination: 'library' | 'public' = 'library',
+): ReportRow {
+  const mapped = a.facts.map((f) => mapClaim(s, a, f, destination === 'public'))
   const claims = mapped.filter(
     (v, i) =>
       v.claim.metric !== 'count' ||
