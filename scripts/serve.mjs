@@ -39,6 +39,10 @@ const server = createServer(async (req, res) => {
   if (req.headers.host !== '127.0.0.1:' + port) return fail(400)
   try {
     const path = decodeURIComponent(new URL(req.url, 'http://127.0.0.1').pathname)
+    if (path.startsWith('/paper-originals/')) {
+      const { paperOriginal } = await import('./paper-originals.mjs')
+      return await paperOriginal(path, res)
+    }
     const html =
       req.headers.accept?.includes('text/html') &&
       !extname(path) &&

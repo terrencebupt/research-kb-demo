@@ -1,3 +1,5 @@
+import { evidenceRow, checkRecord, checkOriginal } from '../../src/domain/paperEvidence'
+import { reviewAnswer } from '../../src/domain/paperReview'
 import { askPaper, readPaperShelf } from '../../src/application/service'
 import { publicFixture } from './presetFixture'
 import * as db from '../../src/infra/database'
@@ -117,6 +119,19 @@ if (process.env.AIS_P6_DIR) {
         askPaper(ctx, { library: lib.id, question, previous, remote: false })
       const first = await ask('四药联合能显著降低28天死亡率吗？')
       expect(first.facts.length).toBeGreaterThan(1)
+      expect(reviewAnswer(s, first).heading).toBe('统计口径变化')
+      for (const fact of first.facts) {
+        const edition = s.editions.find((e) => e.id === fact.source.item)!
+        const row = evidenceRow(edition, fact, s.revision)!
+        const id = [m.epoch, 'kb', lib.id, edition.id, edition.n]
+        const record = (await table('versions').get(id)).paper
+        expect(row).toBeDefined()
+        checkRecord(edition, row, record)
+        expect(() => checkRecord(edition, row, { ...record, extractionId: 'changed' })).toThrow(
+          '重新解析',
+        )
+        await checkOriginal(await table('files').get(id), edition.fingerprint)
+      }
       const next = await ask('只看正式版', first.scope)
       expect(next.facts.map((f) => f.source.page)).toEqual([3, 8])
       expect(next.facts.every((f) => f.source.path.startsWith('/knowledge/' + lib.id + '/'))).toBe(

@@ -142,7 +142,7 @@ async function ask() {
         </div>
         <div v-for="(r, i) in history" :key="i" class="exchange">
           <div class="question">{{ r.q }}</div>
-          <Answer :answer="r.a" />
+          <Answer :answer="r.a" :shelf="shelf" />
         </div>
       </div>
     </template>

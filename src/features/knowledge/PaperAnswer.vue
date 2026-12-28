@@ -2,8 +2,9 @@
 import { computed } from 'vue'
 import { BookOpen, GitCompare } from 'lucide-vue-next'
 import { useSession } from '../../application/session'
-import type { PaperAnswer } from '../../domain/paperQA'
-const p = defineProps<{ answer: PaperAnswer }>()
+import AnswerReview from './AnswerReview.vue'
+import type { PaperAnswer, Shelf } from '../../domain/paperQA'
+const p = defineProps<{ answer: PaperAnswer; shelf?: Shelf }>()
 const s = useSession()
 const items = computed(() => [...new Set(p.answer.facts.map((f) => f.source.item))])
 const review = computed(
@@ -16,7 +17,14 @@ const review = computed(
   <div class="evidence-answer">
     <small v-if="answer.title" class="paper-title" :title="answer.title">{{ answer.title }}</small>
     <strong>{{ answer.summary }}</strong>
-    <div class="caution" v-for="n in answer.notice" :key="n">{{ n }}</div>
+    <AnswerReview
+      v-if="shelf && answer.revision === shelf.revision"
+      :shelf="shelf"
+      :answer="answer"
+    />
+    <template v-else
+      ><div class="caution" v-for="n in answer.notice" :key="n">{{ n }}</div></template
+    >
     <article v-for="f in answer.facts" :key="f.id">
       <div class="head">
         <b>{{ f.id }} · {{ f.label }}</b

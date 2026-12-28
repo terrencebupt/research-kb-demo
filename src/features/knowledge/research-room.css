@@ -32,7 +32,6 @@
 .recall,
 .session,
 footer a,
-.notice,
 .questions button {
   display: flex;
   align-items: center;
@@ -317,18 +316,6 @@ article + article {
   padding: 0 5px;
   border-radius: 5px;
 }
-.notice {
-  background: #fffaee;
-  color: #875316;
-  padding: 12px;
-  border-radius: 9px;
-  font-size: 13px;
-  align-items: flex-start;
-  margin-bottom: 12px;
-}
-.notice svg {
-  margin-top: 3px;
-}
 .fact {
   display: grid;
   text-align: left;
@@ -372,7 +359,7 @@ article + article {
   margin-right: 6px;
 }
 .reader {
-  width: clamp(310px, 30%, 430px);
+  width: clamp(370px, 38%, 590px);
   overflow: auto;
   border-left: var(--border);
   padding: 14px 20px;
@@ -382,7 +369,7 @@ article + article {
 }
 .reader .top {
   padding: 0;
-  margin-bottom: 20px;
+  margin-bottom: 10px;
 }
 .reader h3 {
   margin: 14px 0;
@@ -403,17 +390,38 @@ article + article {
   font-size: 12px;
   margin-top: 12px;
 }
-.excerpt {
-  margin-top: 24px;
-  background: var(--soft);
-  padding: 16px;
-  border-radius: 12px;
+
+.targets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin: 0 0 12px;
+}
+.targets button {
+  font-size: 12px;
+  line-height: 1.5;
+  padding: 4px 7px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+}
+.targets button[aria-pressed='true'] {
+  background: var(--tint);
+  border-color: #b6c9ff;
+  color: var(--kb-accent);
+}
+.locator {
+  font-size: 12px;
+  margin-left: 8px;
+  color: var(--secondary);
 }
 blockquote {
-  margin: 8px 0 0;
+  margin: 9px 0 0;
+  padding: 9px 12px;
+  background: var(--soft);
+  border-radius: 9px;
   white-space: pre-line;
   font:
-    16px/1.65 Georgia,
+    15px/1.55 Georgia,
     serif;
 }
 @container assistant (max-width:1050px) {
@@ -421,7 +429,7 @@ blockquote {
     position: absolute;
     inset: 0 0 0 auto;
     z-index: 4;
-    width: min(388px, 95%);
+    width: min(475px, 95%);
     box-shadow: -8px 0 30px #121d3510;
   }
   .shade {

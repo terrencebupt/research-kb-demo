@@ -1,3 +1,4 @@
+import { fingerprintOf } from '../../domain/paperEvidence'
 import { pageLines, pageBody, parsePaper } from '../../domain/paperExtraction'
 import type { PaperPage, PaperRecord } from '../../domain/paper'
 import { splitText } from '../../domain/advanced'
@@ -38,11 +39,7 @@ export async function prepare(file: File, config?: Config, research = false) {
   let paper: PaperRecord | undefined
   if (ext === 'pdf') {
     const bytes = await file.arrayBuffer()
-    const fingerprint = research
-      ? Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes)), (v) =>
-          v.toString(16).padStart(2, '0'),
-        ).join('')
-      : ''
+    const fingerprint = research ? await fingerprintOf(bytes) : ''
     const layout: PaperPage[] = []
     const task = openPdf({ data: bytes })
     try {

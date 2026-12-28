@@ -24,6 +24,15 @@ export type Claim = {
   source: Source
 }
 export type PaperAnswer = {
+  basis?: {
+    range: string
+    inherited: boolean
+    correction?: boolean
+    numeric?: boolean
+    partial?: boolean
+    ignored?: boolean
+    governanceNotice?: string
+  }
   library: string
   revision: number
   scope?: PaperContext
@@ -232,6 +241,7 @@ export function planPaper(s: Shelf, name: string, input: Question): PaperAnswer 
   const endpoint = topic || inherited?.endpoint || ''
   result.scope = { work: work.id, endpoint, metric }
   const scope = onlyPre ? '预印本' : onlyPub ? '正式版' : compare ? '跨版比较' : '当前可用证据'
+  result.basis = { range: status ? '撤回状态' : scope, inherited: !!inherited }
   result.trace.push(
     scope + ' · ' + (metric || '主要结果') + (inherited ? ' · 沿用上轮研究与指标' : ''),
   )
@@ -419,6 +429,8 @@ export function planPaper(s: Shelf, name: string, input: Question): PaperAnswer 
   )
   const correction =
     numericMatch && chosen.length > 0 && !narrowed.some(({ o }) => o.estimates.some(numbers))
+  result.basis.correction = correction
+  result.basis.numeric = numericMatch
   const correctPair =
     correction &&
     !!target &&
@@ -448,6 +460,8 @@ export function planPaper(s: Shelf, name: string, input: Question): PaperAnswer 
         '，无法完成双版比较。',
     )
   const ignored = target?.status === '已忽略'
+  result.basis.ignored = ignored
+  result.basis.partial = compare && !paired && !numericMatch
   const incomplete = target?.status === '证据不足' || target?.category === '证据不足'
   let list = usable.sort((a, b) => docs.indexOf(a.e) - docs.indexOf(b.e))
   if ((ignored || incomplete) && !compare && !numericMatch) list = list.slice(0, 1)
@@ -462,10 +476,14 @@ export function planPaper(s: Shelf, name: string, input: Question): PaperAnswer 
     (!numericMatch || expandNumber) &&
     metric !== 'count'
   ) {
-    result.notice.push(target.category + ' · ' + target.status + '。' + target.reason)
+    result.basis.governanceNotice = target.category + ' · ' + target.status + '。' + target.reason
+    result.notice.push(result.basis.governanceNotice)
     result.trace.push('治理结果 · ' + target.status)
   }
-  if (incomplete) result.notice.push('可比证据不足，仅列原始记录，不推断跨版结论。')
+  if (incomplete) {
+    if (list.length === 1) result.basis.partial = true
+    result.notice.push('可比证据不足，仅列原始记录，不推断跨版结论。')
+  }
   if (target && paired && metric && metric !== 'P')
     result.trace.push('治理结果 · ' + target.status + '，按指定指标筛选')
   if (
@@ -551,8 +569,10 @@ export function planPaper(s: Shelf, name: string, input: Question): PaperAnswer 
     paired &&
     !numericMatch &&
     new Set(result.facts.map((f) => f.source.item)).size === 1
-  )
+  ) {
+    result.basis.partial = true
     result.notice.push('另一版本未提取到该指标，不能作同口径比较。')
+  }
   if (
     numericMatch &&
     metric &&

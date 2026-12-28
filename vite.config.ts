@@ -8,6 +8,10 @@ export default defineConfig({
       name: 'paper-model',
       configureServer(server) {
         server.middlewares.use(async (req, res, next) => {
+          if (req.url?.startsWith('/paper-originals/')) {
+            const { paperOriginal } = await import('./scripts/paper-originals.mjs')
+            return paperOriginal(req.url, res)
+          }
           if (req.url !== '/api/paper-model') return next()
           try {
             const { paperModel } = await import('./scripts/paper-model.mjs')

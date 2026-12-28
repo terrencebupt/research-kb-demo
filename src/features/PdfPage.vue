@@ -1,14 +1,20 @@
 <script setup lang="ts">
-import { ref, computed, onUnmounted, watch } from 'vue'
+import { ref, computed, onUnmounted, watch, nextTick } from 'vue'
 import { type PDFDocumentLoadingTask, type RenderTask } from 'pdfjs-dist'
 import { workerURL, openPdf } from '../infra/pdf'
 import { ChevronLeft, ChevronRight, Quote, FileText } from 'lucide-vue-next'
 import { useSession } from '../application/session'
 
+import { pageLines } from '../domain/paperExtraction'
+import { focusBox } from '../domain/paperEvidence'
+import type { Rect } from '../domain/paper'
+import { LocateFixed, ZoomIn, ZoomOut } from 'lucide-vue-next'
+
 const props = defineProps<{
   sampleUrl?: string
   source?: Blob
   embedded?: boolean
+  evidence?: boolean
   preview?: boolean
   initial?: number
   focus?: import('../domain/paper').Anchor
@@ -35,6 +41,33 @@ watch(
     if (target) page.value = target.page
   },
 )
+const zoom = ref(1)
+const box = ref<Rect>()
+async function centerEvidence() {
+  if (!props.evidence || !props.focus) return
+  if (page.value !== props.focus.page) {
+    page.value = props.focus.page
+    return
+  }
+  await nextTick()
+  const el = canvas.value
+  const pane = el?.closest('.page-scroll')
+  if (!el || !pane || state.value !== '就绪') return
+  const bounds = el.getBoundingClientRect(),
+    outer = pane.getBoundingClientRect()
+  const coords = box.value
+  pane.scrollTop +=
+    bounds.top -
+    outer.top +
+    bounds.height * (coords ? (coords[1] + coords[3]) / 2 : 0) -
+    pane.clientHeight * 0.5
+  pane.scrollLeft +=
+    bounds.left -
+    outer.left +
+    bounds.width * (coords ? (coords[0] + coords[2]) / 2 : 0) -
+    pane.clientWidth / 2
+}
+watch(zoom, centerEvidence)
 function previewImport() {
   limited.value = true
   page.value = Math.min(page.value, 10)
@@ -50,6 +83,7 @@ watch(
     const seq = ++generation
     state.value = '加载中'
     text.value = ''
+    box.value = undefined
     render?.cancel()
     const key = version.value + '-' + retry.value
     if (!available.value || key !== loadedKey) {
@@ -75,13 +109,20 @@ watch(
       const doc = await task.promise
       if (seq !== generation) return
       pages.value = doc.numPages
+      if (props.evidence && props.focus && props.focus.page > pages.value)
+        throw Error('Invalid page')
       if (page.value > limit.value) {
         page.value = limit.value
         return
       }
       const current = await doc.getPage(page.value)
       if (seq !== generation) return
-      const viewport = current.getViewport({ scale: 1.6 })
+      const normal = current.getViewport({ scale: 1 })
+      const viewport = current.getViewport({
+        scale: props.evidence
+          ? Math.min(2.5, 2100 / Math.max(normal.width, normal.height, 1))
+          : 1.6,
+      })
       const buffer = document.createElement('canvas')
       buffer.width = viewport.width
       buffer.height = viewport.height
@@ -96,8 +137,11 @@ watch(
       ctx.drawImage(buffer, 0, 0)
       const target = props.focus
       if (target && target.page === page.value) {
-        const [x1, y1, x2, y2] = target.box ?? [0, 0, 0, 0]
-        if (target.box) {
+        box.value = props.evidence
+          ? focusBox(target, pageLines(page.value, content.items, normal).lines)
+          : target.box
+        const [x1, y1, x2, y2] = box.value ?? [0, 0, 0, 0]
+        if (box.value) {
           ctx.fillStyle = 'rgba(255,200,35,0.36)'
           ctx.fillRect(
             x1 * visible.width - 2,
@@ -107,7 +151,7 @@ watch(
           )
         }
         const pane = visible.closest('.pane')
-        if (pane)
+        if (pane && !props.evidence)
           requestAnimationFrame(() => {
             if (seq !== generation) return
             const bounds = visible.getBoundingClientRect()
@@ -120,6 +164,10 @@ watch(
       }
       text.value = content.items.map((x) => ('str' in x ? x.str : '')).join(' ')
       state.value = '就绪'
+      if (props.evidence) {
+        if (page.value === props.focus?.page) void centerEvidence()
+        else visible.closest('.page-scroll')?.scrollTo(0, 0)
+      }
       emit('ready')
     } catch {
       if (seq === generation) state.value = '文档资源加载失败'
@@ -144,8 +192,8 @@ onUnmounted(() => {
       ><button :class="{ primary: !limited }" @click="limited = false">完整阅读</button>
     </div>
   </div>
-  <div v-if="available" :class="embedded ? 'embedded' : 'grid pdf'">
-    <section class="paper">
+  <div v-if="available" :class="[embedded ? 'embedded' : 'grid pdf', { verifying: evidence }]">
+    <section class="paper" :class="{ verification: evidence }">
       <div v-if="!embedded" class="bar">
         <FileText />出差样例甲.pdf<span class="spacer"></span
         ><button aria-label="上一页" :disabled="page === 1" @click="page--"><ChevronLeft /></button
@@ -166,11 +214,40 @@ onUnmounted(() => {
           <ChevronRight />
         </button>
       </div>
+      <div v-if="evidence" class="zoom">
+        <button @click="centerEvidence" :disabled="state !== '就绪'">
+          <LocateFixed :size="14" /> 回到引文
+        </button>
+        <button class="icon-btn" aria-label="缩小原文" :disabled="zoom <= 1" @click="zoom -= 0.5">
+          <ZoomOut :size="15" />
+        </button>
+        {{ zoom * 100 }}%
+        <button class="icon-btn" aria-label="放大原文" :disabled="zoom >= 3" @click="zoom += 0.5">
+          <ZoomIn :size="15" />
+        </button>
+      </div>
       <div v-if="state !== '就绪'" class="empty">
         <p>{{ state }}</p>
         <button v-if="state !== '加载中'" @click="retry++">重试</button>
       </div>
-      <canvas v-show="state === '就绪'" ref="canvas" :aria-label="text"></canvas>
+      <div v-if="evidence && state === '就绪'" class="position" role="status">
+        {{
+          box
+            ? '已高亮引文所在行'
+            : page === focus?.page
+              ? '缺少可靠坐标，仅定位至引用页'
+              : '正在浏览其他页'
+        }}
+        · 第 {{ page }} 页
+      </div>
+      <div :class="evidence ? 'page-scroll' : 'plain-page'">
+        <canvas
+          v-show="state === '就绪'"
+          ref="canvas"
+          :aria-label="text"
+          :style="evidence ? { width: zoom * 100 + '%' } : undefined"
+        ></canvas>
+      </div>
     </section>
     <div v-if="!embedded" class="stack">
       <section>
@@ -225,5 +302,53 @@ onUnmounted(() => {
 .empty {
   text-align: center;
   padding: 24px;
+}
+
+.plain-page {
+  display: contents;
+}
+.verifying,
+.verification {
+  height: 100%;
+  min-height: 0;
+  padding: 0;
+}
+.verification {
+  display: flex;
+  flex-direction: column;
+}
+.page-scroll {
+  flex: 1;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.verification .pdfnav,
+.zoom,
+.position {
+  background: white;
+  position: static;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  font-size: 12px;
+}
+.verification .pdfnav {
+  height: 42px;
+}
+.zoom {
+  height: 34px;
+}
+.zoom button:first-child {
+  color: var(--kb-accent);
+}
+.position {
+  color: #80550b;
+  background: #fff7db;
+  padding: 3px;
+}
+.verification canvas {
+  margin: 0 auto;
 }
 </style>

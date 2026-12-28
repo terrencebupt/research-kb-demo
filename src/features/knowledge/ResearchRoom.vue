@@ -21,7 +21,6 @@ import {
   Search,
   ChevronRight,
   Copy,
-  TriangleAlert,
 } from 'lucide-vue-next'
 import {
   paperWorks,
@@ -31,6 +30,9 @@ import {
   type Claim,
   type PaperAnswer,
 } from '../../domain/paperQA'
+import AnswerReview from './AnswerReview.vue'
+import OriginalEvidence from './OriginalEvidence.vue'
+import { versionName } from '../../domain/paperReview'
 import { askPreset, presetName } from '../../application/researchPreset'
 import {
   newThread,
@@ -81,6 +83,10 @@ const nav = ref(false),
   hidden = ref(false)
 const pending = shallowRef<AbortController>()
 const source = shallowRef<Claim>()
+const reader = ref<HTMLElement>()
+const citations = computed(
+  () => turns.value.find((t) => source.value && t.a.facts.includes(source.value))?.a.facts || [],
+)
 const paper = computed(() => editions.find((e) => e.id === source.value?.source.item))
 const row = computed(() => paper.value?.anchors[source.value?.source.index ?? -1])
 const removing = ref(''),
@@ -214,13 +220,10 @@ function toggle() {
     nav.value = false
   }
 }
-const label = (c: Claim) =>
-  c.label.split(' · ')[0] +
-  (c.label.startsWith('预印本') && !props.library
-    ? c.source.item.endsWith('v3')
-      ? ' v3'
-      : ' v1'
-    : '')
+function label(c: Claim) {
+  const e = editions.find((e) => e.id === c.source.item)
+  return e ? versionName(e) : c.label.split(' · ')[0]
+}
 function retracted(c: Claim) {
   const e = editions.find((e) => e.id === c.source.item)
   return e?.fields.kind === '预印本' && !!e.results?.withdrawal
@@ -232,6 +235,7 @@ function parts(a: PaperAnswer) {
 }
 function inspect(c: Claim) {
   source.value = c
+  nextTick(() => reader.value?.scrollTo(0, 0))
   nav.value = false
 }
 function close() {
@@ -357,12 +361,7 @@ function close() {
                 <template v-else>{{ part }}</template>
               </template>
             </p>
-            <div v-if="t.a.notice.length" class="notice">
-              <TriangleAlert :size="16" />
-              <div>
-                <p v-for="n in t.a.notice" :key="n">{{ n }}</p>
-              </div>
-            </div>
+            <AnswerReview :shelf="shelf" :answer="t.a" inline @inspect="inspect" />
             <button
               v-for="f in t.a.facts"
               :key="f.id"
@@ -432,29 +431,33 @@ function close() {
         </div>
       </div>
     </div>
-    <aside v-if="source && paper" class="reader" aria-label="出处核验">
+    <aside v-if="source && paper" ref="reader" class="reader" aria-label="出处核验">
       <div class="top">
         <strong>出处核验 · {{ source.id }}</strong
         ><button aria-label="关闭出处" class="icon-btn" @click="close"><X :size="17" /></button>
       </div>
+      <div v-if="citations.length > 1" class="targets">
+        <button v-for="f in citations" :key="f.id" :aria-pressed="source === f" @click="inspect(f)">
+          {{ f.id }} · {{ label(f) }} {{ f.metric === '撤回' ? '' : f.metric }}
+        </button>
+      </div>
       <b class="tag">{{ label(source) }} · 第 {{ source.source.page }} 页</b>
+      <span class="locator">{{ row?.locator || row?.section || '原文摘录' }}</span>
       <p v-if="retracted(source)" class="withdrawn">
         此稿已撤回，数据仅供追溯。请核对正式版和作者声明。
       </p>
+      <blockquote>{{ source.source.quote }}</blockquote>
+      <OriginalEvidence
+        :key="[source.source.item, source.source.index, source.id, source.metric].join('/')"
+        :claim="source"
+        :edition="paper"
+        :library="library?.id"
+        :revision="shelf.revision"
+      />
       <h3>{{ paper.fields.title || paper.name }}</h3>
       <p>{{ paper.fields.venue }} · {{ paper.date || paper.fields.year }}</p>
       <p v-if="paper.fields.doi">DOI {{ paper.fields.doi }}</p>
-      <div class="excerpt">
-        <strong>{{ row?.locator || row?.section || '原文摘录' }}</strong>
-        <blockquote>{{ source.source.quote }}</blockquote>
-      </div>
       <p class="claim">{{ source.text }}</p>
-      <a class="action primary" :href="source.source.path" target="_blank" rel="noreferrer"
-        >{{ library ? '库内核验原文' : '打开原始 PDF' }}<ArrowUpRight :size="14"
-      /></a>
-      <p v-if="!library" class="caption">
-        出版机构原件需联网，若未自动定位，请翻至第 {{ source.source.page }} 页。
-      </p>
     </aside>
   </div>
 </template>

@@ -30,6 +30,8 @@ await rename(join(out, 'runtime/bin/node'), join(out, 'runtime/node'))
 await Promise.all([
   cp('dist', join(out, 'dist'), { recursive: true }),
   cp('scripts/paper-model.mjs', join(out, 'scripts/paper-model.mjs')),
+  cp('scripts/paper-originals.mjs', join(out, 'scripts/paper-originals.mjs')),
+  cp('src/domain/researchPreset.json', join(out, 'src/domain/researchPreset.json')),
   cp('scripts/serve.mjs', join(out, 'scripts/serve.mjs')),
 ])
 const runtime = join(out, 'runtime/node')
