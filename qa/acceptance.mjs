@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process'
-import { readFile, mkdir } from 'node:fs/promises'
+import { readFile, mkdir, readdir } from 'node:fs/promises'
 import { resolve, sep } from 'node:path'
 import { chromium, expect as check } from '@playwright/test'
 
@@ -139,6 +139,22 @@ export async function verify() {
       const info = await page.request.get(root + 'release.json?check=' + mode.expected)
       expect(info.status()).toBe(200)
       expect(await info.json()).toEqual(release)
+      const originals = (await readdir(dir + '/paper-originals')).map((f) => 'paper-originals/' + f)
+      expect(originals).toHaveLength(6)
+      for (const file of [
+        'index.html',
+        release.entry,
+        'legacy.html',
+        'pdf-credits.html',
+        ...originals,
+      ]) {
+        const res = await page.request.get(root + file + '?check=' + mode.expected)
+        expect(res.status()).toBe(200)
+        expect((await res.body()).equals(await readFile(dir + '/' + file)), file).toBe(true)
+      }
+      console.log(
+        'P23 verified live entry, JavaScript, legacy page, credits and six PDFs byte for byte',
+      )
       await open()
     }
     await expect(entry).toHaveAttribute('src', '/research-kb-demo/' + release.entry)
