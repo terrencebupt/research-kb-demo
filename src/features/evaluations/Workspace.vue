@@ -421,7 +421,9 @@ function act(x: Action) {
           </div>
           <button
             v-if="
-              ['失败', '未通过'].includes(row.status) && ['待评审', '已完成'].includes(task.state)
+              !task.sealed &&
+              ['失败', '未通过'].includes(row.status) &&
+              ['待评审', '已完成'].includes(task.state)
             "
             class="action"
             :disabled="busy || (task.remote && !approve)"

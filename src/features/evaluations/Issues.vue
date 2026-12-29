@@ -138,7 +138,7 @@ async function submit(cmd?: Command) {
         </RouterLink>
         <p v-if="!data.rows.length">暂无问题</p>
       </aside>
-      <section class="stack">
+      <section class="stack" :aria-busy="busy">
         <article v-if="data.preview" class="panel stack">
           <h2>登记{{ source?.kind }}问题</h2>
           <b>{{ data.preview.question }}</b>
@@ -191,13 +191,13 @@ async function submit(cmd?: Command) {
             <p>改写问题，移除姓名、联系方式与业务标识。保存草稿后核对语义和预期答案。</p>
             <textarea aria-label="脱敏问题" placeholder="脱敏问题" v-model="question" />
             <input v-model="expected" aria-label="预期关键词" placeholder="预期关键词，用 | 分隔" />
-            <select v-if="d.current.kind === '制度'" v-model="evidence" aria-label="预期证据">
+            <select v-model="evidence" aria-label="预期证据">
               <option value="">选择预期证据</option>
               <option v-for="doc in d.docs" :key="doc.key" :value="doc.key">
                 {{ doc.name }} · {{ doc.key }}
               </option>
             </select>
-            <input v-else v-model="evidence" placeholder="原件编号@版本" aria-label="预期证据" />
+
             <button
               class="action"
               :disabled="busy"
@@ -217,7 +217,12 @@ async function submit(cmd?: Command) {
               <RouterLink v-if="!base" to="/agent/evaluations"
                 >请先在原版本完成基线评测 ↗</RouterLink
               >
-              <input v-model="note" placeholder="脱敏复核意见" aria-label="脱敏复核意见" />
+              <input
+                :disabled="busy"
+                v-model="note"
+                placeholder="脱敏复核意见"
+                aria-label="脱敏复核意见"
+              />
               <button
                 class="action primary"
                 :disabled="
@@ -261,7 +266,12 @@ async function submit(cmd?: Command) {
                 >
                 <RouterLink :to="run(i.tests.full)">全量回归 · {{ d.results.full }} ↗</RouterLink>
               </div>
-              <p v-if="d.results.reason">{{ d.results.reason }}。打开待执行任务，点击“继续”。</p>
+              <p v-if="d.results.reason">
+                {{ d.results.reason }}。<template
+                  v-if="d.results.single === '已暂停' || d.results.full === '已暂停'"
+                  >打开暂停的任务，点击“继续”。</template
+                >
+              </p>
               <b>新增退化 · {{ d.results.lost.length }} 题</b>
               <div v-for="row in d.results.lost" :key="row.attempt" class="line">
                 <RouterLink
@@ -285,6 +295,7 @@ async function submit(cmd?: Command) {
             <template v-if="i.outcome || i.owner === s.role">
               <textarea
                 v-model="note"
+                :disabled="busy"
                 aria-label="操作理由"
                 placeholder="填写变更依据、退化处置或审批理由，请勿包含个人信息"
               />

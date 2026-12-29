@@ -3,10 +3,13 @@ import { validate, type Context } from './service'
 import { canInspectAgent } from './agentAnswers'
 import { agents, official } from '../domain/agents'
 import { canViewTurn } from '../domain/citations'
-import type { Meta, Role } from '../domain/model'
+import { roles, type Meta, type Role } from '../domain/model'
+import { presetId } from '../domain/paperSources'
+import { paperShelf } from './paperLinks'
 import { sensitiveHit } from '../domain/system'
 import { catalog, targets, key, dataset, save } from './evaluations'
 import {
+  scoreCase,
   parseCases,
   datasetKey,
   validateRules,
@@ -67,6 +70,7 @@ function permitted(m: Meta, r: Role, v: Target) {
   )
   if (!current) return false
   if (current.scope === v.scope) return true
+  if (v.kind === '科研') return false
   // A newer library may add items. It must not expose a removed or inaccessible source.
   const [, before, owner] = JSON.parse(v.scope),
     [, after, now] = JSON.parse(current.scope)
@@ -95,7 +99,7 @@ async function evidence(
   if (o.kind === '评测') {
     const batch = await snapshot(m, t, creator, o.run)
     const { task, dataset: d } = batch
-    check(permitted(m, r, task.target))
+    check(permitted(m, r, task.target) && (!original || same(original, task.target)))
     const i = task.rows.findIndex((x) => x.id === o.row),
       row = task.rows[i]
     const a = row?.attempts.find((x) => x.id === o.ref)
@@ -113,7 +117,7 @@ async function evidence(
       const base = await snapshot(m, t, creator, task.source!)
       const original = base.task.rows[i]?.attempts.find((x) => x.id === task.sourceAttempts?.[i])
       check(same(task.target, base.task.target) && original)
-      if (original.output?.sources.length && original.checks.引用)
+      if (original.output?.sources.length && scoreCase(d.rows[i], original.output, ['引用']).引用)
         restored = base.task.id + ' / ' + original.id
     }
     return {
@@ -169,14 +173,25 @@ async function inspect(m: Meta, t: Table, r: Role, i: Issue) {
   const current = scope.targets
     .filter((x) => x.app === i.original.app && x.library === i.original.library)
     .at(-1)!
-  const docs = scope.libraries.find((l) => l.id === current.library)!.docs
+  const library = scope.libraries.find((l) => l.id === current.library)!
+  let docs = library.docs
+  if (library.research && library.id !== presetId && !e.batch) {
+    const owner = agents(m).find((a) => a.id === current.app)?.owner ?? r
+    const shelf = await paperShelf(m, t, r, library.id, owner)
+    docs = shelf.editions.map((x) => ({ key: x.id + '@' + x.n, name: x.name }))
+  } else if (!library.research) {
+    const [, allowed] = JSON.parse(current.scope)
+    docs = docs.filter((x) => allowed.includes(x.key))
+  }
+  check(!i.draft?.evidence || docs.some((x) => x.key === i.draft!.evidence), '原证据已失效或不可用')
   const { batch, ...info } = e
   const c: Book = (await read(m, t, r, 'index')) ?? { datasets: [], tasks: [] }
   const options = c.tasks.filter(
     (x) =>
       x.state === '已完成' &&
       same(i.original, x.target) &&
-      !['模拟注入', '回放评分'].includes(x.mode),
+      !['模拟注入', '回放评分'].includes(x.mode) &&
+      !x.issueId,
   )
   const test = i.tests
   let results
@@ -184,7 +199,12 @@ async function inspect(m: Meta, t: Table, r: Role, i: Issue) {
     check(i.fix && permitted(m, r, i.fix.target))
     const one = await snapshot(m, t, test.by, test.single),
       all = await snapshot(m, t, test.by, test.full)
-    check(one.task.issueId === i.id && all.task.issueId === i.id)
+    check(
+      one.task.issueId === i.id &&
+        all.task.issueId === i.id &&
+        same(one.task.target, i.fix.target) &&
+        same(all.task.target, i.fix.target),
+    )
     results = regression(i, one.task, all.task)
   }
   return { issue: i, info, choices, current, docs, options, results, batch }
@@ -339,13 +359,14 @@ export const actIssue = (ctx: Context, id: string, rev: number, x: Command) =>
     check(i.owner === r || x.op === '分派' || x.op === '重开', '仅处理人可执行')
     let text: string = x.op
     const note = 'note' in x ? clean(m, x.note) : ''
+    check(note || ['分派', '脱敏', '验证'].includes(x.op), '请填写操作理由')
     const c = await catalog(ctx, m, t)
     switch (x.op) {
       case '分派':
         check(choices.includes(x.owner), '处理人无权查看原记录')
         check(!i.tests, '验证期间请由原处理人完成复测')
         i.owner = x.owner
-        text += ' · ' + x.owner
+        text += ' · ' + roles[x.owner]
         break
       case '脱敏': {
         check(!batch && !info.simulation && !i.reviewed)
@@ -356,7 +377,6 @@ export const actIssue = (ctx: Context, id: string, rev: number, x: Command) =>
           '请先改写原问题并脱敏',
         )
         const allowed = docs.map((d) => d.key)
-        if (current.kind === '科研' && /^[\w.-]+@\d+$/.test(x.evidence)) allowed.push(x.evidence)
         i.draft = parseCases(
           [{ id: 'I-' + i.id, question, expected, evidence: x.evidence }],
           allowed,
@@ -370,7 +390,7 @@ export const actIssue = (ctx: Context, id: string, rev: number, x: Command) =>
           '请选择同版本已完成的基线任务',
         )
         const { task } = await snapshot(m, t, r, x.baseline)
-        check(!task.source && same(task.target, i.original))
+        check(!task.source && !task.issueId && same(task.target, i.original), '请选择独立基线任务')
         check(
           i.draft.evidence || !task.rules.some((x) => x === '引用' || x === '检索'),
           '基线包含检索或引用，请先补充证据',
@@ -435,6 +455,13 @@ export const actIssue = (ctx: Context, id: string, rev: number, x: Command) =>
         } else {
           check(same(current, f.target), '修复版本已变化，需重新验证')
           check(results && !results.reason, results?.reason || '请先完成复测与回归')
+          // Seal both results in the approval transaction. Later retries require fresh runs.
+          for (const runId of [i.tests!.single, i.tests!.full]) {
+            const run: Run = await read(m, t, r, 'run/' + runId)
+            run.sealed = true
+            run.revision++
+            await save(ctx, t, c, run)
+          }
           i.outcome = f.kind === '知识修订' ? '知识修订已验证' : '策略修订已验证'
         }
         text += ' · ' + i.outcome + ' · ' + note

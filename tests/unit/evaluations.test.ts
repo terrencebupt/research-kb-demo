@@ -1,3 +1,5 @@
+import { applyAgent } from '../../src/application/agents'
+import { failAnswer, pendingAnswers } from '../../src/application/agentAnswers'
 import { issueBoard, actIssue, registerIssue } from '../../src/application/issues'
 import type { Command, Origin } from '../../src/domain/issues'
 import { archiveBatches, readReport } from '../../src/application/evaluations'
@@ -520,5 +522,47 @@ it('P22 正式反馈先改写复核，分派校验，知识修订全量新增退
   expect(lost.map((x) => x.id)).toEqual(['TR-02'])
   await doIssue(id, { op: '处置', attempt: lost[0].attempt, note: '转交出行审批规则维护人' })
   expect((await doIssue(id, close)).outcome).toBe('知识修订已验证')
+  const sealed = await getTask(ctx, tests.full)
+  await expect(
+    updateTask(ctx, sealed.id, sealed.revision, { op: '重试', id: 'TR-02' }),
+  ).rejects.toThrow('锁定')
   expect(fetch).not.toHaveBeenCalled()
+})
+it('P22 非注入失败与后续模拟分开登记，跨身份只允许被分派且有权的处理人访问', async () => {
+  const agent = agents(m).find((a) => a.id === 'G')!
+  applyAgent(m, 'a', {
+    op: 'send',
+    id: 'G',
+    question: sampleCases[0].question,
+    turn: 'retry',
+    thread: 'case',
+    channel: '站内',
+  })
+  expect(failAnswer(m, pendingAnswers(m)[0])).toBe(true)
+  const origin = { kind: '执行失败', app: 'G', turn: 'retry', ref: '1' } as const
+  const id = await registerIssue(ctx, origin)
+  applyAgent(m, 'a', { op: 'retry', id: 'G', turn: 'retry', attempt: 1 })
+  agent.turns[0].fault = '模型超时'
+  expect(failAnswer(m, pendingAnswers(m)[0])).toBe(true)
+  expect((await detail(id)).info).toMatchObject({ simulation: false, detail: '检索故障' })
+  const second = await registerIssue(ctx, { ...origin, ref: '2' })
+  expect(second).not.toBe(id)
+  expect((await detail(second)).info.simulation).toBe(true)
+  await expect(
+    doIssue(id, { op: '变更', kind: '模拟注入', note: '尝试错误归类' }),
+  ).rejects.toThrow()
+  const editor: Context = {
+    ...ctx,
+    role: 'editor',
+    generation: m.directory!.changes.editor,
+    session: m.sessions.editor.revision,
+  }
+  expect((await issueBoard(editor)).rows).toHaveLength(0)
+  const assigned = await doIssue(id, { op: '分派', owner: 'editor' })
+  expect((await issueBoard(editor, id)).detail?.issue.id).toBe(id)
+  delete agent.members.editor
+  expect((await issueBoard(editor)).rows[0].state).toBe('不可用')
+  await expect(
+    actIssue(editor, id, assigned.revision, { op: '分派', owner: 'a' }),
+  ).rejects.toThrow()
 })

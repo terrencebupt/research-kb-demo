@@ -58,6 +58,7 @@ type Entry = Pick<
   | 'dataset'
   | 'revision'
   | 'remote'
+  | 'issueId'
 > & { total: number; done: number }
 type Catalog = { datasets: Dataset[]; tasks: Entry[] }
 export async function catalog(ctx: Context, m: Meta, t: Table): Promise<Catalog> {
@@ -83,7 +84,8 @@ function documents(m: Meta, r: Role, library: string, owner = r) {
     return [{ key: i.id + '@' + v.n, name: v.title }]
   })
 }
-const presetRevision = openPreset().revision
+const { revision: presetRevision, editions } = openPreset()
+const presetDocs = editions.map((e) => ({ key: e.id + '@' + e.n, name: e.name }))
 export function targets(m: Meta, r: Role) {
   const list: Target[] = []
   const libs = m.knowledge.libraries
@@ -152,7 +154,7 @@ export function targets(m: Meta, r: Role) {
       name: presetName,
       revision: presetRevision,
       research: true,
-      docs: [],
+      docs: presetDocs,
     })
   return { targets: list, libraries: libs }
 }
@@ -178,6 +180,7 @@ async function readRun(ctx: Context, m: Meta, t: Table, id: string): Promise<Run
 export async function save(ctx: Context, t: WriteTable, c: Catalog, run: Run) {
   const { id, state, name, version, started, mode, target, dataset, revision, remote } = run
   const entry = {
+    issueId: run.issueId,
     id,
     state,
     name,

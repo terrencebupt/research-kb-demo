@@ -67,6 +67,7 @@ export type Row = {
 }
 export type Run = Settings & {
   issueId?: string
+  sealed?: boolean
   sourceAttempts?: (string | undefined)[]
   id: string
   started: number
@@ -181,6 +182,7 @@ export type Action =
   | { op: '暂停' | '继续' | '取消' | '重试'; id?: string; approved?: boolean }
   | { op: '评审'; id: string; pass: boolean; note: string }
 export function control(run: Run, revision: number, x: Action, actor: Role) {
+  if (run.sealed) throw Error('审批记录已锁定，请重开问题并创建新任务')
   if (run.revision !== revision || run.state === '已取消') throw Error('任务状态已变化，请刷新')
   if (x.op === '评审') {
     const row = run.rows.find((r) => r.id === x.id)

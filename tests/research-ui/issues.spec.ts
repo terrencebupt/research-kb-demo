@@ -9,7 +9,9 @@ async function ask(page: Page) {
 }
 async function approve(page: Page, action: string) {
   await page.getByLabel('操作理由').fill('已核对原记录')
+  await expect(page.getByRole('button', { name: action, exact: true })).toBeEnabled()
   await click(page, action)
+  if (action === '关联变更') await expect(page.locator('.issues section')).toContainText('变更 · ')
 }
 test('P22 正式点踩从会话登记，跳回反馈，重复进入定位同一单，复核后才入集', async ({ page }) => {
   await page.goto('/agent/evaluations')
@@ -48,6 +50,7 @@ test('P22 单次执行超时，原题重试后仅登记模拟恢复', async ({ p
   await expect(page.locator('.ag-turn')).toContainText('行程单')
   await expect(page.locator('.ag-turn')).not.toContainText('本次回答未完成')
   await follow(page, '跟踪第 1 次失败')
+  await expect(page.locator('.issues section')).toContainText('已找到未注入的成功记录')
   await approve(page, '关联变更')
   await approve(page, '人工确认关闭')
   await expect(page.locator('.issues aside')).toContainText('模拟恢复')
@@ -69,4 +72,59 @@ test('P22 科研错题 A01 补标与重开保留首轮及审批记录', async ({
   await expect(page.locator('.issues section')).toContainText('关闭 · 重新标注')
   await follow(page, '查看原记录 ↗')
   await expect(page.locator('.snapshot[data-case="A01"]')).toBeVisible()
+})
+
+test('P22 发布新检索策略，复测和回归均复用评测任务，审批后锁定记录', async ({ page }) => {
+  test.setTimeout(60000)
+  await page.goto('/agent/evaluations')
+  const panel = page.locator('.evaluation')
+  await panel.getByLabel('题集名称').fill('审批回归')
+  await panel.getByText('导入 JSON', { exact: true }).click()
+  await panel
+    .getByLabel('题集 JSON')
+    .fill(
+      JSON.stringify([
+        { id: 'T1', question: '如何申请出差？', expected: '提交申请', evidence: 'Q@1' },
+      ]),
+    )
+  await click(page, '校验并导入')
+  await click(page, '发布题集')
+  await panel.getByLabel('人工评审').check()
+  await click(page, '开始评测')
+  async function review(pass: boolean) {
+    await expect(panel.locator('.state')).toHaveText('待评审')
+    await panel.locator('.result summary').click()
+    await panel.getByPlaceholder('评审意见').fill(pass ? '符合预期' : '需扩大检索范围并复核')
+    await click(page, pass ? '评审通过' : '评审不通过')
+    await expect(panel.locator('.state')).toHaveText('已完成')
+  }
+  await review(false)
+  await follow(page, '跟踪问题')
+  await click(page, '登记问题')
+  await expect(page.locator('.issues aside a')).toHaveCount(1)
+  const issue = page.url()
+  await follow(page, '应用配置 ↗')
+  await click(page, '参数配置')
+  await click(page, '检索配置')
+  await page.getByLabel('召回数量', { exact: true }).fill('21')
+  await click(page, '保存')
+  await expect(page.getByRole('status')).toContainText('已保存草稿')
+  await click(page, '发布渠道')
+  await click(page, '发布配置')
+  await click(page, '确认发布')
+  await expect(page.locator('.ag-heading').locator('..')).toContainText('站内版本 a2')
+  await page.goto(issue)
+  await approve(page, '关联变更')
+  await click(page, '创建复测和回归任务')
+  for (const label of ['同题复测', '全量回归']) {
+    await follow(page, label + ' · 已暂停 ↗')
+    await expect(panel).toContainText('差旅助手 · a2')
+    await click(page, '继续')
+    await review(true)
+    await follow(page, '返回问题单')
+  }
+  await approve(page, '人工确认关闭')
+  await expect(page.locator('.issues aside')).toContainText('策略修订已验证')
+  await follow(page, '查看原记录 ↗')
+  await expect(page.locator('.snapshot[data-case="T1"]')).toContainText('未通过')
 })
