@@ -5,7 +5,7 @@ import { X, BookOpen, ClipboardCheck } from 'lucide-vue-next'
 import type { Shelf, Claim, PaperAnswer } from '../../domain/paperQA'
 import AnswerReview from './AnswerReview.vue'
 import OriginalEvidence from './OriginalEvidence.vue'
-import { versionName } from '../../domain/paperReview'
+import { statistic, versionName } from '../../domain/paperReview'
 import { presetId } from '../../domain/paperSources'
 const props = defineProps<{
   shelf: Shelf
@@ -42,15 +42,18 @@ function parts(a: PaperAnswer) {
     .split(/(\[E\d+\])/)
     .map((text) => a.facts.find((f) => '[' + f.id + ']' === text) ?? text)
 }
-// A conclusion can cite a result without giving the estimate. Keep that result visible.
-const inlineFacts = computed(() =>
-  props.answer.facts.filter((f) =>
-    f.metric === '撤回'
-      ? props.answer.facts.every((claim) => claim.metric === '撤回')
-      : !props.answer.summary.includes('[' + f.id + ']') ||
-        (f.value?.length && !props.answer.summary.includes(String(f.value[0]))),
-  ),
-)
+// If the conclusion already names the endpoint and effect, show the estimate once.
+const inlineFacts = computed(() => {
+  const { facts, summary } = props.answer
+  const withdrawalOnly = facts.every((f) => f.metric === '撤回')
+  return facts.flatMap((f) => {
+    if (f.metric === '撤回' && !withdrawalOnly) return []
+    const cited = summary.includes('[' + f.id + ']')
+    if (cited && f.metric === 'P' && summary.includes('P = ' + f.value?.[0])) return []
+    const concise = cited && f.metric !== 'count' && !!f.value?.length
+    return [{ f, cited, text: concise ? statistic(f) : f.text }]
+  })
+})
 let trigger: HTMLElement | null = null
 watch(
   () => props.active,
@@ -101,17 +104,11 @@ function close() {
       </template>
     </p>
     <div v-if="inlineFacts.length" class="facts">
-      <div v-for="f in inlineFacts" :key="f.id">
+      <div v-for="{ f, cited, text } in inlineFacts" :key="f.id">
         <span>{{ label(f) }}<span v-if="retracted(f)"> · 已撤回</span></span>
         <p>
-          {{ f.text }}
-          <button
-            v-if="!answer.summary.includes('[' + f.id + ']')"
-            class="cite"
-            @click="inspect(f)"
-          >
-            {{ f.id }}
-          </button>
+          {{ text }}
+          <button v-if="!cited" class="cite" @click="inspect(f)">{{ f.id }}</button>
         </p>
       </div>
     </div>
@@ -223,7 +220,8 @@ function close() {
 .facts > div {
   display: grid;
   grid-template-columns: 100px minmax(0, 1fr);
-  padding: 9px 0;
+  font-variant-numeric: tabular-nums;
+  padding: 6px 0;
   gap: 10px;
   align-items: baseline;
   font-size: 14px;
@@ -361,8 +359,9 @@ blockquote {
 }
 @container (max-width:610px) {
   .facts > div {
-    grid-template-columns: 1fr;
-    gap: 2px;
+    grid-template-columns: 78px minmax(0, 1fr);
+    gap: 5px;
+    font-size: 13px;
   }
   .summary {
     font-size: 15px;

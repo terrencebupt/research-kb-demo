@@ -27,7 +27,7 @@ async function preview(page: Page) {
   await page.evaluate(() => document.fonts.ready.then(() => undefined))
   const jpeg = await page.screenshot({
     type: 'jpeg',
-    quality: 84,
+    quality: 75,
     animations: 'disabled',
     caret: 'hide',
     style: '.account-box { visibility: hidden !important }',
@@ -74,6 +74,36 @@ for (const width of [1440, 390]) {
       'artifacts/platform/chat-' + width + '.json',
       JSON.stringify({ width, height, welcome, answered }),
     )
+    // A single collapsed visual log for clients that cannot open Actions ZIP artifacts.
+    // Only the public fixture is shown, with the account widget hidden.
+    if (process.env.GITHUB_ACTIONS) {
+      await writeFile(
+        'artifacts/platform/chat-preview-' + width + '.log',
+        [welcome, answered]
+          .flatMap((jpeg, index) =>
+            jpeg
+              .match(/.{1,8000}/g)!
+              .map((chunk) => 'preview-' + width + '-' + index + ' ' + chunk),
+          )
+          .join('\n') + '\n',
+      )
+    }
+    const source = button(page, 'E2')
+    await source.click()
+    const reader = turn.getByRole('complementary', { name: '出处核验' })
+    await expect(reader).toContainText('此稿已撤回')
+    const readerBox = (await reader.boundingBox())!
+    expect(readerBox.x + readerBox.width).toBeLessThanOrEqual(width + 1)
+    if (width === 1440) {
+      const textBox = (await answer.boundingBox())!
+      expect(textBox.x + textBox.width).toBeLessThanOrEqual(readerBox.x)
+    } else {
+      const conversation = (await page.locator('.ag-conversation').boundingBox())!
+      expect(readerBox.width).toBeGreaterThanOrEqual(conversation.width - 1)
+    }
+    await page.keyboard.press('Escape')
+    await expect(reader).toHaveCount(0)
+    await expect(source).toBeFocused()
     await expect(turn).toHaveAttribute('data-answer', /.+/)
     const id = await turn.getAttribute('data-answer')
     await page.reload()
@@ -102,7 +132,11 @@ test('科研停止后恢复输入，新会话不会收到上一轮的迟到回�
   const other = '四药联合治疗能显著降低 28 天死亡率吗？'
   await input.fill(other)
   await input.press('Enter')
-  await expect(page.locator('.ag-turn')).toContainText('0.53')
+  const values = page.locator('.ag-turn .facts')
+  await expect(values).toContainText('HR 0.53')
+  await expect(values).toContainText('95% CI')
+  await expect(values).not.toContainText('FTC/TDF')
+  await expect(page.locator('.ag-turn .summary')).toContainText('绝对风险差未达显著')
   await page.reload()
   const history = page.locator('.ag-side')
   const search = history.getByRole('searchbox', { name: '搜索会话' })
