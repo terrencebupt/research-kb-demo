@@ -43,7 +43,8 @@ import {
   type Thread,
 } from '../../application/researchThreads'
 import { useSession } from '../../application/session'
-import { askPaper } from '../../application/service'
+import { answerPreset } from '../../application/presetConsult'
+import { askPaper, authorizePublicQuestion } from '../../application/service'
 import type { LibraryView } from '../../domain/knowledge'
 import type { Sample } from '../../domain/paperAudit'
 const emit = defineEmits<{ evaluate: [sample?: Sample] }>()
@@ -82,6 +83,8 @@ const turns = computed(() => current.value.turns)
 const q = ref(''),
   input = ref<HTMLTextAreaElement>(),
   stream = ref<HTMLElement>()
+const remote = ref(false)
+const online = import.meta.env.MODE === 'pages'
 const nav = ref(false),
   hidden = ref(false)
 const pending = shallowRef<AbortController>()
@@ -174,7 +177,11 @@ async function ask(value: string) {
           { ...args, library: props.library.id, remote: false },
           ctrl.signal,
         )
-      : askPreset(props.shelf, args)
+      : remote.value && !online
+        ? await answerPreset(props.shelf, args, ctrl.signal, (x, plan) =>
+            authorizePublicQuestion(session.data!.context, x, plan),
+          )
+        : askPreset(props.shelf, args)
     if (ctrl.signal.aborted) return
     const t = current.value
     t.turns.push({ q: question, a })
@@ -323,7 +330,11 @@ function close() {
           <PanelLeft :size="17" />
         </button>
         <span class="cut">{{ work ? scopeName(work) : library?.name || presetName }}</span>
-        <span class="mode">本地核验</span>
+        <span v-if="library || online" class="mode">本地核验</span>
+        <select v-else class="mode" v-model="remote" aria-label="核验方式" :disabled="!!pending">
+          <option :value="false">本地核验</option>
+          <option :value="true">DeepSeek 核验</option>
+        </select>
         <button
           class="icon-btn push"
           aria-label="开始新对话"
@@ -355,7 +366,15 @@ function close() {
         <div v-else class="turns" aria-live="polite">
           <article v-for="(t, i) in turns" :key="current.id + i">
             <p class="bubble">{{ t.q }}</p>
-            <div class="author"><BookOpenText :size="17" />科研助手</div>
+            <div class="author">
+              <BookOpenText :size="17" />科研助手
+              <small
+                v-if="
+                  t.a.selected.length || t.a.model.includes('降级') || t.a.model.includes('未调用')
+                "
+                >{{ t.a.model }} {{ t.a.tokens ? ' · ' + t.a.tokens + ' tokens' : '' }}</small
+              >
+            </div>
             <p class="summary">
               <template v-for="(part, j) in parts(t.a)" :key="j">
                 <button v-if="typeof part !== 'string'" class="cite" @click="inspect(part)">
@@ -416,6 +435,10 @@ function close() {
             {{ text }}
           </button>
         </div>
+        <small v-if="remote"
+          >将问题与公开证据摘录发给
+          DeepSeek，按调用计费。服务异常时改用本地核验，刷新仅恢复本地结果。</small
+        >
         <div v-if="failed" role="alert">{{ failed }}</div>
         <form @submit.prevent="ask(q)">
           <textarea

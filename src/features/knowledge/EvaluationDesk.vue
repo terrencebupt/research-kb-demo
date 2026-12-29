@@ -209,7 +209,15 @@ onMounted(() =>
       <div class="line">
         <small
           >{{ sample.row ? sample.row.id + ' · 冻结题集' : '对话送评 · 引用核验' }} ·
-          {{ sample.remote ? 'DeepSeek 批次' : '本地核验' }}</small
+          {{
+            sample.remote
+              ? 'DeepSeek 批次'
+              : sample.answer?.selected.length
+                ? '模型辅助回答 · 按本地证据复测'
+                : sample.answer?.model === '本地降级'
+                  ? '本地降级'
+                  : '本地核验'
+          }}</small
         >
         <button class="action" @click="goToRecord">
           {{ selected ? '处理记录 · ' + state : '登记问题' }} <ArrowRight :size="14" />

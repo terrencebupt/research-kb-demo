@@ -1,4 +1,4 @@
-import { prepareQuestion, consult, saveQuestion, type Ask } from './paperQuestions'
+import { checkTransfer, prepareQuestion, consult, saveQuestion, type Ask } from './paperQuestions'
 import { paperShelf } from './paperLinks'
 import {
   system,
@@ -1021,6 +1021,16 @@ export const retrieve = (
     return results.sort((a, b) => b.score - a.score).slice(0, limit)
   })
 
+export async function authorizePublicQuestion(
+  ctx: Context,
+  x: Ask,
+  plan: Parameters<typeof checkTransfer>[2],
+) {
+  await transact('readonly', async (m) => {
+    validate(m, ctx)
+    checkTransfer(m, x, plan)
+  })
+}
 export async function askPaper(ctx: Context, input: Ask, signal?: AbortSignal) {
   const x: Ask = JSON.parse(JSON.stringify(input))
   const start = performance.now()
