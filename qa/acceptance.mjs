@@ -116,6 +116,10 @@ export async function verify() {
       await expect(page.locator('.ag-cite')).toContainText('第 12 页')
       const before = await snapshot()
       expect(before.ordinary).toHaveLength(1)
+      // P15 also initializes the monthly sample table on first write.
+      const table = pristine.libraries.find((x) => x[0] === 'S')[7]
+      expect(table).toEqual([])
+      table.push(['T1', {}])
       expect(before.libraries.slice(0, pristine.libraries.length)).toEqual(pristine.libraries)
       expect(before.libraries.slice(pristine.libraries.length).map((x) => x[0])).toEqual([
         'finance',
