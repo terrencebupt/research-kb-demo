@@ -329,7 +329,11 @@ test('K19、K24 Office 限配套样例，删除保留容量，彻底移除释放
   await btn(p, 'DOCX').click()
   await btn(p, 'XLSX').click()
   await btn(p, '确认导入').click()
-  await expect(p.locator('tbody tr').filter({ hasText: '处理完成' })).toHaveCount(2)
+  await expect(d).toHaveCount(0)
+  await expect(p.locator('tbody tr')).toHaveCount(2)
+  await expect(p.locator('tbody tr').filter({ hasText: '处理完成' })).toHaveCount(2, {
+    timeout: 15000,
+  })
   const capacity = await p.locator('.library-tree .fields').innerText()
   await btn(p, '更多操作 借阅须知.docx').click()
   await btn(p, '删除').click()
