@@ -1,3 +1,4 @@
+import { capture } from '../domain/supplement'
 import type { Meta } from '../domain/model'
 import { transact, type ReadTable, type WriteTable } from '../infra/database'
 import { validate, type Context } from './service'
@@ -16,7 +17,7 @@ export function publicTrial(s: Shelf, id: string) {
   const { q, shelf } = trialInput(s, presetName, presetId, c, false)
   const answer = askPreset(shelf, q)
   finishExecution(beginExecution(answer, '评测'), answer, q)
-  return judge(shelf, c, answer, 'public')
+  return capture(shelf, q, judge(shelf, c, answer, 'public'))
 }
 export type CaseBook = { library: string; items: string[]; key: string; tickets: Ticket[] }
 export function writeCase(items: Ticket[], record: Ticket) {

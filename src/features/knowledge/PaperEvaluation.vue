@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { archiveBatches } from '../../application/evaluations'
+import FaultPairs from '../evaluations/FaultPairs.vue'
 import ExecutionTrace from '../knowledge/ExecutionTrace.vue'
 import { isPages } from '../../infra/paths'
 import { computed, ref, shallowRef, onBeforeUnmount, watch } from 'vue'
@@ -6,14 +8,7 @@ import { Play, Pause, Download, RefreshCw, Search, ChevronRight } from 'lucide-v
 import { useSession } from '../../application/session'
 import { readBatches, beginBatch, nextTrial, type Batch } from '../../application/paperBench'
 import type { LibraryView } from '../../domain/knowledge'
-import {
-  bench,
-  previousBad,
-  injections,
-  expected,
-  totals,
-  editionId,
-} from '../../domain/paperBench'
+import { bench, previousBad, expected, totals, editionId } from '../../domain/paperBench'
 import { historyNotes } from '../../domain/paperHistory'
 import { supplement } from '../../domain/supplement'
 import archived from '../../../docs/research/p6-results.json'
@@ -78,6 +73,7 @@ const runs = shallowRef<Batch[]>([]),
 const run = computed(() => runs.value.find((b) => b.id === current.value))
 const rows = computed(() => run.value?.rows || [])
 const comparison = computed(() => {
+  if (filter.value !== '全部' || search.value) return
   const b = run.value
   if (!b || b.rows.length !== b.ids.length) return
   const before = runs.value.find(
@@ -120,11 +116,37 @@ function demoBatch(ids: string[]): Batch {
   }
 }
 const adjudicated = computed(() =>
-  shelf.value ? rows.value.filter((r) => supplement(shelf.value!, r)).map((r) => r.id) : [],
+  shelf.value ? filtered.value.filter((r) => supplement(shelf.value!, r)).map((r) => r.id) : [],
 )
-const stats = computed(() => totals(rows.value))
+const filtered = computed(() => rows.value.filter((r) => visible.value.some((v) => v.id === r.id)))
+const stats = computed(() => totals(filtered.value))
+const saving = ref(false)
+async function report(metric?: string, other?: Batch, question?: string) {
+  if (!s.data || !run.value || saving.value || active.value) return
+  saving.value = true
+  const b = run.value
+  try {
+    await archiveBatches(s.data.context, other ? [b, other] : [b])
+    await router.push({
+      path: '/agent/evaluations/report/' + b.id,
+      query: {
+        metric: metric === '回答通过' ? '题目通过' : metric,
+        part: metric === '版本不符' ? '命中' : undefined,
+        search: search.value || undefined,
+        group: filter.value,
+        other: other?.id,
+        case: question,
+      },
+    })
+  } catch (e) {
+    message.value = (e as Error).message
+  } finally {
+    saving.value = false
+  }
+}
+
 const unknownTokens = computed(() =>
-  rows.value.some((r) => {
+  filtered.value.some((r) => {
     const request = (r.answer?.execution ?? r.failureTrace)?.request
     return request
       ? request.upstream !== '未调用' && request.tokens === undefined
@@ -185,7 +207,7 @@ const visible = computed(() =>
     )
   }),
 )
-const ratio = (n: number, d: number) => (d ? n + '/' + d : '—')
+const ratio = (n: number, d: number) => (d ? n + '/' + d : '未测')
 const time = (n: number) => new Date(n).toLocaleString('zh-CN', { hour12: false })
 let ticket = 0
 async function load() {
@@ -286,7 +308,10 @@ async function download() {
           (v) => v.id === current.value,
         )
     if (!b) throw Error('记录已失效')
+    const scoped = b.rows.filter((r) => visible.value.some((c) => c.id === r.id))
     const data = {
+      filter: filter.value,
+      search: search.value,
       policy: b.policy,
       id: b.id,
       started: b.started,
@@ -294,9 +319,9 @@ async function download() {
       planned: b.ids.length,
       revision: b.revision,
       sources: b.sources.map(({ hash, v, kind }) => ({ hash, v, kind })),
-      totals: { ...totals(b.rows), tokenUsageIncomplete: unknownTokens.value },
+      totals: { ...totals(scoped), tokenUsageIncomplete: unknownTokens.value },
       postHoc: { revision: 'P12.1', verifiedOptional: adjudicated.value },
-      rows: b.rows.map(({ answer, ...r }) => ({
+      rows: scoped.map(({ answer, ...r }) => ({
         ...r,
         model: answer?.model,
         execution: answer?.execution,
@@ -436,7 +461,14 @@ async function download() {
           >
             继续{{ run.remote ? ' DeepSeek' : '本地' }}评测
           </button>
-          <button class="action push" :disabled="!!active" @click="download">
+          <button
+            class="action push"
+            :disabled="!!active || saving || run.rows.length !== run.ids.length"
+            @click="report()"
+          >
+            查看评测报告
+          </button>
+          <button class="action" :disabled="!!active" @click="download">
             <Download />导出指标
           </button>
         </template>
@@ -447,7 +479,7 @@ async function download() {
         :max="run.ids.length"
       />
       <div class="metrics">
-        <div
+        <button
           v-for="(val, key) in {
             回答通过: ratio(stats.passed, stats.n),
             观点覆盖: ratio(stats.covered, stats.required),
@@ -457,9 +489,13 @@ async function download() {
             原文落点: ratio(stats.landed, stats.links),
           }"
           :key="key"
+          :disabled="
+            !run || !!active || saving || run.rows.length !== run.ids.length || val === '未测'
+          "
+          @click="report(key)"
         >
           <span>{{ key }}</span><b>{{ val }}</b>
-        </div>
+        </button>
       </div>
       <div v-if="adjudicated.length" class="delta">
         <b>事后补标 P12.1</b> · {{ adjudicated.join('、') }} 的可选 aRR 已按原文另核。补标口径通过
@@ -491,6 +527,7 @@ async function download() {
       {{ comparison.old.passed }} → {{ stats.passed }}　版本不符 {{ comparison.old.wrong }} →
       {{ stats.wrong }}　 修复 {{ comparison.fixed.length }} 题　新增失败
       {{ comparison.newFailures.length }} 题
+      <button class="text-action" @click="report(undefined, comparison.before)">并排比较</button>
       <button
         class="text-action"
         v-for="r in [...comparison.newFailures, ...comparison.fixed]"
@@ -557,33 +594,7 @@ async function download() {
         独立留出研究 RECOVERY 首测 1/4，补齐表格解析后同题回归 4/4。后测不计入独立成绩。
       </p>
     </template>
-    <template v-else-if="tab === tabs[2]">
-      <h3>
-        固定证据校验 · {{ injections.filter((i) => i.detected).length }} /
-        {{ injections.length }} 检出
-      </h3>
-      <p class="caption">
-        在独立版回答副本上替换或移除出处，运行原评分器。不会修改知识库，也不计入 70 题。
-      </p>
-      <table class="matrix">
-        <thead>
-          <tr>
-            <th>注入编号</th>
-            <th>原题</th>
-            <th>预期错误</th>
-            <th>检出结果</th>
-          </tr>
-        </thead>
-        <tbody>
-          <tr v-for="r in injections" :key="r.id">
-            <td>{{ r.id }}</td>
-            <td>{{ r.base }}</td>
-            <td>{{ r.expected }}</td>
-            <td :class="r.detected ? 'good' : 'bad'">{{ r.actual.join('、') || '未检出' }}</td>
-          </tr>
-        </tbody>
-      </table>
-    </template>
+    <FaultPairs v-else-if="tab === tabs[2]" />
     <template v-if="tab === tabs[0] || tab === tabs[1]">
       <div class="line">
         <label class="lookup"
@@ -610,7 +621,7 @@ async function download() {
           v-if="run && tab === tabs[0] && stats.n > stats.passed"
           class="action push"
           :disabled="!!active"
-          @click="start(rows.filter((r) => !r.pass).map((r) => r.id))"
+          @click="start(filtered.filter((r) => !r.pass).map((r) => r.id))"
         >
           <RefreshCw />重跑未通过题
         </button>
@@ -670,6 +681,14 @@ async function download() {
               <p v-if="selected.rawMissing.length">
                 系统补齐 · {{ selected.rawMissing.join('、') }}
               </p>
+              <button
+                v-if="run && run.rows.length === run.ids.length"
+                class="action"
+                :disabled="!!active || saving"
+                @click="report(undefined, undefined, selection.id)"
+              >
+                完整逐题详情
+              </button>
               <button class="action primary" @click="inspectRow" :disabled="!!active">
                 诊断与跟踪
               </button>
@@ -689,7 +708,9 @@ async function download() {
             </p>
             <p v-if="!history.pass" class="warn">{{ history.issues.join(' · ') }}</p>
             <div v-for="line in history.evidence" :key="line" class="fact">{{ line }}</div>
-            <p>历史归档仅保存选证与评分摘要，未采集完整执行节点。</p>
+            <p>
+              历史归档仅保存选证与评分摘要，未采集完整回答和执行节点。当前重跑结果不填入历史记录。
+            </p>
             <p>原始选择 · {{ history.order?.join('、') || '未调用模型' }}</p>
             <p v-if="history.restored.length">系统补齐 · {{ history.restored.join('、') }}</p>
           </template>
@@ -731,7 +752,7 @@ nav {
     gap: 9px;
     flex-wrap: wrap;
   }
-  .center .metrics div {
+  .center .metrics button {
     padding: 7px;
   }
   .center nav button {
@@ -819,7 +840,7 @@ select,
   grid-template-columns: repeat(6, minmax(0, 1fr));
   gap: 10px;
 }
-.metrics div {
+.metrics button {
   display: grid;
   gap: 6px;
   padding: 12px 14px;

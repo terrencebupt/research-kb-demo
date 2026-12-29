@@ -1,3 +1,4 @@
+import { capture } from '../domain/supplement'
 import { transact, type ReadTable, type WriteTable } from '../infra/database'
 import { isPages } from '../infra/paths'
 import { validate, type Context } from './service'
@@ -472,7 +473,11 @@ export async function stepTask(
     else {
       execution = beginExecution(p.plan, p.origin)
       const response = await consult(p.plan, p.q, signal, fetch, execution)
-      const paper = judge(p.shelf, p.qcase.trial!, response, p.preset ? 'public' : 'library')
+      const paper = capture(
+        p.shelf,
+        p.q,
+        judge(p.shelf, p.qcase.trial!, response, p.preset ? 'public' : 'library'),
+      )
       output = {
         text: textOf(response),
         sources: response.facts.map((f) => f.source),
@@ -499,3 +504,65 @@ export async function stepTask(
   })
 }
 export type Book = Awaited<ReturnType<typeof workspace>>
+
+// Access to saved reports is checked again for navigation, comparisons and exports.
+import { fromBatch, type Snapshot } from '../domain/evaluationReport'
+import type { Batch } from './paperBench'
+type Archive = { id: string; name: string; started: number; target: Target }
+function batchTarget(m: Meta, r: Role, library: string) {
+  const v = targets(m, r).targets.find(
+    (t) => t.library === library && (library === presetId ? t.app === presetAgentId : !t.app),
+  )
+  if (!v) throw Error('评测资料不可访问')
+  return v
+}
+export const archiveBatches = (ctx: Context, batches: Batch[]) =>
+  transact('readwrite', async (m, t) => {
+    validate(m, ctx)
+    const saved: Archive[] = (await t('meta').get(key(ctx, 'archive'))) || []
+    for (const b of batches) {
+      if (b.library === presetId) ensurePaperAgent(m, ctx.role)
+      const target = batchTarget(m, ctx.role, b.library)
+      if (
+        b.owner !== ctx.role ||
+        target.revision !== b.revision ||
+        b.rows.length !== b.ids.length ||
+        b.policy !== policy ||
+        (b.library !== presetId &&
+          (b.access !== m.knowledge.accessRevision ||
+            !m.paperBatches?.some((x) => x.id === b.id && JSON.stringify(x) === JSON.stringify(b))))
+      )
+        throw Error('记录不可用或评测尚未完成')
+      if (saved.some((v) => v.id === b.id)) continue
+      const report = fromBatch(b, target.scope)
+      saved.unshift({ id: b.id, name: report.task.name, started: b.started, target })
+      await t('meta').put(report, key(ctx, 'archive/' + b.id))
+    }
+    await t('meta').put(saved, key(ctx, 'archive'))
+  })
+export const readReport = (ctx: Context, id: string, other = '') =>
+  transact('readonly', async (m, t) => {
+    const c = await catalog(ctx, m, t)
+    const saved: Archive[] = (await t('meta').get(key(ctx, 'archive'))) || []
+    const choices = [...c.tasks, ...saved]
+      .filter((v) => {
+        try {
+          resolve(m, ctx.role, v.target)
+          return true
+        } catch {
+          return false
+        }
+      })
+      .map(({ id, name, started }) => ({ id, name, started }))
+      .sort((a, b) => b.started - a.started)
+    async function read(k: string): Promise<Snapshot> {
+      if (!choices.some((v) => v.id === k))
+        throw Error('记录不可用，请核对当前身份、资料版本和浏览器')
+      if (saved.some((v) => v.id === k)) return t('meta').get(key(ctx, 'archive/' + k))
+      const task = await readRun(ctx, m, t, k)
+      return { task, dataset: dataset(c, task.dataset) }
+    }
+    const current = await read(id)
+    const previous = other && id !== other ? await read(other) : undefined
+    return { current, previous, choices: choices.filter((c) => c.id !== id) }
+  })

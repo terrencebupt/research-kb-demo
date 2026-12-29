@@ -1,3 +1,4 @@
+import { capture } from '../domain/supplement'
 import { transact, type ReadTable, type WriteTable } from '../infra/database'
 import { validate, type Context } from './service'
 import { paperShelf } from './paperLinks'
@@ -130,7 +131,7 @@ export async function nextTrial(
   try {
     const answer = await consult(plan, q, signal, fetch, execution)
     answer.elapsed = Math.round(performance.now() - start)
-    row = judge(shelf, c, answer)
+    row = capture(shelf, q, judge(shelf, c, answer))
   } catch (e) {
     signal.throwIfAborted()
     row = failedRow(c, (e as Error).message, !!execution.request)

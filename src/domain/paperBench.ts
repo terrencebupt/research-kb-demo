@@ -30,6 +30,19 @@ export const bench = [
 ]
 export type Trial = (typeof bench)[number]
 export type ReportRow = {
+  // Capture decisions when grading. Older summaries do not imply claim-level evidence.
+  priorScope?: import('./paperQA').PaperContext
+  review?: { revision: string; claim: string; correct: number; cited: number }
+  proofs?: {
+    id: string
+    key?: string
+    label: string
+    version: string
+    counted: boolean
+    correct: boolean
+    landed: boolean
+  }[]
+  targets?: { key: string; label: string; hit: boolean }[]
   failureTrace?: import('./paperExecution').Execution
   id: string
   pass: boolean
@@ -76,6 +89,14 @@ const facts: Record<
 > = gold.facts
 export const expected = (id: string) =>
   facts[id].version_id + ' · ' + facts[id].measure + ' · ' + JSON.stringify(facts[id].value)
+export function anchorLabel(id: string) {
+  const e = gold.evidence[id as keyof typeof gold.evidence]
+  return e ? e.version_id + ' · ' + e.locator : '无可用证据'
+}
+function factLabel(key: string) {
+  const f = facts[key]
+  return expected(key) + ' · ' + f.evidence_ids.map(anchorLabel).join('、')
+}
 const mask = (version: string, endpoint: string, m: string) => {
   const crp = /crp/i.test(endpoint)
   switch (version) {
@@ -349,6 +370,16 @@ export function judge(
   return {
     id: c.id,
     pass,
+    targets: c.required.map((key) => ({ key, label: factLabel(key), hit: !missing.includes(key) })),
+    proofs: mapped.map((x) => ({
+      id: x.claim.id,
+      key: x.key,
+      label: x.key ? factLabel(x.key) : '冻结标注未收录',
+      version: x.version,
+      counted: claims.includes(x),
+      correct: !!(x.dest && x.key && same(x.value, facts[x.key].value)),
+      landed: x.link,
+    })),
     issues: [...issues],
     missing,
     required: c.required.length,
@@ -375,6 +406,9 @@ export const injections = gold.faults.map((f) => {
   return {
     id: '注入-' + f.id,
     base: f.base_case,
+    question: gold.cases.find((c) => c.id === f.base_case)!.question,
+    original: score(gold.cases.find((c) => c.id === f.base_case)).output,
+    copy: r.output,
     detected: r.pass,
     expected: errors[f.expected_error],
     actual: r.errors.map((k) => errors[k] || k),

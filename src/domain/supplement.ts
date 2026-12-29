@@ -4,6 +4,13 @@ import type { Shelf } from './paperQA'
 import { auditClaim } from './paperAudit'
 import { presetId } from './paperSources'
 
+export function capture(s: Shelf, q: import('./paperQA').Question, row: ReportRow) {
+  if (q.previous) row.priorScope = structuredClone(q.previous)
+  const review = supplement(s, row)
+  if (review) row.review = review
+  return row
+}
+
 // Post-hoc adjudication is intentionally separate from the frozen score and ticket state.
 export function supplement(s: Shelf, row: ReportRow) {
   const a = row.answer

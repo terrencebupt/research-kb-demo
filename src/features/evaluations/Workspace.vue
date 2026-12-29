@@ -277,6 +277,12 @@ function act(x: Action) {
         <div class="line">
           <h2>{{ task.name }} · v{{ task.version }}</h2>
           <strong class="state">{{ task.state }}</strong><small>{{ task.id.slice(0, 6) }}</small>
+          <RouterLink
+            v-if="!driving && task.state !== '运行中'"
+            :to="'/agent/evaluations/report/' + task.id"
+            class="action end"
+            >查看评测报告</RouterLink
+          >
         </div>
         <p>
           {{ task.mode }} · {{ task.target.label }} ·

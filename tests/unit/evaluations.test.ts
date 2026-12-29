@@ -253,3 +253,123 @@ it('科研模拟保留原始证据与轨迹，以副本实际缺失的引用触�
   expect(latest(copy)?.output?.sources).toHaveLength(0)
   expect((await getTask(ctx, base.id)).rows).toEqual(base.rows)
 })
+
+import { archiveBatches, readReport } from '../../src/application/evaluations'
+import {
+  selectReport,
+  exportReport,
+  changes,
+  delta,
+  compare,
+} from '../../src/domain/evaluationReport'
+import { bench, injections } from '../../src/domain/paperBench'
+import { textOf } from '../../src/domain/paperQA'
+import { openPreset } from '../../src/application/researchPreset'
+import { publicTrial } from '../../src/application/paperTracking'
+import type { Batch } from '../../src/application/paperBench'
+it('P21 对齐 70 题快照、逐条指标、屏蔽与追问条件，以及导出的实际对象', async () => {
+  const s = await setup('70')
+  const finished = await finish(await startTask(ctx, s, 'report'))
+  const { current } = await readReport(ctx, finished.id)
+  const v = selectReport(current, undefined, {})
+  expect(v.cards.slice(0, 5).map((c) => c.ratio)).toEqual([
+    '69/70',
+    '137/137',
+    '138/139',
+    '147/147',
+    '0/70',
+  ])
+  for (const [i, l] of v.lines.entries()) {
+    expect(l.item.question.trial).toEqual(bench[i])
+    const out = l.item.attempt!.output!,
+      p = out.paper!
+    expect(out.text).toBe(textOf(p.answer!))
+    expect(out.trace.id).toBe(p.answer?.execution?.id)
+    expect(p.targets!.map((x) => x.key)).toEqual(bench[i].required)
+    expect(p.proofs!.map((x) => x.id)).toEqual(p.answer?.facts.map((f) => f.id))
+    expect(p.proofs!.filter((x) => x.counted && x.correct)).toHaveLength(p.correct)
+    expect(p.proofs!.filter((x) => x.landed)).toHaveLength(p.landed)
+    expect(out.sources).toEqual(p.answer!.facts.map((f) => f.source))
+  }
+  for (const [group, n] of [
+    ['有上轮', 10],
+    ['屏蔽来源', 6],
+    ['无观点', 4],
+  ] as const) {
+    const view = selectReport(current, undefined, { group })
+    expect(view.visible).toHaveLength(n)
+    for (const card of view.cards) {
+      const file = exportReport(current, undefined, { group, metric: card.metric, part: '命中' })
+      expect(file.objects).toEqual(card.all.filter((x) => x.hit))
+      expect(file.range).toEqual(view.lines.map((l) => l.id))
+      expect(file.rows.map((r) => r.id)).toEqual([...new Set(file.objects.map((r) => r.id))])
+    }
+  }
+  const miss = selectReport(current, undefined, { metric: '引用正确', part: '未命中' })
+  expect(miss.entries).toMatchObject([{ id: 'A01', anchor: 'claim-E4' }])
+  expect(miss.lines[0].item.attempt?.output?.paper?.review).toEqual({
+    revision: 'P12.1',
+    claim: 'E4',
+    correct: 4,
+    cited: 4,
+  })
+  expect(selectReport(current, undefined, { metric: '版本不符', part: '命中' }).entries).toEqual([])
+  expect(
+    selectReport(current, undefined, { search: '不存在' }).cards.every((c) => c.ratio === '未测'),
+  ).toBe(true)
+  expect(fetch).not.toHaveBeenCalled()
+})
+it('P21 同题比较双向核对新增、修复、持续、均通过、不可比，旧批次不可用时拒绝读取', async () => {
+  const s = await setup('20')
+  await finish(await startTask(ctx, s, 'base'))
+  const c = await readReport(ctx, 'base')
+  const first = c.current.task.rows.find(
+    (r) => r.status === '通过' && latest(r)?.output?.sources.length,
+  )!
+  await finish(
+    await startTask(ctx, { ...s, source: 'base', mode: '模拟注入', inject: first.id }, 'changed'),
+  )
+  const { current, previous } = await readReport(ctx, 'changed', 'base')
+  const results = compare(current, previous)
+  expect(results.filter((r) => r.change === '新增失败').map((l) => l.id)).toEqual([first.id])
+  expect(delta(results.find((r) => r.id === first.id)!)).toContain('引用')
+  expect(compare(previous!, current).find((l) => l.id === first.id)?.change).toBe('修复')
+  expect(results.filter((l) => l.change === '持续失败').map((l) => l.id)).toEqual(['A01'])
+  expect(results.filter((l) => l.change === '两次均通过')).toHaveLength(18)
+  previous!.dataset = structuredClone(previous!.dataset)
+  previous!.dataset.rows[1].question = '变更问题'
+  previous!.task.rows.pop()
+  expect(selectReport(current, previous, { change: changes[4] }).visible).toHaveLength(2)
+  agents(m).find((a) => a.id === s.target.app)!.deleted = true
+  await expect(readReport(ctx, 'changed', 'base')).rejects.toThrow('不可用')
+  expect(fetch).not.toHaveBeenCalled()
+})
+it('P21 保存科研批次不重跑历史，缺失明细显示未测，六个注入只改副本', async () => {
+  const shelf = openPreset()
+  const row = publicTrial(shelf, 'A01')
+  delete row.proofs
+  delete row.answer!.execution
+  const b: Batch = {
+    id: 'history',
+    ids: ['A01'],
+    owner: ctx.role,
+    started: Date.now(),
+    rows: [row],
+    remote: false,
+    library: presetId,
+    policy: 'P6.1',
+    revision: shelf.revision,
+    sources: [],
+    access: 0,
+  }
+  await archiveBatches(ctx, [b])
+  const { current } = await readReport(ctx, b.id)
+  expect(selectReport(current, undefined, {}).cards[2].ratio).toBe('未测')
+  expect(current.task.rows[0].attempts[0].output?.trace).toBeUndefined()
+  expect(injections).toHaveLength(6)
+  for (const f of injections) {
+    expect(f.copy.claims).not.toEqual(f.original.claims)
+    expect(f.actual).toEqual([f.expected])
+  }
+  expect(fetch).not.toHaveBeenCalled()
+})
