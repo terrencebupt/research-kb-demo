@@ -66,6 +66,7 @@ export type Row = {
   attempts: Attempt[]
 }
 export type Run = Settings & {
+  issueId?: string
   sourceAttempts?: (string | undefined)[]
   id: string
   started: number

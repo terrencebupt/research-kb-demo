@@ -427,7 +427,11 @@ export function failAnswer(m: Meta, key: AnswerAttempt) {
   if (!target) return false
   const { a, t } = target
   if (!mayAnswer(m, a, t)) clearResult(t, '已停止')
-  else clearResult(t, '失败', t.fault === '模型超时' ? '模型超时' : '检索故障')
+  else {
+    const fault = t.fault === '模型超时' ? '模型超时' : '检索故障'
+    t.failures = [...(t.failures ?? []), { attempt: t.attempt, fault, simulated: !!t.fault }]
+    clearResult(t, '失败', fault)
+  }
   m.seq++
   return true
 }

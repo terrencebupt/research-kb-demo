@@ -206,6 +206,7 @@ export type Feedback = {
   handler?: Role
 }
 export type Turn = {
+  failures?: { attempt: number; fault: string; simulated: boolean }[]
   localExecution?: import('./paperExecution').Execution
   paperWork?: string
   paper?: import('./paperQA').PaperAnswer

@@ -159,6 +159,12 @@ async function download() {
           >{{ task.target.label }} · r{{ task.target.revision }} · {{ task.policy }} ·
           {{ new Date(task.started).toLocaleString() }}</span
         >
+        <RouterLink
+          v-if="task.issueId"
+          class="text-action"
+          :to="{ path: '/agent/evaluations/issues', query: { id: task.issueId } }"
+          >返回问题单</RouterLink
+        >
         <code>{{ task.id.slice(0, 8) }}</code>
       </div>
       <nav class="line">
@@ -317,6 +323,20 @@ async function download() {
           @cancel.prevent="set({})"
         >
           <div class="bar line">
+            <RouterLink
+              v-if="
+                ['a', 'editor'].includes(session.role) &&
+                line.now?.attempt &&
+                task.state === '已完成' &&
+                ['未通过', '失败'].includes(line.now.row.status)
+              "
+              class="text-action"
+              :to="{
+                path: '/agent/evaluations/issues',
+                query: { run: task.id, row: line.id, ref: line.now.attempt.id },
+              }"
+              >跟踪问题</RouterLink
+            >
             <b>{{ line.id }} · {{ index + 1 }} / {{ view.visible.length }}</b>
             <button class="action" :disabled="index === 0" @click="move(-1)">
               <ChevronLeft />上一题

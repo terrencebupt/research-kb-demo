@@ -1,0 +1,462 @@
+<script setup lang="ts">
+import { computed, ref, shallowRef, watch, onBeforeUnmount } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
+import { ArrowLeft, RefreshCw } from 'lucide-vue-next'
+import { useSession } from '../../application/session'
+import { issueBoard, registerIssue, actIssue } from '../../application/issues'
+import { edition, type Command, type Origin, type Repair } from '../../domain/issues'
+import { roles, type Role } from '../../domain/model'
+import { editPath, usePath } from '../agent/shared'
+const s = useSession(),
+  route = useRoute(),
+  router = useRouter()
+const path = '/agent/evaluations/issues'
+const arg = (key: string) => String(route.query[key] ?? '')
+const source = computed<Origin | undefined>(() =>
+  arg('run')
+    ? { kind: '评测', run: arg('run'), row: arg('row'), ref: arg('ref') }
+    : arg('turn')
+      ? {
+          kind: arg('failure') ? '执行失败' : '反馈',
+          app: arg('app'),
+          turn: arg('turn'),
+          ref: arg('ref'),
+        }
+      : undefined,
+)
+const data = shallowRef<Awaited<ReturnType<typeof issueBoard>>>()
+const d = computed(() => data.value?.detail),
+  i = computed(() => d.value?.issue)
+const error = ref(''),
+  busy = ref(false),
+  question = ref(''),
+  expected = ref(''),
+  evidence = ref(''),
+  base = ref(''),
+  owner = ref<Role>('a'),
+  note = ref(''),
+  kind = ref<Repair>('策略修订')
+const link = (id: string) => ({ path, query: { id } })
+const run = (id: string) => ({ path: '/agent/evaluations', query: { taskId: id } })
+const back = computed(() => {
+  const o = i.value?.source,
+    v = d.value?.info
+  if (!o || !v) return undefined
+  if (o.kind === '评测')
+    return i.value!.creator === s.role
+      ? { path: '/agent/evaluations/report/' + o.run, query: { case: o.row } }
+      : undefined
+  if (o.kind === '反馈')
+    return { path: '/operation/feedback', query: { locate: o.ref, detail: v.answer } }
+  if (v.own)
+    return {
+      path: usePath(o.app, '对话', v.sdk ? 'sdk' : '').split('?')[0],
+      query: { issueTurn: o.turn, sdk: v.sdk ? '1' : undefined },
+    }
+  return undefined
+})
+let seq = 0
+onBeforeUnmount(() => seq++)
+async function load() {
+  const n = ++seq
+  data.value = undefined
+  question.value = expected.value = evidence.value = note.value = base.value = error.value = ''
+  if (!s.data) return
+  try {
+    const value = await issueBoard(s.data.context, arg('id'), source.value)
+    if (seq !== n) return
+    data.value = value
+    const v = value.detail
+    if (!v) return
+    owner.value = v.issue.owner
+    kind.value = v.info.simulation ? '模拟注入' : v.info.annotation ? '标注争议' : '策略修订'
+    question.value = v.issue.draft?.question || ''
+    expected.value = v.issue.draft?.expected || ''
+    evidence.value = v.issue.draft?.evidence || ''
+    base.value = v.options[0]?.id || ''
+  } catch (e) {
+    if (seq === n) error.value = (e as Error).message
+  }
+}
+watch(
+  () =>
+    JSON.stringify([
+      route.fullPath,
+      s.data?.context,
+      s.data?.knowledge.accessRevision,
+      s.data?.knowledge.libraries.map((x) => [x.id, x.level, x.revision, x.state]),
+      s.data?.agents.map((a) => [a.id, a.level, a.version]),
+    ]),
+  load,
+  { immediate: true },
+)
+async function submit(cmd?: Command) {
+  if (busy.value || !s.data) return
+  busy.value = true
+  const n = seq
+  try {
+    if (!cmd) {
+      const id = await registerIssue(s.data.context, source.value!)
+      if (seq === n) await router.replace(link(id))
+    } else {
+      await actIssue(s.data.context, i.value!.id, i.value!.revision, cmd)
+      if (seq === n) await load()
+    }
+  } catch (e) {
+    if (seq === n) {
+      error.value = (e as Error).message
+      if (/权限|原记录|授权|会话/.test(error.value)) data.value = undefined
+    }
+  } finally {
+    busy.value = false
+  }
+}
+</script>
+<template>
+  <div class="issues stack">
+    <header class="line">
+      <RouterLink to="/agent/evaluations" aria-label="返回评测工作区" class="icon-btn"
+        ><ArrowLeft
+      /></RouterLink>
+      <h1>问题跟踪</h1>
+      <span>共 {{ data?.rows.length || 0 }} 条</span>
+      <button class="action" @click="load"><RefreshCw />刷新</button>
+    </header>
+    <p v-if="error" role="alert">{{ error }} <RouterLink :to="path">查看列表</RouterLink></p>
+    <div v-if="data" class="grid">
+      <aside class="panel stack">
+        <b>问题列表</b>
+        <RouterLink
+          v-for="row in data.rows"
+          :key="row.id"
+          :to="link(row.id)"
+          :class="{ selected: row.id === i?.id }"
+        >
+          <strong>{{ row.state }}</strong> · {{ row.id.slice(0, 8) }}
+          <p>{{ row.label }}</p>
+          <small v-if="row.owner">{{ roles[row.owner] }}</small>
+        </RouterLink>
+        <p v-if="!data.rows.length">暂无问题</p>
+      </aside>
+      <section class="stack">
+        <article v-if="data.preview" class="panel stack">
+          <h2>登记{{ source?.kind }}问题</h2>
+          <b>{{ data.preview.question }}</b>
+          <p>{{ data.preview.detail }}</p>
+          <small>仅关联原记录。提问经过脱敏和复核后才能入集。</small>
+          <button class="action primary" :disabled="busy" @click="submit()">登记问题</button>
+        </article>
+        <template v-else-if="i && d">
+          <article class="panel stack">
+            <div class="line">
+              <h2>{{ i.source.kind }} · {{ i.id.slice(0, 8) }}</h2>
+              <strong>{{ i.outcome || i.fix?.kind || '待处理' }}</strong>
+              <RouterLink v-if="back" :to="back">查看原记录 ↗</RouterLink>
+            </div>
+            <small
+              >{{ edition(i.original) }} · {{ i.source.kind === '评测' ? i.source.row + ' · ' : ''
+              }}{{ i.source.ref }}</small
+            >
+            <b>{{ d.info.question }}</b>
+            <details>
+              <summary>首轮记录</summary>
+              <p>{{ d.info.detail }}</p>
+            </details>
+            <div class="line">
+              处理人
+              <select v-model="owner" aria-label="处理人" :disabled="!!i.outcome || !!i.tests">
+                <option v-for="r in d.choices" :key="r" :value="r">{{ roles[r] }}</option>
+              </select>
+              <button
+                v-if="!i.outcome && !i.tests"
+                :disabled="busy || owner === i.owner"
+                class="action"
+                @click="submit({ op: '分派', owner })"
+              >
+                分派
+              </button>
+            </div>
+          </article>
+          <article
+            v-if="
+              !i.outcome &&
+              i.owner === s.role &&
+              i.source.kind !== '评测' &&
+              !d.info.simulation &&
+              !i.reviewed
+            "
+            class="panel stack"
+          >
+            <h2>脱敏与复核</h2>
+            <p>改写问题，移除姓名、联系方式与业务标识。保存草稿后核对语义和预期答案。</p>
+            <textarea aria-label="脱敏问题" placeholder="脱敏问题" v-model="question" />
+            <input v-model="expected" aria-label="预期关键词" placeholder="预期关键词，用 | 分隔" />
+            <select v-if="d.current.kind === '制度'" v-model="evidence" aria-label="预期证据">
+              <option value="">选择预期证据</option>
+              <option v-for="doc in d.docs" :key="doc.key" :value="doc.key">
+                {{ doc.name }} · {{ doc.key }}
+              </option>
+            </select>
+            <input v-else v-model="evidence" placeholder="原件编号@版本" aria-label="预期证据" />
+            <button
+              class="action"
+              :disabled="busy"
+              @click="submit({ op: '脱敏', question, expected, evidence })"
+            >
+              保存脱敏草稿
+            </button>
+            <template v-if="i.draft">
+              <label
+                >全量基线
+                <select v-model="base">
+                  <option v-for="o in d.options" :key="o.id" :value="o.id">
+                    {{ o.name }} · {{ o.total }} 题 · {{ o.id.slice(0, 8) }}
+                  </option>
+                </select></label
+              >
+              <RouterLink v-if="!base" to="/agent/evaluations"
+                >请先在原版本完成基线评测 ↗</RouterLink
+              >
+              <input v-model="note" placeholder="脱敏复核意见" aria-label="脱敏复核意见" />
+              <button
+                class="action primary"
+                :disabled="
+                  busy ||
+                  !base ||
+                  !note.trim() ||
+                  question !== i.draft.question ||
+                  expected !== i.draft.expected ||
+                  evidence !== i.draft.evidence
+                "
+                @click="submit({ op: '复核', note, baseline: base })"
+              >
+                确认已脱敏并入集
+              </button>
+            </template>
+          </article>
+          <article class="panel stack">
+            <div class="line">
+              <h2>修订与验证</h2>
+              <small>当前 {{ edition(d.current) }}</small>
+            </div>
+            <p v-if="i.reviewed">已复核入集 · {{ i.draft?.question }}</p>
+            <p v-if="i.baseline">
+              基线 {{ i.baseline.run.slice(0, 8) }} · 原通过 {{ i.baseline.passed.length }} 题
+            </p>
+            <p v-if="i.fix">
+              {{ i.fix.kind }} · {{ i.fix.from }} → {{ i.fix.to }}<br />{{ i.fix.note }}
+            </p>
+            <p v-if="d.info.simulation">
+              {{
+                d.info.restored ? '已找到未注入的成功记录' : '请返回原记录并原题重试'
+              }}。仅记模拟恢复。
+            </p>
+            <p v-if="d.info.annotation">
+              已核验补充标注 {{ d.info.annotation }}，重新标注保留首轮评分。
+            </p>
+            <template v-if="i.tests && d.results">
+              <div v-if="i.tests.by === s.role" class="line">
+                <RouterLink :to="run(i.tests.single)"
+                  >同题复测 · {{ d.results.single }} ↗</RouterLink
+                >
+                <RouterLink :to="run(i.tests.full)">全量回归 · {{ d.results.full }} ↗</RouterLink>
+              </div>
+              <p v-if="d.results.reason">{{ d.results.reason }}。打开待执行任务，点击“继续”。</p>
+              <b>新增退化 · {{ d.results.lost.length }} 题</b>
+              <div v-for="row in d.results.lost" :key="row.attempt" class="line">
+                <RouterLink
+                  :to="{
+                    path: '/agent/evaluations/report/' + i.tests.full,
+                    query: { case: row.id },
+                  }"
+                  >{{ row.id }}</RouterLink
+                >
+                <span>{{ row.decision || '待处置' }}</span>
+                <button
+                  v-if="!row.decision && !i.outcome && i.owner === s.role"
+                  class="action"
+                  :disabled="busy || !note.trim()"
+                  @click="submit({ op: '处置', note, attempt: row.attempt })"
+                >
+                  记录处置
+                </button>
+              </div>
+            </template>
+            <template v-if="i.outcome || i.owner === s.role">
+              <textarea
+                v-model="note"
+                aria-label="操作理由"
+                placeholder="填写变更依据、退化处置或审批理由，请勿包含个人信息"
+              />
+              <button
+                v-if="i.outcome"
+                class="action"
+                :disabled="busy || !note.trim()"
+                @click="submit({ op: '重开', note })"
+              >
+                重开问题
+              </button>
+              <template v-else>
+                <div class="line" v-if="i.baseline || d.info.simulation">
+                  <select v-model="kind" aria-label="变更类型">
+                    <option v-if="d.info.simulation">模拟注入</option>
+                    <template v-else
+                      ><option>策略修订</option>
+                      <option>知识修订</option>
+                      <option v-if="d.info.annotation">标注争议</option></template
+                    >
+                  </select>
+                  <RouterLink
+                    v-if="kind === '策略修订' && d.current.app"
+                    :to="editPath(d.current.app)"
+                    >应用配置 ↗</RouterLink
+                  >
+                  <RouterLink
+                    v-if="kind === '知识修订'"
+                    :to="'/knowledge/' + d.current.library + '/home'"
+                    >知识库 ↗</RouterLink
+                  >
+                  <button
+                    class="action"
+                    :disabled="busy || !note.trim()"
+                    @click="submit({ op: '变更', kind, note })"
+                  >
+                    关联变更
+                  </button>
+                </div>
+                <div v-if="i.fix" class="line">
+                  <button
+                    v-if="['策略修订', '知识修订'].includes(i.fix.kind)"
+                    class="action"
+                    :disabled="busy"
+                    @click="submit({ op: '验证' })"
+                  >
+                    {{ i.tests ? '重新创建验证任务' : '创建复测和回归任务' }}
+                  </button>
+                  <button
+                    class="action primary"
+                    :disabled="
+                      busy ||
+                      !note.trim() ||
+                      !!d.results?.reason ||
+                      (!i.tests && ['策略修订', '知识修订'].includes(i.fix.kind))
+                    "
+                    @click="submit({ op: '关闭', note })"
+                  >
+                    人工确认关闭
+                  </button>
+                </div>
+              </template>
+            </template>
+          </article>
+          <article class="panel stack">
+            <h2>处理记录</h2>
+            <div v-for="(e, j) in i.events" :key="j">
+              <small>{{ new Date(e.at).toLocaleString() }} · {{ roles[e.by] }}</small>
+              <p>{{ e.text }}</p>
+            </div>
+          </article>
+        </template>
+        <article v-else class="panel stack">
+          <h2>选择一条问题查看处理进度</h2>
+          <p>
+            从正式点踩反馈、失败轮次或评测报告的错题中点击“跟踪问题”。同一条记录再次进入会定位已有问题。
+          </p>
+        </article>
+      </section>
+    </div>
+  </div>
+</template>
+<style scoped>
+.issues {
+  max-width: 1250px;
+  margin: auto;
+  padding: 24px;
+  overflow-wrap: anywhere;
+}
+.grid {
+  display: grid;
+  grid-template-columns: minmax(230px, 28%) minmax(0, 1fr);
+  gap: 20px;
+  align-items: start;
+}
+.panel {
+  padding: 20px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: white;
+}
+.line {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+header button {
+  margin-left: auto;
+}
+h1,
+h2,
+p {
+  margin: 0;
+}
+h1 {
+  font-size: 23px;
+}
+h2 {
+  font-size: 17px;
+}
+p,
+small,
+span {
+  color: var(--secondary);
+  line-height: 1.65;
+}
+a,
+strong {
+  color: var(--accent);
+}
+aside a {
+  display: block;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+.selected {
+  border-color: var(--accent);
+  background: var(--aside);
+}
+input,
+select,
+textarea {
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 10px;
+  max-width: 100%;
+  font: inherit;
+}
+textarea {
+  min-height: 74px;
+  resize: vertical;
+}
+.action {
+  align-self: flex-start;
+}
+summary {
+  cursor: pointer;
+}
+[role='alert'] {
+  color: #ab3725;
+}
+@media (max-width: 760px) {
+  .grid {
+    display: flex;
+    flex-direction: column-reverse;
+    align-items: stretch;
+  }
+  .issues,
+  .panel {
+    padding: 12px;
+  }
+}
+</style>

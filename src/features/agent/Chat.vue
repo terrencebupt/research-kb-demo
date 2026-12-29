@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useRoute } from 'vue-router'
 import ExecutionTrace from '../knowledge/ExecutionTrace.vue'
 import { canEnter } from '../../app/navigation'
 import PaperResponse from '../knowledge/PaperResponse.vue'
@@ -59,7 +60,13 @@ const key =
 const lastThread = paperApp
   ? p.app.turns.findLast((t) => t.user === s.role && t.channel === p.channel)?.thread
   : undefined
-const thread = ref(sessionStorage.getItem(key) ?? lastThread ?? crypto.randomUUID()),
+const issueTurn = useRoute()?.query.issueTurn
+const linked = p.app.turns.find(
+  (t) => t.user === s.role && t.channel === p.channel && t.id === issueTurn,
+)
+const thread = ref(
+    linked?.thread ?? sessionStorage.getItem(key) ?? lastThread ?? crypto.randomUUID(),
+  ),
   input = ref(''),
   box = ref<HTMLElement>(),
   fault = ref('正常'),
@@ -153,6 +160,12 @@ function bottom() {
 const recent = ref(false)
 const cacheKey = key + '.back'
 onMounted(() => {
+  if (linked)
+    return void nextTick(() =>
+      box.value
+        ?.querySelector('[data-turn="' + CSS.escape(linked.id) + '"]')
+        ?.scrollIntoView({ block: 'center' }),
+    )
   const back = sessionStorage.getItem(cacheKey)
   if (back && !paperApp) {
     const state = JSON.parse(back)
@@ -558,6 +571,15 @@ async function rate(turn: string, positive: boolean, rev: number) {
                   }"
                   >问答详情</RouterLink
                 >
+                <RouterLink
+                  v-if="app.inspect && t.feedback && !t.feedback.positive"
+                  class="text-action"
+                  :to="{
+                    path: '/agent/evaluations/issues',
+                    query: { app: id, turn: t.id, ref: t.feedback.id },
+                  }"
+                  >跟踪问题</RouterLink
+                >
                 <small v-if="t.feedback">{{
                   t.feedback.positive ? '已赞' : t.feedback.status
                 }}</small>
@@ -590,6 +612,18 @@ async function rate(turn: string, positive: boolean, rev: number) {
             ><button class="text-action" @click="input = t.question">编辑问题</button>
           </div>
           <p v-else>已停止</p>
+          <template v-if="official(t) && app.inspect">
+            <RouterLink
+              v-for="f in t.failures"
+              :key="f.attempt"
+              class="text-action"
+              :to="{
+                path: '/agent/evaluations/issues',
+                query: { app: id, turn: t.id, ref: String(f.attempt), failure: '1' },
+              }"
+              >跟踪第 {{ f.attempt }} 次失败</RouterLink
+            >
+          </template>
         </article>
       </div>
       <footer v-if="!debug && chosen && !research" class="ag-compose">

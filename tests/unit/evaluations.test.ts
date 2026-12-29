@@ -1,3 +1,5 @@
+import { issueBoard, actIssue, registerIssue } from '../../src/application/issues'
+import type { Command, Origin } from '../../src/domain/issues'
 import { archiveBatches, readReport } from '../../src/application/evaluations'
 import {
   selectReport,
@@ -375,5 +377,148 @@ it('P21 保存科研批次不重跑历史，缺失明细显示未测，六个注
     expect(f.copy.claims).not.toEqual(f.original.claims)
     expect(f.actual).toEqual([f.expected])
   }
+  expect(fetch).not.toHaveBeenCalled()
+})
+
+function point(run: Run, id: string): Origin {
+  return { kind: '评测', run: run.id, row: id, ref: latest(run.rows.find((r) => r.id === id)!)!.id }
+}
+const detail = async (id: string) => (await issueBoard(ctx, id)).detail!
+async function doIssue(id: string, x: Command) {
+  await actIssue(ctx, id, (await detail(id)).issue.revision, x)
+  return (await detail(id)).issue
+}
+async function resumeIssue(id: string) {
+  const run = await getTask(ctx, id)
+  return finish(await updateTask(ctx, id, run.revision, { op: '继续' }))
+}
+const close = { op: '关闭', note: '已逐项核对' } as const
+it('P22 注入查重、并发冲突、恢复、重开与撤权，保留首轮证据', async () => {
+  const s = await setup()
+  await finish(await startTask(ctx, s, 'base'))
+  const run = await finish(
+    await startTask(ctx, { ...s, source: 'base', mode: '模拟注入', inject: 'TR-01' }, 'inject'),
+  )
+  const o = point(run, 'TR-01')
+  const id = await registerIssue(ctx, o)
+  expect(await registerIssue(ctx, o)).toBe(id)
+  expect((await issueBoard(ctx, '', o)).detail?.issue.id).toBe(id)
+  await expect(registerIssue(ctx, point(run, 'TR-02'))).rejects.toThrow()
+  const x = { op: '变更', kind: '模拟注入', note: '核对未移除引用的原始批次' } as const
+  const results = await Promise.allSettled([actIssue(ctx, id, 1, x), actIssue(ctx, id, 1, x)])
+  expect(results.map((v) => v.status)).toEqual(['fulfilled', 'rejected'])
+  expect((await doIssue(id, close)).outcome).toBe('模拟恢复')
+  expect((await doIssue(id, { op: '重开', note: '再次确认' })).fix).toBeUndefined()
+  await expect(doIssue(id, close)).rejects.toThrow('关联变更')
+  expect(await getTask(ctx, 'inject')).toEqual(run)
+  agents(m).find((a) => a.id === 'G')!.deleted = true
+  expect((await issueBoard(ctx)).rows[0].state).toBe('不可用')
+  await expect(actIssue(ctx, id, 4, close)).rejects.toThrow('材料')
+})
+it('P22 A01 补标须引用已核验的复核记录，不改首轮命中率', async () => {
+  const run = await finish(await startTask(ctx, await setup('70'), 'A'))
+  const id = await registerIssue(ctx, point(run, 'A01'))
+  const linked = await doIssue(id, { op: '变更', kind: '标注争议', note: '核对 E4 引文' })
+  expect(linked.fix).toMatchObject({ from: 'P6.1', to: 'P12.1' })
+  expect((await doIssue(id, close)).outcome).toBe('重新标注')
+  expect(await getTask(ctx, 'A')).toEqual(run)
+})
+it('P22 策略修订只认新发布版本，同题与全量完成后由处理人审批', async () => {
+  const s = await setup()
+  const app = agents(m).find((a) => a.id === 'G')!
+  const bad = structuredClone(app.versions[0])
+  bad.config.recall = 0
+  app.versions.push(bad)
+  const target = (await workspace(ctx)).targets.find((x) => x.app === 'G' && x.version === 2)!
+  const run = await finish(await startTask(ctx, { ...s, target }, 'old'))
+  const id = await registerIssue(ctx, point(run, 'TR-01'))
+  const x = { op: '变更', kind: '策略修订', note: '恢复选证数量' } as const
+  await expect(doIssue(id, x)).rejects.toThrow('新发布版本')
+  app.versions.push(structuredClone(app.versions[0]))
+  await doIssue(id, x)
+  const tests = (await doIssue(id, { op: '验证' })).tests!
+  await resumeIssue(tests.single)
+  await expect(doIssue(id, close)).rejects.toThrow('全量回归')
+  expect((await resumeIssue(tests.full)).rows).toHaveLength(3)
+  await expect(doIssue(id, { op: '关闭', note: ' ' })).rejects.toThrow('理由')
+  const done = await doIssue(id, close)
+  expect(done.outcome).toBe('策略修订已验证')
+  expect(done.events.at(-1)?.by).toBe(ctx.role)
+  expect(await getTask(ctx, 'old')).toEqual(run)
+})
+it('P22 正式反馈先改写复核，分派校验，知识修订全量新增退化逐题处置', async () => {
+  const s = await setup()
+  const run = await finish(
+    await startTask(ctx, { ...s, rules: ['回答', '人工评审'] }, 'feedback-base'),
+  )
+  for (const row of run.rows) {
+    const r = await getTask(ctx, run.id)
+    await updateTask(ctx, r.id, r.revision, { op: '评审', id: row.id, pass: true, note: '通过' })
+  }
+  const app = agents(m).find((a) => a.id === 'G')!
+  const question = '小甲这次归档要交什么？'
+  app.turns.push({
+    id: 't',
+    user: 'a',
+    time: 1,
+    attempt: 1,
+    thread: 'demo',
+    version: 1,
+    appName: '出差',
+    due: 0,
+    fault: '',
+    question,
+    channel: '站内',
+    state: '已完成',
+    answerId: 'a1',
+    answer: '示例回答',
+    sources: [],
+    context: [],
+    candidates: [],
+    feedback: {
+      id: 'f',
+      positive: false,
+      categories: ['其他'],
+      note: '补充信息',
+      at: 1,
+      updated: 1,
+      revision: 1,
+      status: '待处理',
+      log: [],
+    },
+  })
+  const id = await registerIssue(ctx, { kind: '反馈', app: 'G', ref: 'f', turn: 't' })
+  await expect(doIssue(id, { op: '分派', owner: 'qa' })).rejects.toThrow('无权')
+  const assigned = await doIssue(id, { op: '分派', owner: 'editor' })
+  expect(assigned.owner).toBe('editor')
+  await doIssue(id, { op: '分派', owner: 'a' })
+  const draft = { op: '脱敏', question, expected: '行程单', evidence: 'X@1' } as const
+  await expect(doIssue(id, draft)).rejects.toThrow('改写')
+  await expect(doIssue(id, { ...draft, question: '示例 12345678901' })).rejects.toThrow('脱敏')
+  await doIssue(id, { ...draft, question: sampleCases[0].question })
+  expect((await workspace(ctx)).datasets).toHaveLength(1)
+  const reviewed = await doIssue(id, { op: '复核', note: '去除人名并核对', baseline: run.id })
+  expect(reviewed.reviewed).toBeTruthy()
+  expect(JSON.stringify(reviewed)).not.toContain(question)
+  m.knowledge.libraries.find((l) => l.id === 'A')!.revision++
+  await doIssue(id, { op: '变更', kind: '知识修订', note: '补充归档说明' })
+  const tests = (await doIssue(id, { op: '验证' })).tests!
+  for (const test of [tests.single, tests.full]) {
+    const task = await resumeIssue(test)
+    for (const row of task.rows) {
+      const r = await getTask(ctx, test)
+      await updateTask(ctx, test, r.revision, {
+        op: '评审',
+        id: row.id,
+        pass: row.id !== 'TR-02',
+        note: '人工核验',
+      })
+    }
+  }
+  await expect(doIssue(id, close)).rejects.toThrow('未处置')
+  const lost = (await detail(id)).results!.lost
+  expect(lost.map((x) => x.id)).toEqual(['TR-02'])
+  await doIssue(id, { op: '处置', attempt: lost[0].attempt, note: '转交出行审批规则维护人' })
+  expect((await doIssue(id, close)).outcome).toBe('知识修订已验证')
   expect(fetch).not.toHaveBeenCalled()
 })

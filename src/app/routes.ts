@@ -221,6 +221,13 @@ export const routes: RouteRecordRaw[] = [
     () => import('../features/evaluations/Report.vue'),
   ),
   route(
+    '/agent/evaluations/issues',
+    '问题跟踪',
+    '/agent',
+    'main',
+    () => import('../features/evaluations/Issues.vue'),
+  ),
+  route(
     '/agent/evaluations',
     '评测工作区',
     '/agent',

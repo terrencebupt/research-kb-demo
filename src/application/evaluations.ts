@@ -40,7 +40,12 @@ import {
 } from '../domain/evaluations'
 
 type Table = ReadTable | WriteTable
-const key = (ctx: Context, id = 'index') => [ctx.epoch, 'evaluations', ctx.role, id]
+export const key = (ctx: Pick<Context, 'epoch' | 'role'>, id = 'index') => [
+  ctx.epoch,
+  'evaluations',
+  ctx.role,
+  id,
+]
 type Entry = Pick<
   Run,
   | 'id'
@@ -55,7 +60,7 @@ type Entry = Pick<
   | 'remote'
 > & { total: number; done: number }
 type Catalog = { datasets: Dataset[]; tasks: Entry[] }
-async function catalog(ctx: Context, m: Meta, t: Table): Promise<Catalog> {
+export async function catalog(ctx: Context, m: Meta, t: Table): Promise<Catalog> {
   validate(m, ctx)
   return (await t('meta').get(key(ctx))) ?? { datasets: [], tasks: [] }
 }
@@ -79,7 +84,7 @@ function documents(m: Meta, r: Role, library: string, owner = r) {
   })
 }
 const presetRevision = openPreset().revision
-function targets(m: Meta, r: Role) {
+export function targets(m: Meta, r: Role) {
   const list: Target[] = []
   const libs = m.knowledge.libraries
     .filter((l) => l.state === '使用中' && libraryLevel(l, r) >= 5)
@@ -170,7 +175,7 @@ async function readRun(ctx: Context, m: Meta, t: Table, id: string): Promise<Run
   resolve(m, ctx.role, run.target)
   return run
 }
-async function save(ctx: Context, t: WriteTable, c: Catalog, run: Run) {
+export async function save(ctx: Context, t: WriteTable, c: Catalog, run: Run) {
   const { id, state, name, version, started, mode, target, dataset, revision, remote } = run
   const entry = {
     id,
@@ -277,7 +282,7 @@ export function publishSet(ctx: Context, input: Publication) {
     return d
   })
 }
-function dataset(c: Catalog, k: string) {
+export function dataset(c: Catalog, k: string) {
   const d = c.datasets.find((x) => datasetKey(x) === k)
   if (!d) throw Error('题集版本不存在')
   return d
@@ -387,7 +392,7 @@ async function prepare(ctx: Context, id: string, index: number, token: string) {
     const a = agents(m).find((a) => a.id === app)
     const owner = a?.owner ?? ctx.role
     if (sensitiveHit(m, qcase.question)?.input) throw Error('题目包含受限内容')
-    if (qcase.trial) {
+    if (target.kind === '科研') {
       const preset = library === presetId
       const name = preset ? presetName : m.knowledge.libraries.find((l) => l.id === library)!.name
       const s = preset ? openPreset() : await paperShelf(m, t, ctx.role, library, owner)
@@ -398,7 +403,9 @@ async function prepare(ctx: Context, id: string, index: number, token: string) {
         s.history = s.history.filter((h) => h.ids.every((id) => allowed.has(id)))
         s.findings = s.findings.filter((f) => f.papers.every((e) => allowed.has(e.id)))
       }
-      const { q, shelf } = trialInput(s, name, library, qcase.trial, run.remote)
+      const { q, shelf } = qcase.trial
+        ? trialInput(s, name, library, qcase.trial, run.remote)
+        : { shelf: s, q: { question: qcase.question, library, remote: run.remote } }
       const plan = preset ? askPreset(shelf, q) : planPaper(shelf, name, q)
       checkTransfer(m, q, plan)
       return { ...base, q, shelf, plan, preset }
@@ -475,11 +482,13 @@ export async function stepTask(
     else {
       execution = beginExecution(p.plan, p.origin)
       const response = await consult(p.plan, p.q, signal, fetch, execution)
-      const paper = capture(
-        p.shelf,
-        p.q,
-        judge(p.shelf, p.qcase.trial!, response, p.preset ? 'public' : 'library'),
-      )
+      const paper = p.qcase.trial
+        ? capture(
+            p.shelf,
+            p.q,
+            judge(p.shelf, p.qcase.trial, response, p.preset ? 'public' : 'library'),
+          )
+        : undefined
       output = {
         text: textOf(response),
         sources: response.facts.map((f) => f.source),

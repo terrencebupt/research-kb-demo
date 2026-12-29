@@ -112,7 +112,7 @@ async function refresh(id = task.value?.id) {
     error.value = (e as Error).message
   }
 }
-onMounted(() => refresh(sessionStorage.getItem(key()) || undefined))
+onMounted(() => refresh(String(query.taskId || '') || sessionStorage.getItem(key()) || undefined))
 onBeforeUnmount(() => {
   view++
   stop()
@@ -211,6 +211,12 @@ function act(x: Action) {
     <header class="line">
       <RouterLink class="icon-btn" to="/agent" aria-label="返回智能体"><ArrowLeft /></RouterLink>
       <h1>评测工作区</h1>
+      <RouterLink
+        v-if="['a', 'editor'].includes(s.role)"
+        class="text-action"
+        to="/agent/evaluations/issues"
+        >问题跟踪</RouterLink
+      >
       <button class="action end" :disabled="busy || driving" @click="reload">
         <RefreshCw />刷新
       </button>
@@ -275,6 +281,12 @@ function act(x: Action) {
       />
       <section v-else-if="task" class="panel stack">
         <div class="line">
+          <RouterLink
+            v-if="task.issueId"
+            class="text-action"
+            :to="{ path: '/agent/evaluations/issues', query: { id: task.issueId } }"
+            >返回问题单</RouterLink
+          >
           <h2>{{ task.name }} · v{{ task.version }}</h2>
           <strong class="state">{{ task.state }}</strong><small>{{ task.id.slice(0, 6) }}</small>
           <RouterLink
@@ -355,6 +367,19 @@ function act(x: Action) {
             }}</strong>
           </summary>
           <div v-for="(a, j) in row.attempts" :key="a.id" class="attempt stack">
+            <RouterLink
+              v-if="
+                ['a', 'editor'].includes(s.role) &&
+                (a.error || Object.values(a.checks).includes(false)) &&
+                task.state === '已完成'
+              "
+              class="text-action"
+              :to="{
+                path: '/agent/evaluations/issues',
+                query: { run: task.id, row: row.id, ref: a.id },
+              }"
+              >跟踪问题</RouterLink
+            >
             <small>第 {{ j + 1 }} 次 · {{ new Date(a.started).toLocaleString() }}</small>
             <small v-if="task.remote && (a.failure || a.output)">{{
               modelState(a.failure ?? a.output!.trace)

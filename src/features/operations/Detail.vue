@@ -116,6 +116,15 @@ const linked = computed(() => {
         </template>
       </div>
       <div class="fields sep">
+        <RouterLink
+          v-if="!sample && row.formal && f && !f.positive"
+          class="text-action"
+          :to="{
+            path: '/agent/evaluations/issues',
+            query: { app: row.app, turn: row.turn, ref: f.id },
+          }"
+          >跟踪问题</RouterLink
+        >
         <b>{{ vote(row) }}</b><span v-if="f" class="pill">{{ f.status }}</span>
         <RouterLink v-if="f" class="text-action push" :to="linked">{{
           feedback ? '查看原问答' : '查看反馈'
