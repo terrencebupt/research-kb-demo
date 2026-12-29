@@ -1,5 +1,5 @@
 import type { Anchor, PaperFields } from './paper'
-import records from './crossref.json'
+import records from './crossref.json' with { type: 'json' }
 
 export type Edition = {
   fingerprint?: string

@@ -88,10 +88,13 @@ function submit() {
   if (!issue.value) confirm.value = true
 }
 function save() {
-  pendingSave = write().finally(() => (pendingSave = undefined))
+  if (pendingSave) return
+  pendingSave = write().finally(() => {
+    pendingSave = undefined
+    confirm.value = false
+  })
 }
 async function write() {
-  confirm.value = false
   if (await change(props.library, { op: 'describe', ...form.value }, revision.value)) load()
   else issue.value = s.notice
 }
@@ -191,7 +194,7 @@ async function write() {
       v-if="confirm"
       title="更新基础配置"
       accept="确认保存"
-      @close="confirm = false"
+      @close="!pendingSave && (confirm = false)"
       @confirm="save"
       >更改{{ changed.join('、') }}后，库列表和搜索将使用新信息，文档版本保持不变。</ConfirmBox
     >

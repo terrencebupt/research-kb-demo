@@ -13,7 +13,16 @@ permissions:
 jobs:
   regression:
     runs-on: ubuntu-latest
-    timeout-minutes: 35
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        group:
+          - 'research agent browser'
+          - 'admin personal knowledge'
+          - 'shell home documents'
+          - 'flow execution advanced'
+          - 'governance workbench insights operations'
     steps:
       - uses: actions/checkout@v4
         with:
@@ -24,7 +33,9 @@ jobs:
       - run: npm ci
       - run: npx playwright install --with-deps chromium --only-shell
       - run: npm run build
-      - run: PW_CHANNEL=headless-shell node scripts/regress-platform.mjs
+      - if: startsWith(matrix.group, 'research')
+        run: node scripts/fetch-originals.mjs
+      - run: PW_CHANNEL=headless-shell AIS_PAPER_DIR=artifacts/integration node scripts/regress-platform.mjs ${{ matrix.group }}
       - if: always()
         run: |
           for log in artifacts/platform/*.log; do
@@ -35,7 +46,7 @@ jobs:
       - if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: browser-results
+          name: browser-results-${{ strategy.job-index }}
           path: |
             artifacts/platform/*.log
             artifacts/platform/*.json
