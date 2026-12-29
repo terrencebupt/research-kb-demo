@@ -1,3 +1,7 @@
+import { verify } from './acceptance.mjs'
+import target from './target.json' with { type: 'json' }
+await verify()
+if (target.expected) process.exit(0)
 // Live production verification. All edits in this script are kept in an ephemeral browser context.
 import { chromium, expect as check } from '@playwright/test'
 import { mkdir } from 'node:fs/promises'

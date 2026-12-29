@@ -1,0 +1,97 @@
+import { test, expect, type Page } from '@playwright/test'
+const button = (p: Page, name: string) => p.getByRole('button', { name, exact: true })
+const field = (p: Page) => p.getByRole('textbox', { name: '科研问题' })
+const chat = '/agent/research-papers/chat'
+const q = '穿心莲提取物能显著降低肺炎发生率吗？'
+const fits = async (p: Page) => {
+  const measurements = await p.evaluate(() => ({
+    width: innerWidth,
+    scroll: document.documentElement.scrollWidth,
+  }))
+  expect(measurements.scroll).toBeLessThanOrEqual(measurements.width + 1)
+}
+test('P23 问答用户只看答复，评测身份独立执行，外部身份不能借用详情深链', async ({
+  page,
+  context,
+}) => {
+  await page.addInitScript(() => sessionStorage.setItem('ais.role', 'qa'))
+  await page.goto('/agent/G/chat')
+  const input = page.getByLabel('提问', { exact: true })
+  await input.fill('本次归档要交什么？')
+  await input.press('Enter')
+  await expect(page.locator('.ag-turn')).toContainText('请备齐行程与费用两类证明')
+  await expect(page.locator('.ag-cite')).toHaveCount(0)
+  await expect(page.getByRole('link', { name: '问答详情' })).toHaveCount(0)
+  const editor = await context.newPage()
+  await editor.addInitScript(() => sessionStorage.setItem('ais.role', 'editor'))
+  await editor.goto('/agent/evaluations')
+  await button(editor, '填入差旅示例').click()
+  await button(editor, '发布题集').click()
+  await button(editor, '开始评测').click()
+  await editor.getByRole('link', { name: '查看评测报告' }).click()
+  await expect(editor.locator('.report .entry')).toHaveCount(3)
+  await editor.locator('.entry').first().click()
+  await expect(editor.locator('.snapshot')).toContainText('行程单')
+  const outsider = await context.newPage()
+  await outsider.addInitScript(() => sessionStorage.setItem('ais.role', 'outside'))
+  await outsider.goto(editor.url())
+  await expect(outsider.locator('main')).toContainText(/不可用|无权|无法访问/)
+  await expect(outsider.locator('.snapshot')).toHaveCount(0)
+  await expect(outsider.locator('body')).not.toContainText('行程单')
+  await outsider.goto('/agent/evaluations/issues')
+  await expect(outsider.locator('main')).toContainText(/无问题处理权限|无权|无法访问/)
+  await expect(outsider.locator('.issues aside a')).toHaveCount(0)
+})
+test('P23 无密钥的本地服务按实际状态响应，默认问答不发起核验', async ({ page, request }) => {
+  const state = await request.get('/api/paper-model')
+  expect(state.status()).toBe(200)
+  if ((await state.json()).enabled) throw Error('请在无密钥验收环境运行，已停止')
+  const calls: string[] = []
+  page.on('request', (r) => {
+    if (r.url().includes('/api/paper-model') && r.method() === 'POST') calls.push(r.url())
+  })
+  await page.goto(chat)
+  await field(page).fill(q)
+  await field(page).press('Enter')
+  await expect(page.locator('.ag-turn')).toContainText('显著性变化')
+  await page.reload()
+  await expect(page.locator('.ag-turn')).toHaveCount(1)
+  expect(calls).toEqual([])
+})
+for (const width of [1440, 390]) {
+  test('P23 ' + width + ' 像素下键盘提问、逐题详情、退出及旧入口返回', async ({ page }) => {
+    await page.setViewportSize({ width, height: 860 })
+    await page.goto('/knowledge/assistant')
+    const input = field(page)
+    await input.fill(q)
+    await input.press('Enter')
+    await expect(page.locator('.ag-turn')).toContainText('0.112')
+    const id = await page.locator('.ag-turn').getAttribute('data-answer')
+    expect(id).toBeTruthy()
+    await fits(page)
+    const evidence = button(page, 'E2')
+    await evidence.focus()
+    await expect(evidence).toBeFocused()
+    await page.keyboard.press('Enter')
+    const panel = page.getByRole('complementary', { name: '出处核验' })
+    await expect(panel).toContainText('此稿已撤回')
+    await button(page, '关闭出处').press('Enter')
+    await expect(panel).toHaveCount(0)
+    await page.goto('/knowledge/assistant?view=evaluation')
+    await button(page, '查看评测报告').press('Enter')
+    const row = page.locator('.entry[data-id="A01"]')
+    await expect(row).toBeVisible()
+    await fits(page)
+    await row.press('Enter')
+    const dialog = page.getByRole('dialog', { name: '逐题详情' })
+    await expect(dialog).toContainText('A01')
+    expect(await dialog.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1)
+    await page.keyboard.press('Escape')
+    await expect(dialog).toHaveCount(0)
+    await page.goto('/demo/apps/research-papers/use')
+    await expect(page.locator('.ag-turn')).toHaveAttribute('data-answer', id!)
+    await page.goto('/agent/evaluations/issues')
+    await expect(page.getByRole('heading', { name: '问题跟踪' })).toBeVisible()
+    await fits(page)
+  })
+}
