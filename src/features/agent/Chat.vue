@@ -538,6 +538,7 @@ async function rate(turn: string, positive: boolean, rev: number) {
                   v-if="
                     app.inspect &&
                     t.answerId &&
+                    (t.paper || t.sources.length > 0) &&
                     canEnter(s.role, '/operation/history', s.data?.rights)
                   "
                   class="text-action"
