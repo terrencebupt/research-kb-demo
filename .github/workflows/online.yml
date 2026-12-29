@@ -1,0 +1,29 @@
+name: Live Pages acceptance
+on:
+  workflow_dispatch:
+  push:
+    branches: [feat/research-delivery-p12, main]
+    paths: ['qa/**', '.github/workflows/online.yml']
+permissions:
+  contents: read
+jobs:
+  public-demo:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium --only-shell
+      - run: node scripts/fetch-originals.mjs
+      - run: node qa/pages.mjs
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: online-acceptance
+          path: artifacts/online
+          retention-days: 7
