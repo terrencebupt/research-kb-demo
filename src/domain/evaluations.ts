@@ -138,15 +138,11 @@ export function scoreCase(c: Case, out: Output, rules: Dimension[]): Checks {
         !p.wrongVersion &&
         !p.issues.some((s) => !['引用或数值未验证', '原文落点错误'].includes(s))
     if (rules.includes('引用'))
-      checks.引用 = p.correct === p.cited && p.links === p.landed && !p.wrongVersion
-    if (
-      rules.includes('回答') &&
-      rules.includes('引用') &&
-      rules.includes('检索') &&
-      !p.pass &&
-      Object.values(checks).every(Boolean)
-    )
-      checks.回答 = false
+      checks.引用 =
+        p.correct === p.cited &&
+        p.links === p.landed &&
+        out.sources.length === p.links &&
+        !p.wrongVersion
   } else {
     if (rules.includes('检索')) checks.检索 = out.retrieved.includes(c.evidence)
     if (rules.includes('回答'))

@@ -12,6 +12,7 @@ import {
 import { historyOf } from './documents'
 import { access, official } from './agents'
 import {
+  canReadUsage,
   citationAccess,
   canReadAnswer,
   canViewTurn,
@@ -182,16 +183,7 @@ function allowed(m: Meta, r: Role, job: FileJob) {
     if (
       x.callIds?.some((id) => {
         const g = m.paperDebugCalls?.find((c) => c.id === id)?.guard
-        const l = m.knowledge.libraries.find((lib) => lib.id === g?.library)
-        return (
-          !g ||
-          g.owner !== r ||
-          g.access !== m.knowledge.accessRevision ||
-          !l?.research ||
-          l.revision !== g.revision ||
-          l.state !== '使用中' ||
-          libraryLevel(l, r) < 5
-        )
+        return !g || !canReadUsage(m, r, g)
       })
     )
       return false

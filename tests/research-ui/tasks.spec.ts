@@ -10,7 +10,7 @@ test('制度题集导入校验、版本、人工评审和历史任务', async ({
   await page.getByRole('link', { name: '评测工作区' }).click()
   const { panel, click, state } = tools(page)
   await panel.getByLabel('题集名称').fill('差旅验证')
-  await panel.locator('summary').getByText('导入 JSON').click()
+  await panel.getByText('导入 JSON', { exact: true }).click()
   const item = { id: 'T1', question: '如何申请出差？', expected: '提交申请', evidence: 'Q@1' }
   for (const [rows, message] of [
     [[item, item], '题号重复'],
@@ -21,13 +21,11 @@ test('制度题集导入校验、版本、人工评审和历史任务', async ({
     await click('校验并导入')
     await expect(panel.getByRole('alert')).toContainText(message)
   }
-  await panel
-    .getByLabel('选择 JSON 文件')
-    .setInputFiles({
-      name: 'travel.json',
-      mimeType: 'application/json',
-      buffer: Buffer.from(JSON.stringify([item])),
-    })
+  await panel.getByLabel('选择 JSON 文件').setInputFiles({
+    name: 'travel.json',
+    mimeType: 'application/json',
+    buffer: Buffer.from(JSON.stringify([item])),
+  })
   await expect(panel.getByLabel('题号 1')).toHaveValue('T1')
   await click('发布题集')
   await expect(panel.getByLabel('执行目标')).toContainText('差旅助手 · a1')
@@ -136,4 +134,40 @@ test('严格核验要求授权，503 保留失败，重试重新确认费用', a
   await state('已完成')
   expect(requests).toBe(before + 1)
   await expect(panel.locator('.result')).toHaveCount(20)
+})
+test('运行中直接刷新不会自动重新请求模型，恢复须再次授权', async ({ page }) => {
+  let requests = 0
+  let release!: () => void
+  const hold = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  await page.route('**/api/paper-model', async (route) => {
+    requests++
+    await hold
+    await route.abort().catch(() => {})
+  })
+  const { panel, click, state } = tools(page)
+  await page.goto('/agent/evaluations')
+  await panel.getByLabel('绑定资料').selectOption('public-paper-sample')
+  await panel.getByLabel('导入科研题包').selectOption('50')
+  await panel.getByLabel('题集名称').fill('中断恢复')
+  await click('发布题集')
+  await panel.getByLabel(/使用服务端模型核验/).check()
+  await panel.getByLabel('已了解费用并授权本次调用').check()
+  await click('开始评测')
+  try {
+    await expect.poll(() => requests).toBe(1)
+    await page.reload({ waitUntil: 'domcontentloaded' })
+    await state('运行中')
+    await expect(panel).toContainText('此页面未在执行')
+    await click('暂停')
+    await state('已暂停')
+    await expect(panel.getByRole('button', { name: '继续', exact: true })).toBeDisabled()
+    await expect(panel.locator('.result')).toHaveCount(50)
+    await click('取消任务')
+    await state('已取消')
+    expect(requests).toBe(1)
+  } finally {
+    release()
+  }
 })

@@ -1,5 +1,4 @@
-import { canViewTurn } from './citations'
-import { libraryLevel } from './knowledge'
+import { canReadUsage, canViewTurn } from './citations'
 import type { Execution } from './paperExecution'
 import { beijing } from './documents'
 import { authorized } from './permissions'
@@ -73,16 +72,7 @@ export function calls(m: Meta, r: Role, group: string, now = Date.now()) {
         if (r === 'a') list.push(row)
         continue
       }
-      const l = m.knowledge.libraries.find((l) => l.id === guard.library)
-      if (
-        guard.owner === r &&
-        guard.access === m.knowledge.accessRevision &&
-        l?.research &&
-        l.state === '使用中' &&
-        l.revision === guard.revision &&
-        libraryLevel(l, r) >= 5
-      )
-        list.push(row)
+      if (canReadUsage(m, r, guard)) list.push(row)
     }
     for (const app of permitted)
       for (const turn of app.turns) {

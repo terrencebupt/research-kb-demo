@@ -7,6 +7,32 @@ import { bound, type Source } from './agents'
 import { published, until } from './documents'
 import { available, effective, itemLevel, libraryLevel } from './knowledge'
 
+export function canReadUsage(
+  m: Meta,
+  r: Role,
+  guard: NonNullable<import('./consumption').Call['guard']>,
+) {
+  if (guard.owner !== r || guard.access !== m.knowledge.accessRevision) return false
+  if (guard.library === presetId) {
+    const app = m.agents?.find((a) => a.id === presetAgentId && a.preset === 'papers')
+    const live = app?.versions.at(-1)?.config
+    return (
+      guard.revision === presetData.revision &&
+      !!app &&
+      access(app, r) >= 2 &&
+      !!live?.rag &&
+      bound(live).includes(presetId)
+    )
+  }
+  const l = m.knowledge.libraries.find((v) => v.id === guard.library)
+  return (
+    !!l?.research &&
+    l.revision === guard.revision &&
+    l.state === '使用中' &&
+    libraryLevel(l, r) >= 5
+  )
+}
+
 export type Citation = Pick<
   Source,
   'library' | 'item' | 'v' | 'summary' | 'paperRevision' | 'paperApp'

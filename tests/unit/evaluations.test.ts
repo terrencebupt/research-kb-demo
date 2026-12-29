@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import * as db from '../../src/infra/database'
 import { seed, type Meta } from '../../src/domain/model'
+import { calls } from '../../src/domain/consumption'
 import { agents } from '../../src/domain/agents'
 import { prepareDirectory } from '../../src/domain/directory'
 import { presetId } from '../../src/application/researchPreset'
@@ -194,8 +195,14 @@ it('503 严格失败，单题重试保留记录，回放锁定重试前结果', 
   expect(next.rows).toHaveLength(20)
   expect(next.rows[0].attempts).toHaveLength(2)
   expect(latest(next.rows[0])?.output).toBeDefined()
+  const confirmed = vi.mocked(fetch).mock.calls.length - 1
+  const recorded = () => calls(m, 'a', '本地记录').rows.filter((c) => c.origin === '评测')
+  expect(recorded()).toHaveLength(confirmed)
   vi.mocked(fetch).mockClear()
   expect((await finish(replay)).rows[0].status).toBe('失败')
+  expect(recorded()).toHaveLength(confirmed)
+  agents(m).find((a) => a.id === s.target.app)!.deleted = true
+  expect(recorded()).toHaveLength(0)
   expect(fetch).not.toHaveBeenCalled()
 })
 it('暂停后迟到的模型响应不覆盖任务', async () => {
@@ -215,4 +222,34 @@ it('暂停后迟到的模型响应不覆盖任务', async () => {
   respond(new Response(null, { status: 503 }))
   await expect(step).rejects.toThrow('迟到')
   expect(await getTask(ctx, 'a')).toEqual(paused)
+})
+it('指定智能体版本锁定配置，当前绑定撤销后禁止继续执行', async () => {
+  const s = await setup()
+  const app = agents(m).find((a) => a.id === 'G')!
+  const next = structuredClone(app.versions[0])
+  next.config.recall = 0
+  app.versions.push(next)
+  const target = (await workspace(ctx)).targets.find((t) => t.app === 'G' && t.version === 2)!
+  const prior = await finish(await startTask(ctx, s, 'v1'))
+  const current = await finish(await startTask(ctx, { ...s, target, rules: ['检索'] }, 'v2'))
+  expect(prior.rows.map((r) => r.status)).toEqual(['通过', '通过', '通过'])
+  expect(current.rows.map((r) => r.status)).toEqual(['未通过', '未通过', '未通过'])
+  next.config.libraries = []
+  await expect(getTask(ctx, 'v1')).rejects.toThrow('授权')
+})
+it('科研模拟保留原始证据与轨迹，以副本实际缺失的引用触发评分失败', async () => {
+  const s = await setup('20')
+  const base = await finish(await startTask(ctx, s, 'original'))
+  const row = base.rows.find((r) => r.status === '通过' && latest(r)?.output?.sources.length)!
+  const injected = await finish(
+    await startTask(
+      ctx,
+      { ...s, mode: '模拟注入', rules: ['引用'], inject: row.id, source: base.id },
+      'injected',
+    ),
+  )
+  const copy = injected.rows.find((r) => r.id === row.id)!
+  expect(latest(copy)?.checks).toEqual({ 引用: false })
+  expect(latest(copy)?.output?.sources).toHaveLength(0)
+  expect((await getTask(ctx, base.id)).rows).toEqual(base.rows)
 })

@@ -20,6 +20,7 @@ import {
   type Run,
   type Action,
 } from '../../domain/evaluations'
+import { modelState } from '../../domain/paperExecution'
 import SetEditor from './SetEditor.vue'
 import TaskForm from './TaskForm.vue'
 
@@ -62,12 +63,14 @@ const key = () =>
     query.mode || '',
   ].join('.')
 let driver: AbortController | undefined
+let view = 0
 function stop() {
   driver?.abort()
   driver = undefined
   driving.value = false
 }
 function clear() {
+  view++
   stop()
   task.value = undefined
   notes.value = {}
@@ -90,11 +93,12 @@ function reload() {
   return refresh()
 }
 async function refresh(id = task.value?.id) {
+  const ticket = ++view
   const ctx = s.data!.context
   try {
     const data = await workspace(ctx)
     const current = id ? await getTask(ctx, id) : undefined
-    if (ctx.role !== s.role || s.data?.context.epoch !== ctx.epoch) return
+    if (ticket !== view || ctx.role !== s.role || s.data?.context.epoch !== ctx.epoch) return
     book.value = data
     if (current) {
       task.value = current
@@ -102,23 +106,34 @@ async function refresh(id = task.value?.id) {
       sessionStorage.setItem(key(), current.id)
     }
   } catch (e) {
+    if (ticket !== view) return
     clear()
     book.value = undefined
     error.value = (e as Error).message
   }
 }
 onMounted(() => refresh(sessionStorage.getItem(key()) || undefined))
-onBeforeUnmount(stop)
+onBeforeUnmount(() => {
+  view++
+  stop()
+})
 watch(
   () =>
-    [s.role, s.data?.context.epoch, s.data?.context.generation, s.data?.context.session].join('.'),
+    JSON.stringify([
+      s.role,
+      s.data?.context,
+      s.data?.knowledge.accessRevision,
+      s.data?.knowledge.libraries.map((l) => [l.id, l.level, l.revision, l.state]),
+      s.data?.agents.map((a) => [a.id, a.level, a.version]),
+    ]),
   () => {
+    view++
     stop()
     book.value = undefined
     task.value = undefined
     previous.value = undefined
     selected.value = ''
-    if (s.data) void refresh()
+    if (s.data) void refresh(sessionStorage.getItem(key()) || undefined)
   },
 )
 async function published(d: Dataset) {
@@ -138,7 +153,9 @@ async function drive(run: Run) {
     while (run.state === '运行中' && !control.signal.aborted) {
       await new Promise((resolve) => setTimeout(resolve, 160))
       if (control.signal.aborted) return
-      run = await stepTask(ctx, run.id, run.revision, control.signal)
+      run = await stepTask(ctx, run.id, run.revision, control.signal, (active) => {
+        if (!control.signal.aborted) task.value = active
+      })
       if (control.signal.aborted) return
       task.value = run
     }
@@ -153,10 +170,12 @@ async function drive(run: Run) {
 }
 async function change(fn: () => Promise<Run>, execute: boolean) {
   if (busy.value) return
+  const ticket = ++view
   busy.value = true
   error.value = ''
   try {
     const next = await fn()
+    if (ticket !== view) return
     stop()
     task.value = next
     sessionStorage.setItem(key(), next.id)
@@ -164,6 +183,7 @@ async function change(fn: () => Promise<Run>, execute: boolean) {
     if (execute) void drive(next)
     else await refresh(next.id)
   } catch (e) {
+    if (ticket !== view) return
     error.value = (e as Error).message
     if (task.value) await refresh()
   } finally {
@@ -330,8 +350,18 @@ function act(x: Action) {
           </summary>
           <div v-for="(a, j) in row.attempts" :key="a.id" class="attempt stack">
             <small>第 {{ j + 1 }} 次 · {{ new Date(a.started).toLocaleString() }}</small>
+            <small v-if="task.remote && (a.failure || a.output)">{{
+              modelState(a.failure ?? a.output!.trace)
+            }}</small>
             <p v-if="a.error" class="bad">{{ a.error }}</p>
             <template v-if="a.output">
+              <p v-if="chosen?.kind === '制度'">
+                预期关键词 · {{ chosen.rows[i].expected || '未设置' }}　预期证据 ·
+                {{ chosen.rows[i].evidence || '未设置' }}
+              </p>
+              <p v-if="a.output.paper?.issues.length" class="bad">
+                {{ a.output.paper.issues.join('、') }}
+              </p>
               <p class="answer">{{ a.output.text }}</p>
               <p>候选 · {{ a.output.retrieved.join('、') || '无' }}</p>
               <p v-for="(src, k) in a.output.sources" :key="k">

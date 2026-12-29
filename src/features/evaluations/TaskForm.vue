@@ -47,13 +47,8 @@ watch(
   [dataset, mode],
   () => {
     const preferred = targets.value.findLastIndex((t) => t.app === query.app)
-    selected.value =
-      preferred >= 0
-        ? preferred
-        : Math.max(
-            0,
-            targets.value.findLastIndex((t) => t.app === targets.value[0]?.app),
-          )
+    const apps = new Set(targets.value.map((t) => t.app))
+    selected.value = preferred >= 0 ? preferred : apps.size === 1 ? targets.value.length - 1 : -1
     remote.value = false
     inject.value = ''
   },
@@ -108,6 +103,7 @@ function start() {
     <div class="pair">
       <label
         >执行目标<select v-model="selected">
+          <option disabled :value="-1">请选择执行目标</option>
           <option v-for="(t, i) in targets" :key="i" :value="i">{{ t.label }}</option>
         </select></label
       >
@@ -115,7 +111,7 @@ function start() {
         >资料快照<span>{{ lib?.name }} · r{{ lib?.revision }}</span></label
       >
     </div>
-    <p v-if="!target">
+    <p v-if="!targets.length">
       没有可用的执行目标。请发布绑定该资料的对话智能体，或选择有调试权限的知识库。
     </p>
     <template v-if="reuse">
@@ -155,9 +151,7 @@ function start() {
       >
       <template v-if="remote">
         <p>
-          预计调用 0–{{
-            d.rows.length
-          }}
+          预计调用 0–{{ d.rows.length }}
           次，仅发送题目及匹配证据。费用按服务商实际用量结算，当前无单价。失败不会自动降级，重试另计。
         </p>
         <label class="check"

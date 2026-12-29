@@ -362,7 +362,7 @@ async function claim(ctx: Context, id: string, rev: number) {
     row.attempts.push({ id: token, started: Date.now(), checks: {} })
     run.revision++
     await save(ctx, t, c, run)
-    return { token, index: run.rows.indexOf(row) }
+    return { token, index: run.rows.indexOf(row), active: run }
   })
 }
 async function prepare(ctx: Context, id: string, index: number, token: string) {
@@ -372,7 +372,7 @@ async function prepare(ctx: Context, id: string, index: number, token: string) {
     if (row.status !== '运行中' || latest(row)?.id !== token) throw Error('任务已变更')
     const qcase = dataset(await catalog(ctx, m, t), run.dataset).rows[index]
     const { rules, inject, target } = run
-    const base = { qcase, rules, inject }
+    const base = { qcase, rules, origin: target.app ? ('评测' as const) : ('调试' as const) }
     if (run.source) {
       const old = await readRun(ctx, m, t, run.source)
       const out = old.rows[index].attempts.find((a) => a.id === run.sourceAttempts?.[index])?.output
@@ -452,9 +452,16 @@ async function prepare(ctx: Context, id: string, index: number, token: string) {
     return { ...base, out }
   })
 }
-export async function stepTask(ctx: Context, id: string, revision: number, signal?: AbortSignal) {
+export async function stepTask(
+  ctx: Context,
+  id: string,
+  revision: number,
+  signal?: AbortSignal,
+  onClaim?: (active: Run) => void,
+) {
   signal?.throwIfAborted()
-  const { token, index } = await claim(ctx, id, revision)
+  const { token, index, active } = await claim(ctx, id, revision)
+  onClaim?.(active)
   let execution: Execution | undefined
   let result: Pick<Attempt, 'output' | 'checks' | 'error' | 'failure'>
   try {
@@ -463,7 +470,7 @@ export async function stepTask(ctx: Context, id: string, revision: number, signa
     let output: Output
     if ('out' in p) output = p.out
     else {
-      execution = beginExecution(p.plan, '评测')
+      execution = beginExecution(p.plan, p.origin)
       const response = await consult(p.plan, p.q, signal, fetch, execution)
       const paper = judge(p.shelf, p.qcase.trial!, response, p.preset ? 'public' : 'library')
       output = {
@@ -475,7 +482,6 @@ export async function stepTask(ctx: Context, id: string, revision: number, signa
       }
     }
     const checks = scoreCase(p.qcase, output, p.rules)
-    if (p.inject === p.qcase.id) checks.引用 = false
     result = { output, checks }
   } catch (e) {
     result = {
