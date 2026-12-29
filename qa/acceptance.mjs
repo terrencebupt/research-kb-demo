@@ -81,9 +81,15 @@ export async function verify() {
           l.revision,
           l.state,
           l.owner,
-          l.members,
+          l.grants,
+          l.external,
+          l.scope,
+          l.items.map((i) => [i.id, i.grants]),
         ]),
         legacy,
+        ordinary: (m.agents || [])
+          .filter((a) => a.id === 'G')
+          .flatMap((a) => a.turns.map((t) => [t.id, t.answerId, t.version, t.thread, t.answer])),
         turns: (m.agents || [])
           .filter((a) => a.id === 'research-papers')
           .flatMap((a) =>
@@ -101,7 +107,20 @@ export async function verify() {
       await expect(entry).toHaveAttribute('src', oldEntry)
       await ask()
       await expect(page.getByRole('article').last()).toContainText('0.112')
+      // Materialize the platform's first-write sample libraries in the old version.
+      const pristine = await snapshot()
+      await page.goto(root + '#/agent/G/chat')
+      const ordinary = page.getByLabel('提问', { exact: true })
+      await ordinary.fill('本次归档要交什么？')
+      await ordinary.press('Enter')
+      await expect(page.locator('.ag-cite')).toContainText('第 12 页')
       const before = await snapshot()
+      expect(before.ordinary).toHaveLength(1)
+      expect(before.libraries.slice(0, pristine.libraries.length)).toEqual(pristine.libraries)
+      expect(before.libraries.slice(pristine.libraries.length).map((x) => x[0])).toEqual([
+        'finance',
+        'office',
+      ])
       expect(before.legacy).toHaveLength(1)
       expect(before.legacy[0]).toContain(question)
       expect(before.turns).toHaveLength(0)
