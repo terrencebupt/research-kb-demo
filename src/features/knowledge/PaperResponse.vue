@@ -1,14 +1,19 @@
 <script setup lang="ts">
 import ExecutionTrace from '../knowledge/ExecutionTrace.vue'
 import { computed, shallowRef, ref, nextTick, watch } from 'vue'
-import { X, ChevronRight, ClipboardCheck } from 'lucide-vue-next'
+import { X, BookOpen, ClipboardCheck } from 'lucide-vue-next'
 import type { Shelf, Claim, PaperAnswer } from '../../domain/paperQA'
 import AnswerReview from './AnswerReview.vue'
 import OriginalEvidence from './OriginalEvidence.vue'
 import { versionName } from '../../domain/paperReview'
 import { presetId } from '../../domain/paperSources'
-const props = defineProps<{ shelf: Shelf; answer: PaperAnswer; canEvaluate: boolean }>()
-const emit = defineEmits<{ evaluate: [] }>()
+const props = defineProps<{
+  shelf: Shelf
+  answer: PaperAnswer
+  canEvaluate: boolean
+  active: boolean
+}>()
+const emit = defineEmits<{ evaluate: []; inspect: [] }>()
 const library = computed(() =>
   props.answer.library === presetId ? undefined : props.answer.library,
 )
@@ -37,58 +42,114 @@ function parts(a: PaperAnswer) {
     .split(/(\[E\d+\])/)
     .map((text) => a.facts.find((f) => '[' + f.id + ']' === text) ?? text)
 }
+// A conclusion can cite a result without giving the estimate. Keep that result visible.
+const inlineFacts = computed(() =>
+  props.answer.facts.filter((f) =>
+    f.metric === '撤回'
+      ? props.answer.facts.every((claim) => claim.metric === '撤回')
+      : !props.answer.summary.includes('[' + f.id + ']') ||
+        (f.value?.length && !props.answer.summary.includes(String(f.value[0]))),
+  ),
+)
+let trigger: HTMLElement | null = null
+watch(
+  () => props.active,
+  (active) => {
+    if (!active) source.value = undefined
+  },
+)
 function inspect(c: Claim) {
+  if (!reader.value?.contains(document.activeElement)) {
+    trigger = document.activeElement instanceof HTMLElement ? document.activeElement : null
+  }
+  emit('inspect')
   source.value = c
-  nextTick(() => reader.value?.scrollTo(0, 0))
+  nextTick(() => {
+    reader.value?.scrollTo(0, 0)
+    reader.value?.focus({ preventScroll: true })
+  })
 }
 
 function close() {
+  if (!source.value) return
   source.value = undefined
+  nextTick(() => trigger?.focus({ preventScroll: true }))
 }
 </script>
 <template>
   <div class="paper-response" @keydown.esc="close">
-    <small>{{ answer.model }} {{ answer.tokens ? ' · ' + answer.tokens + ' tokens' : '' }}</small>
     <p class="summary">
       <template v-for="(part, j) in parts(answer)" :key="j">
-        <button v-if="typeof part !== 'string'" class="cite" @click="inspect(part)">
+        <button
+          v-if="typeof part !== 'string'"
+          class="cite"
+          :title="label(part) + ' · 第 ' + part.source.page + ' 页'"
+          @click="inspect(part)"
+        >
           {{ part.id }}
         </button>
-        <template v-else>{{ part }}</template>
+        <template v-else>
+          <template
+            v-for="(piece, k) in part.split(
+              /(P = [0-9.]*[0-9]|未达到统计显著性|达到统计显著性|未达显著|显著低于 1)/,
+            )"
+            :key="k"
+            ><strong v-if="k % 2">{{ piece }}</strong
+            ><template v-else>{{ piece }}</template></template
+          >
+        </template>
       </template>
     </p>
-    <AnswerReview :shelf="shelf" :answer="answer" inline @inspect="inspect" />
-    <button
-      v-for="f in answer.facts"
-      :key="f.id"
-      class="fact"
-      :class="{ chosen: source === f }"
-      @click="inspect(f)"
-    >
-      <span
-        ><b>{{ f.id }} · {{ label(f) }}</b
-        >第 {{ f.source.page }} 页 <span class="flag" v-if="retracted(f)">· 已撤回</span></span
-      ><span>{{ f.text }}</span
-      ><ChevronRight :size="16" />
-    </button>
-
-    <div class="tools">
-      <button v-if="canEvaluate" class="evaluate" @click="emit('evaluate')">
-        <ClipboardCheck :size="14" />评测回答
-      </button>
-      <details>
-        <summary>核验过程</summary>
-        <p v-for="line in answer.trace" :key="line">{{ line }}</p>
-        <ExecutionTrace v-if="answer.execution" :run="answer.execution" />
-        <p v-else>历史记录未采集结构化节点</p>
-      </details>
+    <div v-if="inlineFacts.length" class="facts">
+      <div v-for="f in inlineFacts" :key="f.id">
+        <span>{{ label(f) }}<span v-if="retracted(f)"> · 已撤回</span></span>
+        <p>
+          {{ f.text }}
+          <button
+            v-if="!answer.summary.includes('[' + f.id + ']')"
+            class="cite"
+            @click="inspect(f)"
+          >
+            {{ f.id }}
+          </button>
+        </p>
+      </div>
     </div>
+    <AnswerReview :shelf="shelf" :answer="answer" inline @inspect="inspect">
+      <template #references>
+        <div v-if="answer.facts.length" class="sources">
+          <button
+            v-for="f in answer.facts"
+            :key="f.id"
+            class="fact"
+            :class="{ chosen: source === f }"
+            :title="f.text"
+            @click="inspect(f)"
+          >
+            <BookOpen :size="13" /> {{ f.id }} · {{ label(f) }} · 第 {{ f.source.page }} 页
+          </button>
+        </div>
+      </template>
+      <template #tools>
+        <details>
+          <summary>核验过程</summary>
+          <p>{{ answer.model }} {{ answer.tokens ? ' · ' + answer.tokens + ' tokens' : '' }}</p>
+          <p v-for="line in answer.trace" :key="line">{{ line }}</p>
+          <ExecutionTrace v-if="answer.execution" :run="answer.execution" />
+          <p v-else>历史记录未采集结构化节点</p>
+        </details>
+        <button v-if="canEvaluate" class="evaluate" @click="emit('evaluate')">
+          <ClipboardCheck :size="14" /> 评测回答
+        </button>
+      </template>
+    </AnswerReview>
     <button v-if="source" class="shade" aria-label="收起面板" @click="close"></button>
     <section
       role="complementary"
       v-if="source && paper"
       ref="reader"
       class="reader"
+      tabindex="-1"
       aria-label="出处核验"
     >
       <div class="top">
@@ -126,89 +187,97 @@ function close() {
   overflow-wrap: anywhere;
 }
 .top,
-.tools {
+.sources,
+.fact,
+.evaluate {
   display: flex;
   align-items: center;
-  gap: 9px;
+  gap: 6px;
 }
 .top {
   justify-content: space-between;
 }
-.cite {
-  background: var(--tint);
+.sources {
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 12px 0;
+}
+.fact {
+  padding: 5px 9px;
+  color: #465574;
+  background: #f7f9fc;
+  border: 1px solid #e4e9f2;
+  border-radius: 7px;
+  font-size: 12px;
+  line-height: 1.55;
 }
 .fact:hover,
 .fact.chosen {
-  background: #f7f9ff;
-  border-color: #a9bff8;
-}
-.tools button:hover,
-.tools summary:hover {
+  background: var(--soft);
   color: var(--kb-accent);
+  border-color: #b6c9ff;
+}
+.facts {
+  margin: 10px 0;
+}
+.facts > div {
+  display: grid;
+  grid-template-columns: 100px minmax(0, 1fr);
+  padding: 9px 0;
+  gap: 10px;
+  align-items: baseline;
+  font-size: 14px;
+}
+.facts > div + div {
+  border-top: 1px solid var(--border-soft);
+}
+.facts span {
+  font-size: 12px;
+  color: var(--secondary);
+}
+.facts span span {
+  color: #a0440f;
 }
 .summary {
   font-size: 16px;
-  line-height: 1.75;
-  font-weight: 500;
-  margin: 10px 0 15px;
+  line-height: 1.9;
+  font-weight: 400;
+}
+.summary strong {
+  font-weight: 600;
 }
 .cite {
   color: var(--kb-accent);
   font-size: 12px;
+  line-height: 1.65;
   vertical-align: 2px;
   padding: 0 5px;
+  margin: 0 2px;
   border-radius: 5px;
+  background: var(--tint);
+  font-weight: 600;
 }
-.fact {
-  display: grid;
-  text-align: left;
-  grid-template-columns: 108px 1fr auto;
-  align-items: center;
-  width: 100%;
-  padding: 12px 14px;
-  gap: 12px;
-  border: var(--border);
-  border-radius: 11px;
-  margin: 7px 0;
-  font-size: 13px;
-  line-height: 1.65;
+.cite:hover {
+  color: white;
+  background: var(--kb-accent);
 }
-.fact > span:first-child,
-.fact svg {
-  font-size: 12px;
-  color: var(--muted);
-}
-.fact b {
-  display: block;
-  color: var(--kb-accent);
-  font-weight: 500;
-  font-size: 13px;
-}
-.tools {
-  font-size: 12px;
-  align-items: baseline;
-  color: var(--muted);
-  gap: 18px;
-  margin-top: 12px;
-}
-.tools button {
-  white-space: nowrap;
-}
-.tools summary {
+summary {
   cursor: pointer;
-  margin-bottom: 3px;
 }
-.tools button svg {
-  margin-right: 6px;
+.evaluate:hover,
+summary:hover {
+  color: var(--kb-accent);
 }
 .reader {
-  width: clamp(370px, 38%, 590px);
   overflow: auto;
   border-left: var(--border);
   padding: 14px 20px;
   line-height: 1.7;
   overflow-wrap: anywhere;
   background: white;
+}
+.reader:focus {
+  outline: 0;
 }
 .reader .top {
   padding: 0;
@@ -281,18 +350,31 @@ blockquote {
   z-index: 3;
   background: #172a491c;
 }
+@container (min-width: 1010px) {
+  .reader {
+    width: 40%;
+    box-shadow: none;
+  }
+  .shade {
+    display: none;
+  }
+}
 @container (max-width:610px) {
+  .facts > div {
+    grid-template-columns: 1fr;
+    gap: 2px;
+  }
+  .summary {
+    font-size: 15px;
+    line-height: 1.85;
+  }
   .fact {
-    grid-template-columns: 1fr auto;
-    gap: 4px;
+    padding: 5px;
+    font-size: 11px;
   }
-  .fact b {
-    display: inline;
-    margin-right: 6px;
-  }
-  .fact span + span {
-    grid-row: 2;
-    grid-column: 1/3;
+  .reader {
+    padding: 12px;
+    width: 100%;
   }
 }
 .reader .withdrawn {
@@ -301,17 +383,5 @@ blockquote {
   border-radius: 8px;
   padding: 10px 12px;
   margin-top: 12px;
-}
-.fact .flag {
-  color: #9c4c13;
-  font-weight: 500;
-}
-
-.tools {
-  flex-wrap: wrap;
-  row-gap: 6px;
-}
-.tools .evaluate {
-  color: var(--kb-accent);
 }
 </style>

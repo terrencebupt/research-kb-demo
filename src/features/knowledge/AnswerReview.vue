@@ -40,7 +40,7 @@ function open(c: Claim) {
 }
 </script>
 <template>
-  <div v-if="detail.heading || notes.length" class="review" :class="detail.tone">
+  <div v-if="detail.heading || notes.length" class="review" :class="[detail.tone, { inline }]">
     <div class="review-head">
       <component
         :is="detail.tone === 'same' ? CircleCheck : detail.tone === 'risk' ? TriangleAlert : Info"
@@ -52,7 +52,18 @@ function open(c: Claim) {
         <GitCompare :size="14" />{{ expanded ? '收起对比' : '对比两版' }}<ChevronDown :size="13" />
       </button>
     </div>
-    <p v-if="pair">{{ pair.reason }}</p>
+    <p
+      v-if="
+        pair &&
+        (!inline ||
+          !detail.old ||
+          expanded ||
+          detail.tone === 'method' ||
+          detail.heading === '证据不足')
+      "
+    >
+      {{ pair.reason }}
+    </p>
     <p v-for="n in notes" :key="n">{{ n }}</p>
     <div v-if="detail.old || detail.withdrawal" class="warning">
       <span v-if="detail.old">所引预印本已撤回，仅供历史追溯。</span>
@@ -109,20 +120,50 @@ function open(c: Claim) {
       </p>
     </div>
   </div>
-  <details class="why">
-    <summary>为什么这样回答？</summary>
-    <p v-if="answer.title" class="title">{{ answer.title }}</p>
-    <ul>
-      <li v-for="text in detail.why" :key="text">{{ text }}</li>
-    </ul>
-    <div v-if="answer.facts.length" class="path">
-      <button v-for="f in answer.facts" :key="f.id" @click="open(f)">
-        {{ f.id }} · {{ f.metric }} · {{ f.label.split(' · ')[0] }} 第 {{ f.source.page }} 页
-      </button>
-    </div>
-  </details>
+  <slot name="references" />
+  <div :class="{ explanations: inline }">
+    <details class="why">
+      <summary>为什么这样回答？</summary>
+      <p v-if="answer.title" class="title">{{ answer.title }}</p>
+      <ul>
+        <li v-for="text in detail.why" :key="text">{{ text }}</li>
+      </ul>
+      <div v-if="answer.facts.length" class="path">
+        <button v-for="f in answer.facts" :key="f.id" @click="open(f)">
+          {{ f.id }} · {{ f.metric }} · {{ f.label.split(' · ')[0] }} 第 {{ f.source.page }} 页
+        </button>
+      </div>
+    </details>
+    <slot name="tools" />
+  </div>
 </template>
 <style scoped>
+.explanations {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 18px;
+  align-items: baseline;
+  font-size: 12px;
+  color: #626e83;
+}
+.explanations .why {
+  margin: 0;
+  color: inherit;
+}
+.explanations :deep(details[open]) {
+  width: 100%;
+  min-width: 0;
+}
+.explanations :deep(summary) {
+  cursor: pointer;
+}
+.explanations :deep(summary:hover) {
+  color: var(--kb-accent);
+}
+.explanations :deep(details > p) {
+  line-height: 1.7;
+}
+
 .review {
   --tone: #535c6e;
   --fill: #f6f7f9;
@@ -137,6 +178,13 @@ function open(c: Claim) {
   margin: 10px 0;
   overflow-wrap: anywhere;
   container-type: inline-size;
+}
+.review.inline {
+  border: 0;
+  border-left: 3px solid var(--edge);
+  border-radius: 3px 9px 9px 3px;
+  padding: 9px 13px;
+  margin: 12px 0;
 }
 .risk {
   --tone: #96520d;

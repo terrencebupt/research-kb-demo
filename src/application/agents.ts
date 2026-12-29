@@ -1,3 +1,4 @@
+import { replyDelayMs } from '../domain/chatDelay'
 import { presetAgentId, presetId } from '../domain/paperSources'
 import { libraryLevel } from '../domain/knowledge'
 import { system, catalog, sensitiveHit } from '../domain/system'
@@ -185,7 +186,7 @@ export function applyAgent(
       appName: config.name,
       debug: debug ? structuredClone(config) : undefined,
       time: now,
-      due: now + 1000,
+      due: now + replyDelayMs,
       attempt: 1,
       fault: cmd.fault ?? '',
       state: '等待中',
@@ -215,7 +216,7 @@ export function applyAgent(
         clearResult(t, '等待中')
         t.sessionRevision = m.sessions[r].revision
         t.attempt++
-        t.due = now + 1000
+        t.due = now + replyDelayMs
         return '正在重试'
       }
       throw Error('当前状态不能执行该操作')

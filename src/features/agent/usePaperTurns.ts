@@ -1,5 +1,6 @@
 import { computed, ref, shallowRef, watch, onBeforeUnmount, type Ref, type ComputedRef } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import { waitForReply } from '../../domain/chatDelay'
 import { unavailableAnswer } from '../../domain/citations'
 import type { Turn, Config } from '../../domain/agents'
 import type { AgentView } from '../../application/agentAnswers'
@@ -182,6 +183,7 @@ export function usePaperTurns(
     work = ref(''),
     failure = ref('')
   const pending = shallowRef<AbortController>()
+  const pendingQuestion = ref('')
   function resume() {
     const last = turns.value.at(-1)
     if (last && !preset && p.app.researchLibraries.length) {
@@ -211,6 +213,8 @@ export function usePaperTurns(
   }
   resume()
   function cancel() {
+    if (pending.value) input.value = pendingQuestion.value
+    pendingQuestion.value = ''
     pending.value?.abort()
     pending.value = undefined
     busy.value = false
@@ -282,11 +286,13 @@ export function usePaperTurns(
       failure.value = '本次对话已达 50 轮，请新建会话。'
       return
     }
+    const started = performance.now()
     const ctrl = new AbortController()
+    pendingQuestion.value = q
     pending.value = ctrl
     busy.value = true
     failure.value = ''
-    input.value = q
+    input.value = ''
     remember()
     try {
       await askPaper(
@@ -306,13 +312,19 @@ export function usePaperTurns(
           },
         },
         ctrl.signal,
+        () => waitForReply(started, ctrl.signal),
       )
-      if (!ctrl.signal.aborted) input.value = ''
+      if (ctrl.signal.aborted) return
+      pendingQuestion.value = ''
       await s.syncAgent()
     } catch (e) {
-      if (!ctrl.signal.aborted) failure.value = (e as Error).message
+      if (!ctrl.signal.aborted) {
+        failure.value = (e as Error).message
+        if (pendingQuestion.value) input.value = q
+      }
     } finally {
       if (pending.value === ctrl) {
+        pendingQuestion.value = ''
         pending.value = undefined
         busy.value = false
       }
@@ -342,6 +354,7 @@ export function usePaperTurns(
     work,
     failure,
     pending,
+    pendingQuestion,
     resume,
     cancel,
     chooseLibrary,

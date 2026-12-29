@@ -1045,7 +1045,12 @@ export const registerPaperAgent = (ctx: Context) =>
     ensurePaperAgent(m, ctx.role)
   })
 
-export async function askPaper(ctx: Context, input: Ask, signal?: AbortSignal) {
+export async function askPaper(
+  ctx: Context,
+  input: Ask,
+  signal?: AbortSignal,
+  beforeDelivery?: () => Promise<void>,
+) {
   const x: Ask = JSON.parse(JSON.stringify(input))
   const start = performance.now()
   const scope = (m: Meta) =>
@@ -1060,6 +1065,14 @@ export async function askPaper(ctx: Context, input: Ask, signal?: AbortSignal) {
   let stage: 'consult' | 'check' | 'save' = 'consult'
   try {
     const answer = await (x.agent ? consultInteractive : consult)(plan, x, signal, fetch, execution)
+    // Wait outside IndexedDB. Do not publish a cancellable answer to other tabs.
+    let presentationMs = 0
+    if (x.agent && beforeDelivery) {
+      const ready = performance.now()
+      await beforeDelivery()
+      presentationMs = performance.now() - ready
+      signal?.throwIfAborted()
+    }
     stage = 'check'
     // 网络调用在事务外完成，返回后重新做权限、发布版本及治理结果核对。
     return await transact('readwrite', async (m, t) => {
@@ -1068,7 +1081,7 @@ export async function askPaper(ctx: Context, input: Ask, signal?: AbortSignal) {
       signal?.throwIfAborted()
       if (scope(m) !== initial || JSON.stringify(plan) !== JSON.stringify(current))
         throw Error('权限或论文证据已变化，请重新提问')
-      answer.elapsed = Math.round(performance.now() - start)
+      answer.elapsed = Math.round(performance.now() - start - presentationMs)
       stage = 'save'
       execution.elapsed = answer.elapsed
       saveQuestion(m, ctx.role, x, answer)
