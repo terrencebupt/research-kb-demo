@@ -1,0 +1,42 @@
+name: Platform regression
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'src/**'
+      - 'tests/**'
+      - 'scripts/**'
+      - '.github/workflows/regression.yml'
+    branches: [feat/research-delivery-p12, main]
+permissions:
+  contents: read
+jobs:
+  regression:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium --only-shell
+      - run: npm run build
+      - run: PW_CHANNEL=headless-shell node scripts/regress-platform.mjs
+      - if: always()
+        run: |
+          for log in artifacts/platform/*.log; do
+            echo "::group::$log"
+            tail -100 "$log"
+            echo "::endgroup::"
+          done
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: browser-results
+          path: |
+            artifacts/platform/*.log
+            artifacts/platform/*.json
+          retention-days: 7
