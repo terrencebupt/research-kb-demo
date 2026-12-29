@@ -1,6 +1,6 @@
 # 科研知识库 · 同一篇论文，两版结论该引哪一版？
 
-**[直接提问](https://terrencebupt.github.io/research-kb-demo/)**　·　[评测中心](https://terrencebupt.github.io/research-kb-demo/#/knowledge/assistant?view=evaluation)　·　[完整平台首页](https://terrencebupt.github.io/research-kb-demo/#/home)　·　[系统架构](docs/research/architecture.md)　·　[运行示例](examples/README.md)
+**[直接提问](https://terrencebupt.github.io/research-kb-demo/)**　·　[评测中心](https://terrencebupt.github.io/research-kb-demo/#/knowledge/assistant?view=evaluation)　·　[完整平台首页](https://terrencebupt.github.io/research-kb-demo/#/home)　·　[总验收报告](docs/research/final-acceptance.md)　·　[系统架构](docs/research/architecture.md)　·　[运行示例](examples/README.md)
 
 打开链接即可体验，无需安装、登录或 API 密钥。你可以输入问题、连续追问、并排核对两个版本，再把当前回答送评。公开示范库预置两项研究的六份材料。网页使用浏览器本地规则和已核验的证据，**不会调用云端模型**。自建库和评测记录保存在当前浏览器，体验时请使用公开样例。
 
