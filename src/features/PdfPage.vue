@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { assetPath } from '../infra/paths'
 import { ref, computed, onUnmounted, watch, nextTick } from 'vue'
 import { type PDFDocumentLoadingTask, type RenderTask } from 'pdfjs-dist'
 import { workerURL, openPdf } from '../infra/pdf'
@@ -103,7 +104,9 @@ watch(
         const data = await props.source?.arrayBuffer()
         if (seq !== generation) return
         task = openPdf(
-          data ? { data } : { url: props.sampleUrl ?? '/samples/X-' + version.value + '.pdf' },
+          data
+            ? { data }
+            : { url: assetPath(props.sampleUrl ?? '/samples/X-' + version.value + '.pdf') },
         )
       }
       const doc = await task.promise

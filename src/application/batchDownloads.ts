@@ -1,3 +1,4 @@
+import { assetPath } from '../infra/paths'
 import { historyOf } from '../domain/documents'
 import type { Batch, BatchPart } from '../domain/personal'
 import { workbook } from '../infra/workbook'
@@ -24,7 +25,7 @@ async function materialize(snapshot: Snapshot, batch: Batch, part: BatchPart) {
   }
   let blob = result.blob
   if (!v.source && v.format === 'pdf') {
-    const res = await fetch('/samples/' + (item.id === 'X' ? 'X-v1' : 'D02') + '.pdf')
+    const res = await fetch(assetPath('/samples/' + (item.id === 'X' ? 'X-v1' : 'D02') + '.pdf'))
     if (!res.ok) throw Error('缺少原件')
     blob = await res.blob()
   } else if (!v.source) blob = new Blob([result.text])

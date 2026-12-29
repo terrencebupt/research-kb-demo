@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { appPath } from '../infra/paths'
 import { ref, computed, watch } from 'vue'
 import { Search, Download, FileText } from 'lucide-vue-next'
 import { collect } from '../application/service'
@@ -34,7 +35,7 @@ function popup() {
   }
   w.sessionStorage.setItem('ais.role', s.role)
   w.opener = null
-  w.location.replace(path(selection.value))
+  w.location.replace(appPath(path(selection.value)))
 }
 async function download(index: number) {
   try {

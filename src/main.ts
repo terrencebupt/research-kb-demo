@@ -1,12 +1,16 @@
+import { isPages } from './infra/paths'
 import { createApp } from 'vue'
 import { createPinia } from 'pinia'
-import { createRouter, createWebHistory } from 'vue-router'
+import { createRouter, createWebHashHistory, createWebHistory } from 'vue-router'
 import App from './App.vue'
 import { routes } from './app/routes'
 import './ui/system.css'
 import './style.css'
 
-const router = createRouter({ history: createWebHistory(), routes })
+const router = createRouter({
+  history: isPages ? createWebHashHistory(import.meta.env.BASE_URL) : createWebHistory(),
+  routes,
+})
 router.afterEach((to, _, failure) => {
   if (failure) return
   if (!history.state.aisEntry)

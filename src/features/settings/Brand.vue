@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { assetPath } from '../../infra/paths'
 import { ref, computed, watch } from 'vue'
 import { ImagePlus } from 'lucide-vue-next'
 import { useSettings, clone } from './shared'
@@ -74,7 +75,7 @@ async function submit() {
         <div class="stack">
           系统 Logo
           <div class="fields">
-            <img class="logo" :src="form.logo || '/mark.svg'" alt="Logo 预览" />
+            <img class="logo" :src="form.logo || assetPath('/mark.svg')" alt="Logo 预览" />
             <label class="action"
               ><ImagePlus />上传图片<input
                 type="file"
@@ -126,7 +127,7 @@ async function submit() {
     <div class="preview stack">
       <span class="tagline">品牌预览</span>
       <div class="fields">
-        <img :src="form.logo || '/mark.svg'" alt="" />
+        <img :src="form.logo || assetPath('/mark.svg')" alt="" />
         <h2>{{ form.name }}</h2>
       </div>
       <p>{{ form.slogan || '知识管理平台' }}</p>

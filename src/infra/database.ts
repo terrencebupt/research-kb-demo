@@ -1,3 +1,4 @@
+import { isPages } from '../infra/paths'
 import { invalidateFiles } from '../domain/personal'
 import { prepareDirectory } from '../domain/directory'
 import { captureMonthEnd } from '../domain/assets'
@@ -8,7 +9,7 @@ import { extras } from '../domain/flowCatalog'
 import { seedStudio, defaultOperator } from '../domain/pipeline'
 import { prepareWorkspace } from '../application/workbench'
 import { seed, type Meta } from '../domain/model'
-export const dbName = 'ais-knowledge-demo'
+export const dbName = isPages ? 'research-kb-demo-pages-v1' : 'ais-knowledge-demo'
 const stores = [
   'meta',
   'versions',

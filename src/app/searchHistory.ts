@@ -1,3 +1,4 @@
+import { appPath } from '../infra/paths'
 import { watch, provide, inject, onScopeDispose, ref, type InjectionKey } from 'vue'
 import { useRouter } from 'vue-router'
 import { roles } from '../domain/model'
@@ -114,7 +115,7 @@ function createHistory() {
         expires: Date.now() + ttl,
         timer: window.setTimeout(() => forget(ticket), ttl),
       })
-      child.location.replace(position.path)
+      child.location.replace(appPath(position.path))
       return true
     } catch {
       forget(ticket)

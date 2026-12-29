@@ -43,7 +43,8 @@
     "research:check": "node research/check.mjs",
     "research:compare": "node research/compare.mjs",
     "research:regression": "node research/regression.mjs",
-    "test:assistant": "playwright test -c playwright.research.config.ts"
+    "test:assistant": "playwright test -c playwright.research.config.ts",
+    "build:pages": "vite build --mode pages --base=/research-kb-demo/ --outDir=dist-pages"
   },
   "dependencies": {
     "fflate": "0.8.2",

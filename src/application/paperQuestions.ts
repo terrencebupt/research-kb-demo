@@ -1,3 +1,4 @@
+import { isPages } from '../infra/paths'
 import { beijing } from '../domain/documents'
 import { access, agents, bound, type Turn } from '../domain/agents'
 import { libraryLevel } from '../domain/knowledge'
@@ -84,6 +85,7 @@ const focus = {
 }
 export async function consult(a: PaperAnswer, x: Ask, signal?: AbortSignal, transport = fetch) {
   if (!x.remote) return structuredClone(a)
+  if (isPages) throw Error('在线体验仅支持浏览器本地核验')
   if (!a.facts.length) return { ...a, model: '证据不足 · 未调用模型' }
   let res: Response
   try {

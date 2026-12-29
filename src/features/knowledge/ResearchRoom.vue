@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { appPath, isPages } from '../../infra/paths'
 import { ref, computed, shallowRef, onBeforeUnmount, nextTick, onMounted } from 'vue'
 import {
   ClipboardCheck,
@@ -84,7 +85,6 @@ const q = ref(''),
   input = ref<HTMLTextAreaElement>(),
   stream = ref<HTMLElement>()
 const remote = ref(false)
-const online = import.meta.env.MODE === 'pages'
 const nav = ref(false),
   hidden = ref(false)
 const pending = shallowRef<AbortController>()
@@ -177,7 +177,7 @@ async function ask(value: string) {
           { ...args, library: props.library.id, remote: false },
           ctrl.signal,
         )
-      : remote.value && !online
+      : remote.value && !isPages
         ? await answerPreset(props.shelf, args, ctrl.signal, (x, plan) =>
             authorizePublicQuestion(session.data!.context, x, plan),
           )
@@ -212,7 +212,7 @@ async function copy(a: PaperAnswer, i: number) {
       textOf(a) +
         '\n' +
         a.facts
-          .map((f) => '[' + f.id + '] ' + new URL(f.source.path, location.href).href)
+          .map((f) => '[' + f.id + '] ' + new URL(appPath(f.source.path), location.href).href)
           .join('\n'),
     )
     copied.value = i
@@ -330,7 +330,7 @@ function close() {
           <PanelLeft :size="17" />
         </button>
         <span class="cut">{{ work ? scopeName(work) : library?.name || presetName }}</span>
-        <span v-if="library || online" class="mode">本地核验</span>
+        <span v-if="library || isPages" class="mode">本地核验</span>
         <select v-else class="mode" v-model="remote" aria-label="核验方式" :disabled="!!pending">
           <option :value="false">本地核验</option>
           <option :value="true">DeepSeek 核验</option>
@@ -349,6 +349,9 @@ function close() {
           <div class="symbol"><BookOpenText :size="28" /><Sparkles :size="17" /></div>
           <h2>想核验哪项研究结论？</h2>
           <p v-if="works.length">
+            <template v-if="isPages && !library"
+              >在线体验使用浏览器本地核验。发布版与预印本均可查阅。<br
+            /></template>
             已接入 {{ works.length }} 项研究、{{ editions.length }}
             份材料。你可以比较不同版本，或追溯一个数字的出处。
           </p>

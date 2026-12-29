@@ -1,3 +1,4 @@
+import { assetPath } from '../infra/paths'
 import { spec } from '../domain/flowCatalog'
 import {
   advanceUnit,
@@ -302,7 +303,7 @@ export async function prepareStep(work: NonNullable<ReturnType<typeof take>>) {
   const row = work.needsData ? simulate(work.graph, work.libraries, work.input, work.accepted) : []
   let file: File | undefined
   if (work.needsFile) {
-    const res = await fetch('/samples/X-v1.pdf')
+    const res = await fetch(assetPath('/samples/X-v1.pdf'))
     if (!res.ok) throw Error('无法读取本地原件')
     file = new File([await res.blob()], '出差样例甲.pdf', { type: 'application/pdf' })
   }

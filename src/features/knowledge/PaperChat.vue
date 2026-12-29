@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { isPages } from '../../infra/paths'
 import { computed, ref, shallowRef, watch, onBeforeUnmount, nextTick } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { Send, BookOpen, Plus } from 'lucide-vue-next'
@@ -154,7 +155,7 @@ async function ask() {
         </select>
         <select aria-label="回答模式" v-model="remote" :disabled="!!pending">
           <option :value="false">本地核验</option>
-          <option :value="true">DeepSeek 核验</option>
+          <option v-if="!isPages" :value="true">DeepSeek 核验</option>
         </select>
       </div>
       <small v-if="remote">发送问题、候选结论及对应原文摘录至模型服务。请确认材料可外发。</small>

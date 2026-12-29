@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { appPath } from '../../infra/paths'
 import FieldValue from './FieldValue.vue'
 import { readTableRows } from '../../application/service'
 import { ref, computed, onMounted } from 'vue'
@@ -28,7 +29,7 @@ const mode = ref(''),
   values = ref<Record<string, string>>({}),
   tags = ref(''),
   revision = ref(0),
-  link = location.origin + route.path
+  link = location.origin + appPath(route.path)
 onMounted(() => {
   void s.visit(props.library.id, props.item.id)
 })

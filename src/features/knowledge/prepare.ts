@@ -1,3 +1,4 @@
+import { assetPath } from '../../infra/paths'
 import { fingerprintOf } from '../../domain/paperEvidence'
 import { pageLines, pageBody, parsePaper } from '../../domain/paperExtraction'
 import type { PaperPage, PaperRecord } from '../../domain/paper'
@@ -15,7 +16,7 @@ export async function sample(ext: string) {
   if (ext === 'txt') return new File([snapshots.txt], '档案管理办法.txt')
   const pdf = ext.startsWith('pdf')
   const res = await fetch(
-    '/samples/' + (pdf ? 'X-v' + (ext === 'pdf' ? 1 : 2) + '.pdf' : 'guide.' + ext),
+    assetPath('/samples/' + (pdf ? 'X-v' + (ext === 'pdf' ? 1 : 2) + '.pdf' : 'guide.' + ext)),
   )
   if (!res.ok) throw Error('本地样例不可用')
   return new File(

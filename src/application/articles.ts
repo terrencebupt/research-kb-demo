@@ -1,3 +1,4 @@
+import { assetPath } from '../infra/paths'
 import { readCatalog, type Snapshot } from './service'
 import { matchArticles } from '../domain/search'
 
@@ -20,9 +21,12 @@ export async function loadArticle(
     (await readCatalog(snapshot)).find((d) => d.libraryId === library && d.id === id)
   const doc = await find()
   if (!doc) return
-  const response = await fetch('/samples/articles/' + encodeURIComponent(doc.id) + '.json', {
-    signal,
-  })
+  const response = await fetch(
+    assetPath('/samples/articles/' + encodeURIComponent(doc.id) + '.json'),
+    {
+      signal,
+    },
+  )
   if (!response.ok) throw Error('正文无法读取')
   const article: unknown = await response.json()
   if (

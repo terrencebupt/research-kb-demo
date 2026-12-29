@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { appPath, assetPath, isPages } from '../../infra/paths'
 import { computed, defineAsyncComponent, shallowRef, ref, onBeforeUnmount, onMounted } from 'vue'
 import { ArrowUpRight, FileCheck2, FileUp } from 'lucide-vue-next'
 import { useSession } from '../../application/session'
@@ -42,9 +43,12 @@ async function locate(file?: File) {
       blob = data.blob
     } else if (file) blob = file
     else {
-      const response = await fetch('/paper-originals/' + props.edition.fingerprint + '.pdf', {
-        signal: abort.signal,
-      })
+      const response = await fetch(
+        assetPath('/paper-originals/' + props.edition.fingerprint + '.pdf'),
+        {
+          signal: abort.signal,
+        },
+      )
       if (!response.ok || !response.headers.get('content-type')?.includes('application/pdf'))
         throw Error('本机未提供这份原件。可打开出版方 PDF，或选择下载的原件核对并高亮。')
       blob = await response.blob()
@@ -70,7 +74,14 @@ onBeforeUnmount(() => abort.abort())
   <template v-else>
     <div class="jump">
       <span v-if="pdf"><FileCheck2 :size="15" /> 版本指纹匹配</span>
-      <a :href="original" target="_blank" rel="noreferrer"
+      <a
+        v-if="isPages && !library"
+        :href="assetPath('/pdf-credits.html')"
+        target="_blank"
+        rel="noreferrer"
+        >来源与许可</a
+      >
+      <a :href="appPath(original)" target="_blank" rel="noreferrer"
         >{{ library ? '库内核验原文' : '打开原始 PDF' }}<ArrowUpRight :size="14"
       /></a>
     </div>

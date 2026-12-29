@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { isPages } from '../../infra/paths'
 import { computed, ref, shallowRef, onBeforeUnmount, watch } from 'vue'
 import { Play, Pause, Download, RefreshCw, Search, ChevronRight } from 'lucide-vue-next'
 import { useSession } from '../../application/session'
@@ -367,7 +368,7 @@ async function download() {
         </select>
         <select v-if="library" v-model="remote" aria-label="评测模式" :disabled="!!active">
           <option :value="false">本地核验</option>
-          <option :value="true">DeepSeek 实测</option>
+          <option v-if="!isPages" :value="true">DeepSeek 实测</option>
         </select>
         <button v-if="!active" class="action primary" :disabled="!inventory.size" @click="start()">
           <Play />开始评测 · {{ ids.length }} 题

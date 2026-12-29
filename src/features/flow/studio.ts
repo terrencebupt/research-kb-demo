@@ -1,3 +1,4 @@
+import { assetPath } from '../../infra/paths'
 import { computed, h } from 'vue'
 import { useSession } from '../../application/session'
 import type { FlowCommand } from '../../application/pipelines'
@@ -47,7 +48,7 @@ const productIcon =
   (file: string) =>
   ({ size = 24 }: { size?: number }) =>
     h('img', {
-      src: '/flow-icons/' + file,
+      src: assetPath('/flow-icons/' + file),
       width: size,
       height: size,
       style: { objectFit: 'contain', flex: 'none' },

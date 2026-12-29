@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { appPath } from '../../infra/paths'
 import { useRoute } from 'vue-router'
 import ProcessingFields from './ProcessingFields.vue'
 import ToolFields from './ToolFields.vue'
@@ -87,7 +88,10 @@ async function save() {
 }
 const route = useRoute()
 const address = computed(
-  () => location.origin + '/flow?trigger=' + encodeURIComponent(route.path.split('/').at(-1) ?? ''),
+  () =>
+    location.origin +
+    appPath('/flow?trigger=') +
+    encodeURIComponent(route.path.split('/').at(-1) ?? ''),
 )
 async function copyUrl() {
   try {

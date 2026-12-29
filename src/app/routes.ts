@@ -1,3 +1,4 @@
+import { isPages } from '../infra/paths'
 import type { RouteRecordRaw } from 'vue-router'
 import { admin, main, modules, modulePath, libraryNav } from './navigation'
 const directory = () => import('../features/DirectoryPage.vue')
@@ -45,7 +46,7 @@ const settings = (path: string, title: string, parent = path) =>
   route('/setting/' + path, title, '/setting/' + parent, 'admin', systemPage)
 const lab = { lab: true }
 export const routes: RouteRecordRaw[] = [
-  { path: '/', redirect: '/home' },
+  { path: '/', redirect: isPages ? '/knowledge/assistant' : '/home' },
   ...main.map(({ path, label }) =>
     route(
       path,

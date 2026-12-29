@@ -1,3 +1,4 @@
+import { assetPath } from '../infra/paths'
 import { checkTransfer, prepareQuestion, consult, saveQuestion, type Ask } from './paperQuestions'
 import { paperShelf } from './paperLinks'
 import {
@@ -399,7 +400,7 @@ export function receiveFile(ctx: Context, id: string, partId?: string) {
 export async function execute(ctx: Context, a: Action) {
   let blob: Blob | undefined
   if (a.kind === 'accept' || (a.kind === 'flow' && a.command.op === 'deliver')) {
-    const response = await fetch('/samples/X-v1.pdf')
+    const response = await fetch(assetPath('/samples/X-v1.pdf'))
     if (!response.ok) throw Error('无法读取本地原件')
     blob = await response.blob()
     if (blob.size !== 2097152) throw Error('样本大小不正确')

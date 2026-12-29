@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { appPath } from '../../infra/paths'
 import { computed, ref } from 'vue'
 import {
   ChevronDown,
@@ -35,7 +36,7 @@ const notes = computed(() =>
 function open(c: Claim) {
   if (props.inline) emit('inspect', c)
   else if (c.source.path.startsWith('/knowledge/'))
-    window.open(c.source.path, '_blank', 'noopener,noreferrer')
+    window.open(appPath(c.source.path), '_blank', 'noopener,noreferrer')
 }
 </script>
 <template>

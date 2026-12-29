@@ -1,3 +1,4 @@
+import { appPath } from '../infra/paths'
 import { defineStore } from 'pinia'
 import { ref, shallowRef } from 'vue'
 import {
@@ -104,7 +105,7 @@ export const useSession = defineStore('session', () => {
         sessionStorage.removeItem('ais.role')
         for (const role of Object.keys(roles)) sessionStorage.removeItem('ais.sidebar.' + role)
         epoch = next.context.epoch
-        window.location.replace('/home')
+        window.location.replace(appPath('/home'))
         return
       }
       epoch = next.context.epoch

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { appPath, assetPath } from '../../infra/paths'
 import {
   onBeforeUnmount,
   computed,
@@ -210,7 +211,7 @@ async function download(md = false) {
     const ctx = s.data!.context
     let local: Blob | undefined
     if (!md && !v.source && v.format === 'pdf') {
-      const res = await fetch(sourcePath.value)
+      const res = await fetch(assetPath(sourcePath.value))
       if (!res.ok) throw Error('原件不可用')
       local = await res.blob()
     }
@@ -321,7 +322,7 @@ async function writeProperties() {
   if (ok) dialog.value = ''
   else issue.value = s.notice
 }
-const link = location.origin + path
+const link = location.origin + appPath(path)
 async function share() {
   try {
     await navigator.clipboard.writeText(link)

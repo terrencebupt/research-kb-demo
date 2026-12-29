@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { assetPath } from '../infra/paths'
 import { Inbox, LoaderCircle, LockKeyhole, AlertCircle } from 'lucide-vue-next'
 defineProps<{
   text: string
@@ -10,7 +11,7 @@ defineProps<{
   <div class="state-panel" :role="state === 'error' ? 'alert' : 'status'">
     <img
       v-if="image"
-      :src="image"
+      :src="assetPath(image)"
       alt=""
       @error="($event.target as HTMLImageElement).style.visibility = 'hidden'"
     />

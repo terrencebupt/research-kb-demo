@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { assetPath } from '../infra/paths'
 import { computed, ref, watch, nextTick, onMounted, onBeforeUnmount } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { Bell, Search, ChevronsUpDown, ArrowLeft } from 'lucide-vue-next'
@@ -255,7 +256,7 @@ onBeforeUnmount(() => {
           <span class="brand-block"
             ><img
               alt=""
-              :src="session.data?.settings.brand.logo || '/mark.svg'"
+              :src="session.data?.settings.brand.logo || assetPath('/mark.svg')"
               :title="session.data?.settings.brand.name"
             /><b v-if="wide">{{ session.data?.settings.brand.name }}</b></span
           ><span v-if="wide" class="brand-slogan">{{

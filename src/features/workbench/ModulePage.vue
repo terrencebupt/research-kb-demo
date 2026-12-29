@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { appPath } from '../../infra/paths'
 import { computed, ref, onBeforeUnmount, onMounted, nextTick, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { FileText, Library, Search, ChevronRight, ChevronLeft, CalendarDays } from 'lucide-vue-next'
@@ -198,7 +199,7 @@ onMounted(async () => {
             <td>
               <component
                 :is="feed ? 'a' : 'button'"
-                :href="feed ? r.path : undefined"
+                :href="feed && r.path ? appPath(r.path) : undefined"
                 class="title"
                 :data-key="r.event ?? r.key"
                 :title="r.title"

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { appPath } from '../../infra/paths'
 import { computed, ref, watch, nextTick } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
 import { ArrowLeft, ExternalLink, Bot } from 'lucide-vue-next'
@@ -109,7 +110,7 @@ function describe(config: Config, k: keyof Config) {
     : String(value).slice(0, 120) || '未设置'
 }
 const previewText = ref('')
-const sdk = computed(() => location.origin + usePath(id, app.value?.kind, 'sdk'))
+const sdk = computed(() => location.origin + appPath(usePath(id, app.value?.kind, 'sdk')))
 const capture = () => JSON.stringify([c.value, grants.value, open.value])
 const dirty = computed(() => !!app.value && !!c.value && original.value !== capture())
 const changes = computed(() =>

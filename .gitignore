@@ -27,3 +27,5 @@ playwright/.auth/
 
 # 科研问答独立输出
 /research-dist/
+
+/dist-pages/
