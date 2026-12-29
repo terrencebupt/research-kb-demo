@@ -1,3 +1,5 @@
+import { presetId } from '../domain/paperSources'
+import presetData from '../domain/researchPreset.json'
 import { canReadAnswer, unavailableAnswer } from '../domain/citations'
 import {
   access,
@@ -32,6 +34,13 @@ export function viewTurn(m: Meta, r: Role, t: Turn, app?: Agent) {
   const show = (s: Source) => !s.summary && sourceLevel(m, r, s) >= 2
   const lib = t.paper && m.knowledge.libraries.find((l) => l.id === t.paper?.library)
   const live = app?.versions.at(-1)?.config
+  const preset =
+    t.paper &&
+    app?.preset === 'papers' &&
+    t.paper.library === presetId &&
+    t.paper.revision === presetData.revision &&
+    live?.rag &&
+    bound(live).includes(presetId)
   const changed =
     t.paper &&
     app &&
@@ -40,9 +49,13 @@ export function viewTurn(m: Meta, r: Role, t: Turn, app?: Agent) {
       !usable(m, app.owner, t.paper.library) ||
       !canReadAnswer(m, app.owner, t.sources))
   const hidden =
-    !!changed ||
+    (!preset && !!changed) ||
     !canReadAnswer(m, r, t.sources) ||
-    !!(t.paper && (!lib?.research || lib.revision !== t.paper.revision || !usable(m, r, lib.id)))
+    !!(
+      !preset &&
+      t.paper &&
+      (!lib?.research || lib.revision !== t.paper.revision || !usable(m, r, lib.id))
+    )
   const redact = hidden && !!t.paper
   const debug =
     t.user === r && t.channel === '调试' && t.debug ? visibleConfig(m, r, t.debug) : undefined
@@ -50,6 +63,7 @@ export function viewTurn(m: Meta, r: Role, t: Turn, app?: Agent) {
     ...t,
     question: redact ? unavailableAnswer : t.question,
     feedback: redact ? undefined : t.feedback,
+    paperWork: redact ? undefined : t.paperWork,
     paper: redact ? undefined : t.paper,
     debug,
     answer: hidden ? unavailableAnswer : t.answer,
@@ -57,6 +71,16 @@ export function viewTurn(m: Meta, r: Role, t: Turn, app?: Agent) {
     context: debug ? t.context.filter(show) : [],
     candidates: debug ? t.candidates.filter(show) : [],
   }
+}
+export function canInspectAgent(a: Agent, r: Role) {
+  const level = access(a, r)
+  return (
+    a.kind === '对话' &&
+    (r === 'a' || r === 'editor') &&
+    (level >= 3 ||
+      (r === 'editor' && level >= 2) ||
+      (r === 'a' && a.id === 'H' && !!a.members.a && level > 0))
+  )
 }
 export function agentView(m: Meta, r: Role) {
   return agents(m).flatMap((a) => {
@@ -67,7 +91,7 @@ export function agentView(m: Meta, r: Role) {
       .filter((t) => (official(t) ? t.user === r || level >= 3 : t.user === r && level >= 2))
       .map((t) => viewTurn(m, r, t, a))
     const edit =
-      level >= 2
+      level >= 2 && !a.preset
         ? {
             draft: visibleConfig(m, r, a.draft),
             prompts: a.prompts,
@@ -99,6 +123,13 @@ export function agentView(m: Meta, r: Role) {
     return [
       {
         id: a.id,
+        preset: a.preset,
+        inspect: canInspectAgent(a, r),
+        paperBinding: !!(
+          live?.rag &&
+          bound(live).length &&
+          bound(live).every((id) => m.knowledge.libraries.some((l) => l.id === id && l.research))
+        ),
         researchLibraries:
           a.kind === '对话' && live?.rag
             ? bound(live).filter(

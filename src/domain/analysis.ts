@@ -46,6 +46,7 @@ export function analysis(m: Meta, l: Library, role: Role) {
     for (const t of a.turns) {
       if (
         !official(t) ||
+        (t.paper && t.paper.library !== l.id) ||
         t.state !== '已完成' ||
         !a.versions[t.version - 1] ||
         !bound(a.versions[t.version - 1].config).includes(l.id)

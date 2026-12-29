@@ -204,6 +204,7 @@ export type Feedback = {
   handler?: Role
 }
 export type Turn = {
+  paperWork?: string
   paper?: import('./paperQA').PaperAnswer
   retrieved?: boolean
   conflict?: boolean
@@ -229,6 +230,7 @@ export type Turn = {
   feedback?: Feedback
 }
 export type Agent = {
+  preset?: 'papers'
   id: string
   kind: Kind
   owner: Role

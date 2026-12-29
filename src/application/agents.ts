@@ -1,6 +1,7 @@
+import { presetAgentId, presetId } from '../domain/paperSources'
 import { libraryLevel } from '../domain/knowledge'
 import { system, catalog, sensitiveHit } from '../domain/system'
-import { groupsOf, validPrincipal } from '../domain/permissions'
+import { attach, groupsOf, validPrincipal } from '../domain/permissions'
 import { ranks } from '../domain/agents'
 import { resolveFeedback, type Resolution } from '../domain/feedback'
 import {
@@ -63,10 +64,38 @@ export type AgentCommand = { id: string } & (
       action?: Resolution['action']
     }
 )
-export function applyAgent(m: Meta, r: Role, cmd: AgentCommand, now = Date.now()) {
+// Called only on explicit entry. The surrounding IndexedDB transaction serializes first visits.
+export function ensurePaperAgent(m: Meta, r: Role) {
+  const apps = agents(m)
+  let app = apps.find((a) => a.id === presetAgentId)
+  if (!app) {
+    const config = defaults('科研论文助手', '比较预印本与正式版的结论，核验数字和原文出处。', [
+      presetId,
+    ])
+    config.tags = ['科研', '公开示范']
+    config.welcome = '想核验哪项研究结论？'
+    app = createAgent(presetAgentId, '对话', 'a', config)
+    app.preset = 'papers'
+    app.open = true
+    app.versions.push({ config: structuredClone(config), by: app.owner, at: app.created })
+    apps.push(app)
+    attach(m)
+  }
+  if (!m.sessions[r].active || app.preset !== 'papers' || !access(app, r) || !app.versions.length)
+    throw Error('示范应用未发布、已下线或当前身份无权使用')
+}
+export function applyAgent(
+  m: Meta,
+  r: Role,
+  cmd: AgentCommand,
+  now = Date.now(),
+  source: 'chat' | 'paper' = 'chat',
+) {
   if (!m.sessions[r].active) throw Error('会话已失效')
   const apps = agents(m),
     a = apps.find((x) => x.id === cmd.id)
+  if (cmd.id === presetAgentId && (!a?.preset || !['send', 'rate', 'process'].includes(cmd.op)))
+    throw Error('公开示范应用只读')
   if (cmd.op === 'paperAssistant') {
     const l = m.knowledge.libraries.find((v) => v.id === cmd.library)
     if (
@@ -109,6 +138,7 @@ export function applyAgent(m: Meta, r: Role, cmd: AgentCommand, now = Date.now()
   if (!a || !access(a, r)) throw Error('应用不可用')
   const level = access(a, r)
   if (cmd.op === 'send') {
+    if (a.preset && source !== 'paper') throw Error('请通过论文核验提交问题')
     const debug = cmd.channel === '调试'
     if (
       a.kind !== '对话' ||

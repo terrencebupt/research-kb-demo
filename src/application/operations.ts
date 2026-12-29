@@ -2,7 +2,7 @@ import { access, agents, official, type Agent, type Turn } from '../domain/agent
 import { roles, stamp, type Meta, type Role } from '../domain/model'
 import { resolveFeedback, type Resolution } from '../domain/feedback'
 import { examples, exampleTurns } from '../domain/operationSamples'
-import { viewTurn } from './agentAnswers'
+import { viewTurn, canInspectAgent as authorized } from './agentAnswers'
 import { usable } from './agentSources'
 
 export type OperationCommand = Resolution & {
@@ -13,14 +13,6 @@ export type OperationCommand = Resolution & {
   feedback: string
 }
 
-function authorized(a: Agent, r: Role) {
-  return (
-    a.kind === '对话' &&
-    (access(a, r) >= 3 ||
-      (r === 'editor' && access(a, r) >= 2) ||
-      (r === 'a' && a.id === 'H' && !!a.members.a && access(a, r) > 0))
-  )
-}
 function applications(m: Meta, r: Role, sample: string) {
   if (
     !m.sessions[r].active ||
@@ -120,9 +112,15 @@ export function operationView(m: Meta, r: Role, sample = '', now = Date.now()) {
                 ? '未检索'
                 : '未命中',
           manage: r === 'a' || access(a, r) >= 3,
-          debug: !sample && access(a, r) >= 2,
+          debug: !sample && !a.preset && access(a, r) >= 2,
           targets: handlers(m, a).filter((x) => x !== r && x !== feedback?.handler),
-          message: sample && t.answerId === 'Q1' && r === 'a' ? 'M1' : '',
+          message: sample
+            ? t.answerId === 'Q1' && r === 'a'
+              ? 'M1'
+              : ''
+            : safe.paper?.selected.length && access(a, r) >= 2
+              ? t.answerId!
+              : '',
         },
       ]
     })

@@ -95,7 +95,15 @@ const linked = computed(() => {
           >
         </div>
         <template v-for="x in row.sources" :key="x.path + x.index">
-          <RouterLink v-if="x.path" class="text-action" :to="x.path"
+          <a
+            v-if="x.path?.startsWith('https://')"
+            :href="x.path"
+            class="text-action"
+            target="_blank"
+            rel="noopener noreferrer"
+            >{{ x.title }} · 第 {{ x.page }} 页 ↗</a
+          >
+          <RouterLink v-else-if="x.path" class="text-action" :to="x.path"
             >{{ x.scope }} / {{ x.title }} v{{ x.v }} · 第 {{ x.page }} 页 · 切片
             {{ x.index + 1 }}</RouterLink
           >
@@ -191,13 +199,18 @@ const linked = computed(() => {
       </template>
       <template v-if="!feedback">
         <details v-if="row.message" class="sep">
-          <summary>消息 {{ row.message }} · 查看 3 次调用样例</summary>
-          <p class="hint">
+          <summary>
+            消息 {{ row.message }} · {{ sample ? '查看 3 次调用样例' : '查看本次模型调用' }}
+          </summary>
+          <p v-if="sample" class="hint">
             C1 · Embedding · 80 tokens<br />C2 · Rerank · 20 tokens<br />C3 · LLM · 300 tokens
           </p>
           <RouterLink
             class="text-action"
-            :to="{ path: '/operation/model-monitor', query: { message: row.message } }"
+            :to="{
+              path: '/operation/model-monitor',
+              query: { message: row.message, group: sample ? undefined : '本地记录' },
+            }"
             >核对模型调用明细</RouterLink
           >
         </details>

@@ -104,6 +104,78 @@ async function record(key: string, data: unknown) {
   await writeFile(dir + '/' + key + '.json', JSON.stringify(data, null, 2))
 }
 if (process.env.AIS_P6_DIR) {
+  it('P18 两份真实 PDF 入库，调试、正式问答、评价及撤权后的历史隔离', async () => {
+    const { lib, m, table } = await ingest(['medRxiv-21260085-v1.pdf', 'PMC8686571.pdf'])
+    prepareDirectory(m)
+    const { applyAgent } = await import('../../src/application/agents')
+    const { agentView } = await import('../../src/application/agentAnswers')
+    const { operationView } = await import('../../src/application/operations')
+    const id = 'paper-18'
+    applyAgent(m, 'a', { op: 'paperAssistant', id, library: lib.id })
+    const ctx = {
+      role: 'a' as const,
+      epoch: m.epoch,
+      session: m.sessions.a.revision,
+      generation: m.directory?.changes.a,
+    }
+    const tx = vi.spyOn(db, 'transact').mockImplementation(async (_mode, fn) => fn(m, table))
+    const app = () => agentView(m, 'a').find((a) => a.id === id)!
+    const rows = () => operationView(m, 'a').rows.filter((r) => r.app === id)
+    const prompt = { library: lib.id, question: '四药联合能显著降低28天死亡率吗？', remote: false }
+    const agent = { id, thread: 'formal', version: 1, channel: '站内' as const, parent: '' }
+    try {
+      const shelf = await readPaperShelf(ctx, lib.id, id)
+      expect(shelf.editions).toHaveLength(2)
+      const debug = await askPaper(ctx, prompt)
+      expect(debug.facts.length).toBeGreaterThan(1)
+      expect(rows()).toHaveLength(0)
+      expect(app().uses).toBe(0)
+      const first = await askPaper(ctx, { ...prompt, agent })
+      expect(reviewAnswer(shelf, first).heading).toBe('统计口径变化')
+      const turn = app().turns[0]
+      expect(
+        turn.sources.every(
+          (s) => s.paperApp === id && s.library === lib.id && s.path.startsWith('/knowledge/'),
+        ),
+      ).toBe(true)
+      expect(turn.sources).toHaveLength(first.facts.length)
+      applyAgent(m, 'a', {
+        op: 'rate',
+        id,
+        turn: turn.id,
+        positive: true,
+        note: '',
+        categories: [],
+        revision: 0,
+      })
+      expect(rows()[0]).toMatchObject({
+        answerId: turn.answerId,
+        feedback: { positive: true },
+        thread: agent.thread,
+      })
+      const second = await askPaper(ctx, {
+        ...prompt,
+        question: '只看正式版',
+        previous: first.scope,
+        agent: { ...agent, parent: turn.id },
+      })
+      expect(reviewAnswer(shelf, second).pair).toBeUndefined()
+      expect(second.facts.map((f) => f.source.page)).toEqual([3, 8])
+      expect(app().uses).toBe(2)
+      const fault = diagnose(shelf, { question: prompt.question, answer: first }, '跨版错引')
+      expect(fault.wrong).toBe(true)
+      expect(rows()).toHaveLength(2)
+      expect(app().turns[0].paper).toEqual(first)
+      lib.state = '已归档'
+      await expect(readPaperShelf(ctx, lib.id, id)).rejects.toThrow()
+      expect(app().turns.every((t) => !t.paper && !t.sources.length && !t.feedback)).toBe(true)
+      expect(
+        rows().every((r) => !r.sources.length && !r.feedback && !r.question.includes('四药')),
+      ).toBe(true)
+    } finally {
+      tx.mockRestore()
+    }
+  }, 30000)
   it('自建科研库使用发布的原件和内部引用，问答隔离于公开预置数据', async () => {
     const { lib, m, table } = await ingest(['medRxiv-21260085-v1.pdf', 'PMC8686571.pdf'])
     prepareDirectory(m)

@@ -8,6 +8,7 @@ export const originals: Record<string, string> = {
   'B.journal':
     'https://cdn.fortunescholar.org/articles/efficacy-and-safety-of-andrographis-paniculata-extract-in-patients-with-mild.pdf',
 }
+export const presetAgentId = 'research-papers'
 export const presetName = '公开论文示范库'
 export const presetId = 'public-paper-sample'
 

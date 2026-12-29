@@ -251,7 +251,14 @@ watch(
           <button class="action push" @click="openTags">
             <Tags />标签{{ selected.length ? ' (' + selected.length + ')' : '' }}
           </button>
-          <RouterLink class="action" to="/knowledge/assistant">科研助手</RouterLink>
+          <RouterLink
+            class="action"
+            to="/knowledge/assistant"
+            aria-label="科研助手"
+            title="公开论文示范库 · 只读摘录"
+          >
+            科研助手<span class="caption">公开示范 · 只读</span>
+          </RouterLink>
           <RouterLink class="action" to="/knowledge/research"><BookOpen />科研案例</RouterLink>
           <RouterLink v-if="s.role === 'a'" class="action primary" to="/knowledge/create"
             ><Plus />创建知识库</RouterLink

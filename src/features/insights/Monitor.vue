@@ -74,7 +74,16 @@ function interval(value: string) {
 }
 watch(data, (d, old) => {
   dialog.value = undefined
-  if (d && !old) interval('近 7 天')
+  if (d && !old) {
+    interval('近 7 天')
+    if (group.value === '本地记录' && applied.value.message) {
+      const row = d.rows.find((r) => r.message === applied.value.message)
+      if (row) {
+        label.value = '自定义'
+        start.value = from.value = end.value = to.value = row.at.slice(0, 10)
+      }
+    }
+  }
 })
 function search() {
   if (!start.value || !end.value || start.value > end.value) {

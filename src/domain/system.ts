@@ -246,6 +246,7 @@ export function references(m: Meta, x: Model) {
   const apps = (m.agents ?? []).filter(
     (a) =>
       !a.deleted &&
+      !a.preset &&
       [a.draft, a.versions.at(-1)?.config].some(
         (c) =>
           c &&

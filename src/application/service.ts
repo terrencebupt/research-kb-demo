@@ -1,5 +1,6 @@
+import { consultInteractive } from './presetConsult'
 import { assetPath } from '../infra/paths'
-import { checkTransfer, prepareQuestion, consult, saveQuestion, type Ask } from './paperQuestions'
+import { prepareQuestion, consult, saveQuestion, type Ask } from './paperQuestions'
 import { paperShelf } from './paperLinks'
 import {
   system,
@@ -61,7 +62,7 @@ import {
   cancelRevoked,
 } from './agentAnswers'
 import { official } from '../domain/agents'
-import { applyAgent, type AgentCommand } from './agents'
+import { ensurePaperAgent, applyAgent, type AgentCommand } from './agents'
 import {
   stopUnavailable,
   applyWork,
@@ -919,9 +920,14 @@ async function advanceFlow(ctx: Context, work: ReturnType<typeof take>) {
     return result
   }
 }
-export const readPaperShelf = (ctx: Context, library: string) =>
+export const readPaperShelf = (ctx: Context, library: string, agent?: string) =>
   transact('readonly', async (m, t) => {
     validate(m, ctx)
+    if (agent) {
+      const a = agentView(m, ctx.role).find((a) => a.id === agent)
+      if (!a?.researchLibraries.includes(library)) throw Error('当前智能体已无权使用该库')
+      return paperShelf(m, t, ctx.role, library, a.owner)
+    }
     return paperShelf(m, t, ctx.role, library)
   })
 export const readVersion = (
@@ -1022,16 +1028,12 @@ export const retrieve = (
     return results.sort((a, b) => b.score - a.score).slice(0, limit)
   })
 
-export async function authorizePublicQuestion(
-  ctx: Context,
-  x: Ask,
-  plan: Parameters<typeof checkTransfer>[2],
-) {
-  await transact('readonly', async (m) => {
+export const registerPaperAgent = (ctx: Context) =>
+  transact('readwrite', async (m) => {
     validate(m, ctx)
-    checkTransfer(m, x, plan)
+    ensurePaperAgent(m, ctx.role)
   })
-}
+
 export async function askPaper(ctx: Context, input: Ask, signal?: AbortSignal) {
   const x: Ask = JSON.parse(JSON.stringify(input))
   const start = performance.now()
@@ -1040,7 +1042,9 @@ export async function askPaper(ctx: Context, input: Ask, signal?: AbortSignal) {
     return prepareQuestion(m, t, ctx.role, x)
   })
   signal?.throwIfAborted()
-  const answer = await consult(plan, x, signal)
+  const answer = x.agent
+    ? await consultInteractive(plan, x, signal)
+    : await consult(plan, x, signal)
   // 网络调用在事务外完成，返回后重新做权限、发布版本及治理结果核对。
   return transact('readwrite', async (m, t) => {
     validate(m, ctx)

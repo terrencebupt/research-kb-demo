@@ -1,151 +1,74 @@
 <script setup lang="ts">
-import { computed, shallowRef, ref, defineAsyncComponent, watch } from 'vue'
+// Compatibility resolver only. Conversations belong to ChatPage.
+import { computed, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useSession } from '../../application/session'
-import { openPreset, presetName } from '../../application/researchPreset'
-import { usePapers } from './usePapers'
-import ResearchRoom from './ResearchRoom.vue'
-import type { Sample } from '../../domain/paperAudit'
-const Evaluation = defineAsyncComponent(() => import('./PaperEvaluation.vue'))
+import { presetAgentId } from '../../domain/paperSources'
+import { chatPath, send } from '../agent/shared'
 const session = useSession(),
   route = useRoute(),
   router = useRouter()
-const libraries = computed(
-  () =>
-    session.data?.knowledge.libraries.filter(
-      (l) => l.research && l.level >= 5 && l.state === '使用中',
-    ) || [],
+const requested = route.query.library
+const library = computed(() =>
+  session.data?.knowledge.libraries.find((l) => l.id === requested && l.research),
 )
-const library = computed(() => libraries.value.find((l) => l.id === route.query.library))
-const preset = !('library' in route.query) ? openPreset() : undefined
-const { shelf, error, load } = usePapers({
-  get library() {
-    return library.value
+const apps = computed(
+  () =>
+    session.data?.agents.filter(
+      (a) => a.display && a.researchLibraries.includes(library.value?.id ?? ''),
+    ) ?? [],
+)
+const available = computed(() => library.value?.state === '使用中' && library.value.level >= 2)
+const manage = computed(() => available.value && library.value!.level >= 5)
+const evaluation = route.query.view === 'evaluation'
+const target = (id: string) => ({ path: chatPath(id), query: route.query })
+watch(
+  () => {
+    if (!('library' in route.query)) return target(presetAgentId)
+    if (!available.value) return
+    if (evaluation && manage.value)
+      return { path: '/knowledge/' + library.value!.id + '/evaluation' }
+    if (!evaluation && apps.value.length === 1) return target(apps.value[0].id)
   },
-})
-const evaluating = ref(route.query.view === 'evaluation')
-const sample = shallowRef<Sample>()
-function evaluate(x?: Sample) {
-  sample.value = x
-  evaluating.value = true
-}
-watch(shelf, () => {
-  sample.value = undefined
-})
-function switchLibrary(e: Event) {
-  const id = (e.target as HTMLSelectElement).value
-  router.push({ path: '/knowledge/assistant', query: id ? { library: id } : {} })
+  (to) => {
+    if (to) void router.replace(to)
+  },
+  { immediate: true },
+)
+async function create() {
+  if (!manage.value || !library.value || session.busy) return
+  await send({ op: 'paperAssistant', id: crypto.randomUUID(), library: library.value.id })
 }
 </script>
 <template>
-  <section class="kb assistant">
-    <header v-if="!evaluating || !(preset || shelf)">
-      <RouterLink to="/knowledge">知识库</RouterLink><span>/</span>
-      <h1>科研智能助手</h1>
-      <select
-        v-if="libraries.length"
-        :value="library?.id || ''"
-        aria-label="选择科研知识库"
-        @change="switchLibrary"
-      >
-        <option value="">{{ presetName }}</option>
-        <option v-for="l in libraries" :key="l.id" :value="l.id">{{ l.name }}</option>
-      </select>
-      <button class="action push" v-if="preset || shelf" @click="evaluate()">评测中心</button>
-      <RouterLink class="action" to="/knowledge/research">案例与错引测试</RouterLink>
-    </header>
-    <Evaluation
-      v-if="evaluating && (preset || shelf)"
-      :preset="preset"
-      :library="library"
-      embedded
-      :sample="sample"
-      @back="evaluating = false"
-    />
-    <ResearchRoom v-if="preset" v-show="!evaluating" @evaluate="evaluate" :shelf="preset" />
-    <ResearchRoom
-      v-else-if="library && shelf"
-      v-show="!evaluating"
-      @evaluate="evaluate"
-      :library="library"
-      :shelf="shelf"
-      :key="[library.id, library.revision, session.data?.knowledge.accessRevision].join('/')"
-    />
-    <div class="unavailable" v-else>
-      <p>
-        {{
-          !library
-            ? '当前身份无权使用该科研库，或知识库已不可用。'
-            : error || '正在核对可用论文与权限…'
-        }}
+  <section class="ag ag-empty stack">
+    <template v-if="!('library' in route.query)">正在打开科研论文助手…</template>
+    <template v-else>
+      <p v-if="!library || library.level < 2">当前身份无权使用该科研库，或知识库已不可用。</p>
+      <p v-else-if="!available">该科研知识库{{ library.state }}，请联系知识库管理员。</p>
+      <p v-else-if="evaluation">
+        {{ manage ? '正在打开评测中心…' : '当前身份无权查看该库的评测任务。' }}
       </p>
-      <button v-if="error" class="action" @click="load">重试</button>
-      <RouterLink class="action" to="/knowledge/assistant">回到公开示范库</RouterLink>
-    </div>
+      <template v-else-if="apps.length === 1">正在打开科研助手…</template>
+      <template v-else-if="apps.length > 1">
+        <h2>选择已绑定的智能体</h2>
+        <RouterLink class="action" v-for="app in apps" :key="app.id" :to="target(app.id)"
+          >{{ app.display?.name }} · a{{ app.version }} · {{ app.id.slice(0, 8) }}</RouterLink
+        >
+      </template>
+      <template v-else>
+        <p>该库暂无可用的已发布智能体。应用可能已下线或尚未授权，请联系应用负责人。</p>
+        <button
+          v-if="manage && ['a', 'b', 'editor'].includes(session.role)"
+          class="action solid"
+          :disabled="session.busy"
+          @click="create"
+        >
+          创建私有科研助手
+        </button>
+      </template>
+      <RouterLink class="text-action" to="/agent">返回智能体</RouterLink>
+      <RouterLink class="text-action" to="/knowledge/assistant">回到公开示范库</RouterLink>
+    </template>
   </section>
 </template>
-<style scoped>
-.assistant {
-  display: flex;
-  flex-direction: column;
-  height: 100%;
-  container-type: inline-size;
-  container-name: assistant;
-}
-header {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  min-height: 62px;
-  padding: 12px 22px;
-  border-bottom: 1px solid var(--line);
-  flex-wrap: wrap;
-}
-header h1 {
-  font-size: 16px;
-  line-height: 22px;
-}
-header > a:first-child {
-  color: var(--secondary);
-}
-header > a:first-child:hover {
-  color: var(--kb-accent);
-}
-header span {
-  color: var(--zinc-300);
-}
-select {
-  max-width: 240px;
-  background: var(--soft);
-  border: 0;
-  padding: 6px;
-  border-radius: 8px;
-  font-size: 13px;
-}
-.unavailable {
-  text-align: center;
-  margin: auto;
-  line-height: 3;
-}
-@container (max-width:620px) {
-  header {
-    padding: 8px 10px;
-    gap: 6px;
-    min-height: 50px;
-  }
-  header h1 {
-    font-size: 14px;
-  }
-  header a {
-    font-size: 12px;
-  }
-  .action {
-    padding: 4px 6px;
-    min-height: 28px;
-  }
-  select {
-    order: 3;
-    max-width: 100%;
-  }
-}
-</style>

@@ -235,6 +235,10 @@ export const useSession = defineStore('session', () => {
     notify('数据库已升级，请刷新页面', true)
   })
   return {
+    async syncAgent() {
+      broadcast('agent')
+      await refresh(true)
+    },
     archive,
     download,
     assistant,

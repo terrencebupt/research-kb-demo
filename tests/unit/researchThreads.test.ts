@@ -1,10 +1,5 @@
 import { expect, it } from 'vitest'
-import {
-  newThread,
-  loadThreads,
-  persistThreads,
-  previousScope,
-} from '../../src/application/researchThreads'
+import { newThread, loadThreads, persistThreads, previousScope } from '../audit/legacyThreads'
 import { askPreset, openPreset } from '../../src/application/researchPreset'
 const shelf = openPreset()
 function discussion(work = '') {

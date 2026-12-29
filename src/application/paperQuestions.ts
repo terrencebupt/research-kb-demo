@@ -1,3 +1,4 @@
+import { askPreset, openPreset, presetId } from './researchPreset'
 import { isPages } from '../infra/paths'
 import { beijing } from '../domain/documents'
 import { access, agents, bound, type Turn } from '../domain/agents'
@@ -11,19 +12,46 @@ import { applyAgent } from './agents'
 import { paperShelf } from './paperLinks'
 
 export type Ask = Question & {
-  agent?: { id: string; thread: string; channel: Turn['channel']; version: number }
+  agent?: { parent?: string; id: string; thread: string; channel: Turn['channel']; version: number }
 }
 export async function prepareQuestion(m: Meta, t: ReadTable | WriteTable, r: Role, x: Ask) {
   if (!x.question.trim() || x.question.length > 500) throw Error('请输入 1 至 500 字的问题')
   const hit = sensitiveHit(m, x.question)
   if (hit?.input) throw Error(hit.reply || '输入包含受限词')
   if (hit?.web && x.remote) throw Error('该问题仅允许本地核验')
+  const agent = x.agent
+  const app = agent && agents(m).find((a) => a.id === agent.id)
+  if (agent) {
+    const { thread, channel } = agent
+    const history = app?.turns.filter((t) => t.thread === thread) || []
+    if (history.some((t) => t.user !== r || t.channel !== channel || t.state === '等待中'))
+      throw Error('会话已变化，请重新打开')
+    if (agent.parent !== undefined && agent.parent !== (history.at(-1)?.id ?? ''))
+      throw Error('会话已有新回答，请刷新后重试')
+  }
+  if (x.library === presetId || app?.preset) {
+    const live = app?.versions.at(-1)?.config
+    if (
+      x.library !== presetId ||
+      !agent?.thread ||
+      app?.preset !== 'papers' ||
+      !access(app, r) ||
+      agent.version !== app.versions.length ||
+      !live?.rag ||
+      !bound(live).includes(presetId) ||
+      agent.channel !== '站内'
+    )
+      throw Error('示范应用版本或授权已变化，请重新打开')
+    const answer = askPreset(openPreset(), x)
+    checkTransfer(m, x, answer)
+    return answer
+  }
   const l = m.knowledge.libraries.find((l) => l.id === x.library)
   if (!l?.research || !usable(m, r, l.id)) throw Error('科研知识库不可用')
   let owner = r
   if (x.agent) {
-    const { id, thread, channel, version } = x.agent
-    const a = agents(m).find((a) => a.id === id)
+    const { thread, channel, version } = x.agent
+    const a = app
     const live = a?.versions.at(-1)?.config
     if (
       !thread ||
@@ -37,10 +65,6 @@ export async function prepareQuestion(m: Meta, t: ReadTable | WriteTable, r: Rol
       !(
         channel === '站内' ||
         (a.sdk && (channel === 'SDK' || (channel === '预览' && access(a, r) >= 2)))
-      ) ||
-      a.turns.some(
-        (t) =>
-          t.thread === thread && (t.user !== r || t.channel !== channel || t.state === '等待中'),
       )
     )
       throw Error('应用版本、来源或渠道不可用，请刷新')
@@ -160,13 +184,20 @@ export function saveQuestion(m: Meta, r: Role, x: Ask, answer: PaperAnswer) {
   const { id, thread, channel } = x.agent
   for (const f of answer.facts) f.source.paperApp = id
   const turn = crypto.randomUUID()
-  const msg = applyAgent(m, r, { op: 'send', id, thread, channel, turn, question: x.question })
+  const msg = applyAgent(
+    m,
+    r,
+    { op: 'send', id, thread, channel, turn, question: x.question },
+    Date.now(),
+    'paper',
+  )
   const t = agents(m)
     .find((a) => a.id === id)
     ?.turns.find((t) => t.id === turn)
   if (!t) throw Error(msg || '提交失败')
   Object.assign(t, {
     paper: answer,
+    paperWork: x.work,
     answer: textOf(answer),
     sources: answer.facts.map((f) => f.source),
     answerId: crypto.randomUUID(),

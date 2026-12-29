@@ -1,5 +1,5 @@
 // Run each existing browser suite with its own port, retaining the original test settings.
-import { spawn } from 'node:child_process'
+import { spawn, spawnSync } from 'node:child_process'
 import { mkdir, writeFile } from 'node:fs/promises'
 import { createWriteStream } from 'node:fs'
 import { resolve } from 'node:path'
@@ -27,6 +27,17 @@ const queue = chosen.length ? [...new Set(chosen)] : [...suites]
 const root = 'artifacts/platform'
 await mkdir(root, { recursive: true })
 const results = []
+// Run the loopback HTTP suite alongside the research UI on the same runner.
+// Keep the browser results even when a server assertion fails.
+if (queue.includes('research')) {
+  const name = 'research-server'
+  const result = spawnSync(process.execPath, ['--test', 'research/tests/*.test.mjs'], {
+    encoding: 'utf8',
+  })
+  await writeFile(root + '/' + name + '.log', [result.stdout, result.stderr, result.error].join(''))
+  console.log(name, result.status === 0 ? 'PASS' : 'FAIL')
+  results.push({ name, code: result.status ?? 1 })
+}
 async function run() {
   while (queue.length) {
     const name = queue.shift()

@@ -1,3 +1,6 @@
+import { presetAgentId, presetId } from './paperSources'
+import presetData from './researchPreset.json'
+import { access } from './agents'
 import { stale } from './advanced'
 import type { Meta, Role } from './model'
 import { bound, type Source } from './agents'
@@ -11,6 +14,21 @@ export type Citation = Pick<
 
 // 聊天历史、导出与再次领取都按同一引用版本复核，历史版本需要追溯权限。
 export function citationAccess(m: Meta, r: Role, s: Citation) {
+  if (s.library === presetId) {
+    const app = m.agents?.find((a) => a.id === presetAgentId && a.preset === 'papers')
+    const live = app?.versions.at(-1)?.config
+    if (
+      s.paperApp !== presetAgentId ||
+      !app ||
+      !access(app, r) ||
+      !live?.rag ||
+      !bound(live).includes(presetId) ||
+      s.paperRevision !== presetData.revision ||
+      !presetData.editions.some((e) => e.id === s.item && e.n === s.v)
+    )
+      return
+    return { level: 2, end: Infinity }
+  }
   const l = m.knowledge.libraries.find((l) => l.id === s.library)
   const i = l?.items.find((i) => i.id === s.item)
   if (!l || !i || !available(l, i)) return

@@ -14,16 +14,26 @@ export async function answerPreset(
   const plan = askPreset(shelf, input)
   const x = { ...input, library: presetId, remote: true }
   await authorize(x, plan)
-  signal.throwIfAborted()
+  return consultInteractive(plan, x, signal, transport)
+}
+
+export async function consultInteractive(
+  plan: PaperAnswer,
+  x: Ask,
+  signal?: AbortSignal,
+  transport = fetch,
+) {
+  signal?.throwIfAborted()
   try {
     return await consult(plan, x, signal, transport)
   } catch (err) {
-    signal.throwIfAborted()
-    plan.model = '本地降级'
-    plan.trace.push(
+    signal?.throwIfAborted()
+    const local = structuredClone(plan)
+    local.model = '本地降级'
+    local.trace.push(
       '本次仅使用本地证据 · ' +
         (err instanceof SyntaxError ? '响应格式异常' : (err as Error).message),
     )
-    return plan
+    return local
   }
 }

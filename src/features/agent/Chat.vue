@@ -1,8 +1,27 @@
 <script setup lang="ts">
-import PaperChat from '../knowledge/PaperChat.vue'
+import { canEnter } from '../../app/navigation'
+import PaperResponse from '../knowledge/PaperResponse.vue'
+import { usePaperTurns } from './usePaperTurns'
+import { isPages, appPath } from '../../infra/paths'
 import PaperAnswer from '../knowledge/PaperAnswer.vue'
-import { computed, ref, nextTick, watch, onMounted, onBeforeUnmount } from 'vue'
 import {
+  defineAsyncComponent,
+  computed,
+  ref,
+  nextTick,
+  watch,
+  onMounted,
+  onBeforeUnmount,
+} from 'vue'
+import {
+  Search,
+  ClipboardList,
+  Quote,
+  GitCompare,
+  ArrowUpRight,
+  Library,
+  FileText,
+  Archive,
   ArrowUp,
   Plus,
   ThumbsUp,
@@ -21,9 +40,11 @@ import { readAgentTurns } from '../../application/service'
 import { useSession } from '../../application/session'
 import SurfaceLayer from '../../ui/SurfaceLayer.vue'
 import { send, editPath, clipboard } from './shared'
+const Evaluation = defineAsyncComponent(() => import('../knowledge/PaperEvaluation.vue'))
 const p = defineProps<{ app: AgentView; channel: Turn['channel']; debug?: Config }>()
 const s = useSession(),
   id = p.app.id
+const paperApp = !p.debug && (!!p.app.preset || p.app.researchLibraries.length > 0)
 const key =
   'chat.' +
   JSON.stringify([
@@ -32,23 +53,32 @@ const key =
     s.role,
     id,
     p.channel,
-    history.state.aisEntry,
+    paperApp ? 'app' : history.state.aisEntry,
   ])
-const thread = ref(sessionStorage.getItem(key) ?? crypto.randomUUID()),
+const lastThread = paperApp
+  ? p.app.turns.findLast((t) => t.user === s.role && t.channel === p.channel)?.thread
+  : undefined
+const thread = ref(sessionStorage.getItem(key) ?? lastThread ?? crypto.randomUUID()),
   input = ref(''),
   box = ref<HTMLElement>(),
   fault = ref('正常'),
   busy = ref(false)
-const chosen = ref(p.app.researchLibraries?.[0] ?? '')
-const research = computed(() =>
-  p.debug
-    ? undefined
-    : s.data?.knowledge.libraries.find(
-        (l) => l.id === chosen.value && p.app.researchLibraries.includes(l.id),
-      ),
-)
 const config = computed(() => p.debug ?? p.app.display!)
 const all = computed(() => p.app.turns.filter((t) => t.user === s.role && t.channel === p.channel))
+const archivedKey = key + '.archived'
+const archived = ref(
+  new Set<string>(
+    ((paperApp && sessionStorage.getItem(archivedKey)) || '').split(',').filter(Boolean),
+  ),
+)
+function archive(k: string) {
+  if (archived.value.has(k)) archived.value.delete(k)
+  else {
+    archived.value.add(k)
+    if (k === thread.value) change()
+  }
+  sessionStorage.setItem(archivedKey, [...archived.value].join(','))
+}
 const threads = computed(() =>
   [...new Set(all.value.map((t) => t.thread).reverse())].map((k) =>
     all.value.find((t) => t.thread === k)!,
@@ -56,12 +86,55 @@ const threads = computed(() =>
 )
 const turns = computed(() => all.value.filter((t) => t.thread === thread.value))
 const current = computed(() => turns.value.find((t) => t.state === '等待中'))
+const icons = [Search, ClipboardList, Quote, GitCompare]
+const {
+  switchable,
+  switchLibrary,
+  preset,
+  chosen,
+  research,
+  shelfError,
+  reloadShelf,
+  paperMode,
+  shelf,
+  works,
+  legacy,
+  selectedLibrary,
+  canEvaluate,
+  evaluating,
+  evaluationDenied,
+  closeEvaluation,
+  sample,
+  evaluate,
+  remote,
+  work,
+  failure,
+  pending,
+  resume,
+  cancel,
+  chooseLibrary,
+  chooseWork,
+  suggested,
+  followups,
+  submitPaper,
+} = usePaperTurns(p, thread, turns, input, busy, remember, change, key)
+function prefill(question: string) {
+  input.value = question
+  recent.value = false
+}
 function remember() {
   sessionStorage.setItem(key, thread.value)
 }
 function change(k: string = crypto.randomUUID()) {
+  if (pending.value) cancel()
+  failure.value = ''
+  selected.value = ''
   recent.value = false
   thread.value = k
+  if (paperApp) {
+    remote.value = false
+    resume()
+  }
   input.value = ''
   remember()
   bottom()
@@ -79,7 +152,7 @@ const recent = ref(false)
 const cacheKey = key + '.back'
 onMounted(() => {
   const back = sessionStorage.getItem(cacheKey)
-  if (back) {
+  if (back && !paperApp) {
     const state = JSON.parse(back)
     sessionStorage.removeItem(cacheKey)
     input.value = state.input
@@ -87,7 +160,7 @@ onMounted(() => {
   } else bottom()
 })
 onBeforeUnmount(() => {
-  if (box.value)
+  if (box.value && !paperApp)
     sessionStorage.setItem(
       cacheKey,
       JSON.stringify({ input: input.value, scroll: box.value.scrollTop }),
@@ -96,6 +169,8 @@ onBeforeUnmount(() => {
 watch(() => turns.value.map((t) => t.id + t.state).join(), bottom)
 async function submit() {
   if (!input.value.trim() || busy.value || current.value) return
+  if (paperMode.value) return submitPaper(input.value.trim())
+  if (chosen.value && !p.debug) return
   busy.value = true
   const submitting = thread.value,
     question = input.value
@@ -136,7 +211,12 @@ async function copyAnswer(t: Turn) {
       ctx.session !== s.data?.context.session
     )
       return
-    if (row && row.answer === t.answer) return clipboard(row.answer)
+    if (row && row.answer === t.answer) {
+      const links = row.paper?.facts.map(
+        (f) => '[' + f.id + '] ' + new URL(appPath(f.source.path), location.href).href,
+      )
+      return clipboard([row.answer, ...(links || [])].join('\n'))
+    }
   } catch {
     // 读取失败时不能退回复制旧文本。
   }
@@ -185,20 +265,100 @@ async function rate(turn: string, positive: boolean, rev: number) {
 }
 </script>
 <template>
-  <div class="ag ag-chat" :class="{ debug }" :style="{ '--tone': config.color }">
+  <div v-if="evaluationDenied" class="ag-empty">
+    当前身份无权查看该应用的评测。
+    <button class="text-action" @click="closeEvaluation">返回科研助手</button>
+  </div>
+  <section v-else-if="evaluating && canEvaluate && shelf" class="kb evaluation">
+    <Evaluation
+      :library="research"
+      :preset="preset"
+      embedded
+      :sample="sample"
+      @back="closeEvaluation"
+    />
+  </section>
+  <div
+    v-show="!evaluationDenied && !(evaluating && canEvaluate && shelf)"
+    class="ag ag-chat"
+    :class="{ debug, 'research-chat': paperMode }"
+    :style="{ '--tone': config.color }"
+  >
     <aside v-if="!debug" class="ag-side" :class="{ recent }">
       <button class="ag-mobile" @click="recent = false">关闭会话栏</button>
       <RouterLink to="/agent" class="fields"><ArrowLeft :size="16" />智能体</RouterLink>
-      <button class="ag-new" @click="change()"><Plus :size="16" />新会话</button>
-      <h4>最近会话</h4>
-      <button
-        v-for="t in threads"
-        :key="t.thread"
-        :class="{ selected: t.thread === thread }"
-        @click="change(t.thread)"
-      >
-        <MessageCircle :size="15" /><span>{{ t.question }}</span>
+      <button class="ag-new" :aria-label="paperMode ? '开始新对话' : undefined" @click="change()">
+        <Plus :size="16" />新会话
       </button>
+      <template v-if="paperMode && canEnter(s.role, '/knowledge', s.data?.rights)">
+        <RouterLink class="fields ag-resource" to="/knowledge"
+          ><Library :size="15" />知识库</RouterLink
+        >
+        <select
+          v-if="switchable.length"
+          aria-label="选择科研知识库"
+          class="kb-picker library-switch"
+          :value="research?.id || ''"
+          @change="switchLibrary"
+        >
+          <option value="">公开论文示范库</option>
+          <option v-for="lib in switchable" :key="lib.id" :value="lib.id">{{ lib.name }}</option>
+        </select>
+        <RouterLink class="fields ag-resource" to="/knowledge/research"
+          ><ClipboardList :size="15" />案例与错引测试</RouterLink
+        >
+        <RouterLink
+          v-if="research"
+          class="fields ag-resource"
+          :to="'/knowledge/' + research.id + '/papers'"
+          ><FileText :size="15" />论文版本</RouterLink
+        >
+      </template>
+      <h4>最近会话</h4>
+      <template v-for="t in threads" :key="t.thread">
+        <div
+          v-if="paperApp && !archived.has(t.thread)"
+          class="paper-thread"
+          :class="{ selected: t.thread === thread }"
+        >
+          <button :title="t.question" @click="change(t.thread)">
+            <MessageCircle :size="15" /><span>{{ t.question }}</span>
+          </button>
+          <button
+            aria-label="从最近会话移除"
+            title="从最近会话移除，保留正式记录"
+            @click="archive(t.thread)"
+          >
+            <Archive :size="14" />
+          </button>
+        </div>
+        <button
+          v-else-if="!paperApp"
+          :class="{ selected: t.thread === thread }"
+          @click="change(t.thread)"
+        >
+          <MessageCircle :size="15" /><span>{{ t.question }}</span>
+        </button>
+      </template>
+      <details v-if="paperApp && archived.size" class="legacy">
+        <summary>本标签页已移除 · {{ archived.size }}</summary>
+        <button
+          v-for="t in threads.filter((t) => archived.has(t.thread))"
+          :key="t.thread"
+          @click="archive(t.thread)"
+        >
+          恢复 · {{ t.question }}
+        </button>
+      </details>
+      <details v-if="legacy.length" class="legacy">
+        <summary>旧版对话 · 仅存问题</summary>
+        <small>原回答未保存。点选问题可填入输入框，发送后产生新回答。</small>
+        <div v-for="item in legacy" :key="item.id">
+          <button v-for="(q, i) in item.questions" :key="i" @click="prefill(q)">
+            {{ q }}
+          </button>
+        </div>
+      </details>
     </aside>
     <section class="ag-conversation">
       <header class="fields">
@@ -209,6 +369,8 @@ async function rate(turn: string, positive: boolean, rev: number) {
         ><select
           v-if="!debug && app.researchLibraries.length"
           v-model="chosen"
+          :disabled="busy"
+          @change="chooseLibrary"
           class="kb-picker"
           aria-label="会话知识库"
         >
@@ -222,7 +384,15 @@ async function rate(turn: string, positive: boolean, rev: number) {
             科研问答 · {{ lib.name }}
           </option>
           <option value="">普通问答</option></select
-        ><small v-if="!research">本地模拟</small>
+        ><small v-if="!paperMode">本地模拟</small>
+        <button
+          class="action ag-push"
+          v-if="paperMode && canEvaluate"
+          :disabled="busy || !shelf"
+          @click="evaluate()"
+        >
+          评测中心
+        </button>
         <RouterLink class="text-action ag-push" v-if="app.edit && !debug" :to="editPath(id)"
           ><Settings2 :size="16" />编辑应用</RouterLink
         >
@@ -238,13 +408,31 @@ async function rate(turn: string, positive: boolean, rev: number) {
             ><Bot :size="30"
           /></span>
           <h2>{{ config.welcome || config.name }}</h2>
-          <p class="muted">{{ config.description }}</p>
-          <div v-if="!research" class="fields">
+          <p class="muted" v-if="!paperMode">{{ config.description }}</p>
+          <template v-else-if="shelf">
+            <p class="muted">
+              {{ preset ? '公开论文示范库' : research?.name }} · {{ works.length }} 项研究 ·
+              {{ shelf.editions.length }} 份材料
+            </p>
+            <small v-if="isPages">在线体验使用浏览器本地核验。发布版与预印本均可查阅。</small>
+            <div class="questions" v-if="works.length">
+              <button
+                v-for="(text, i) in suggested"
+                :key="text"
+                :disabled="busy"
+                @click="submitPaper(text)"
+              >
+                <component :is="icons[i]" :size="18" /><span>{{ text }}</span
+                ><ArrowUpRight :size="15" />
+              </button>
+            </div>
+          </template>
+          <div v-if="!paperMode" class="fields">
             <button v-for="q in config.questions" :key="q" class="action" @click="input = q">
               {{ q }}
             </button>
           </div>
-          <div class="fields" v-if="!debug && !research">
+          <div class="fields" v-if="!debug && !paperMode">
             <template v-for="(x, i) in config.links" :key="i"
               ><button v-if="x.type === '预设问题'" class="text-action" @click="input = x.target">
                 {{ x.title }}</button
@@ -254,7 +442,15 @@ async function rate(turn: string, positive: boolean, rev: number) {
             >
           </div>
         </div>
-        <article v-for="(t, i) in turns" :key="t.id" class="ag-turn stack">
+        <article
+          v-for="(t, i) in turns"
+          :key="t.id"
+          class="ag-turn stack"
+          :data-thread="t.thread"
+          :data-version="t.version"
+          :data-turn="t.id"
+          :data-answer="t.answerId"
+        >
           <small v-if="i && turns[i - 1].version !== t.version"
             >应用版本已更新至 a{{ t.version }}</small
           >
@@ -264,7 +460,19 @@ async function rate(turn: string, positive: boolean, rev: number) {
             ><small>{{ debug ? '调试' : 'a' + t.version }} · 第 {{ i + 1 }} 轮</small>
           </div>
           <template v-if="t.state === '已完成'">
-            <PaperAnswer v-if="t.paper" :answer="t.paper" />
+            <PaperResponse
+              v-if="
+                t.paper &&
+                shelf &&
+                t.paper.library === selectedLibrary &&
+                t.paper.revision === shelf.revision
+              "
+              :answer="t.paper"
+              :shelf="shelf"
+              :can-evaluate="canEvaluate"
+              @evaluate="evaluate(i)"
+            />
+            <PaperAnswer v-else-if="t.paper" :answer="t.paper" />
             <template v-else
               ><p>{{ t.answer }}</p>
               <RouterLink
@@ -326,6 +534,22 @@ async function rate(turn: string, positive: boolean, rev: number) {
                 >
                   <ThumbsDown />
                 </button>
+                <RouterLink
+                  v-if="
+                    app.inspect &&
+                    t.answerId &&
+                    canEnter(s.role, '/operation/history', s.data?.rights)
+                  "
+                  class="text-action"
+                  :to="{
+                    path: '/operation/history',
+                    query: {
+                      locate: JSON.stringify([id, t.thread, t.id, t.answerId]),
+                      detail: t.answerId,
+                    },
+                  }"
+                  >问答详情</RouterLink
+                >
                 <small v-if="t.feedback">{{
                   t.feedback.positive ? '已赞' : t.feedback.status
                 }}</small>
@@ -360,31 +584,68 @@ async function rate(turn: string, positive: boolean, rev: number) {
           <p v-else>已停止</p>
         </article>
       </div>
-      <PaperChat
-        v-if="research && !current"
-        :key="research.id"
-        :library="research"
-        :agent="{ id, thread, channel, version: app.version }"
-        :last="turns.at(-1)?.paper"
-        @sent="remember"
-      />
+      <footer v-if="!debug && chosen && !research" class="ag-compose">
+        科研库已停用或授权发生变化，请重新选择知识库。
+      </footer>
       <footer v-else class="ag-compose">
+        <template v-if="paperMode">
+          <nav class="follows" v-if="followups.length">
+            <button v-for="q in followups" :key="q" :disabled="busy" @click="submitPaper(q)">
+              {{ q }}
+            </button>
+          </nav>
+          <small v-if="remote"
+            >将问题与证据摘录发送给 DeepSeek，按调用计费。服务异常时使用本地核验。</small
+          >
+          <small role="alert" v-if="failure || shelfError"
+            >{{ failure || shelfError }}
+            <button v-if="shelfError" class="text-action" @click="reloadShelf">重试</button>
+          </small>
+          <small v-else-if="!shelf || !works.length">{{
+            shelf ? '尚无可用的已发布论文。' : '正在核对权限与论文…'
+          }}</small>
+          <small role="status" v-if="pending">正在核验版本和证据…</small>
+        </template>
         <div>
           <textarea
             v-model="input"
-            aria-label="提问"
+            :aria-label="paperMode ? '科研问题' : '提问'"
+            :maxlength="paperMode ? 500 : undefined"
+            :disabled="paperMode && (busy || !works.length)"
             rows="2"
-            :placeholder="turns.length ? config.placeholder : config.first"
+            :placeholder="
+              paperMode
+                ? '输入论文问题，或粘贴想核对的数值…'
+                : turns.length
+                  ? config.placeholder
+                  : config.first
+            "
             @keydown.enter="enter"
           />
           <div class="fields">
-            <select v-model="fault" aria-label="模拟场景">
+            <template v-if="paperMode">
+              <select aria-label="研究范围" :disabled="busy" :value="work" @change="chooseWork">
+                <option value="">全部研究</option>
+                <option v-for="w in works" :key="w.id" :value="w.id">
+                  {{ preset ? (w.id.startsWith('A.') ? '四药联合治疗' : '穿心莲提取物') : w.title }}
+                </option>
+              </select>
+              <select v-if="!isPages" aria-label="核验方式" v-model="remote" :disabled="busy">
+                <option :value="false">本地核验</option>
+                <option :value="true">DeepSeek 核验</option>
+              </select>
+              <small v-else>本地核验</small>
+            </template>
+            <select v-else v-model="fault" aria-label="模拟场景">
               <option>正常</option>
               <option>模型超时</option>
               <option>检索故障</option></select
             ><small>Shift + 回车换行</small>
+            <button v-if="pending" class="icon-btn ag-push" aria-label="停止核验" @click="cancel">
+              <Square />
+            </button>
             <button
-              v-if="current"
+              v-else-if="current"
               class="icon-btn ag-push"
               aria-label="停止生成"
               @click="send({ id, op: 'stop', turn: current.id, attempt: current.attempt })"
@@ -395,14 +656,17 @@ async function rate(turn: string, positive: boolean, rev: number) {
               v-else
               class="icon-btn ag-push"
               aria-label="发送"
-              :disabled="!input.trim() || busy || s.busy"
+              :disabled="!input.trim() || busy || s.busy || (paperMode && !works.length)"
               @click="submit"
             >
               <ArrowUp />
             </button>
           </div>
         </div>
-        <small>{{ config.brand }} {{ config.hint }} {{ config.signature }}</small>
+        <small v-if="paperMode"
+          >依据{{ preset ? '公开文献摘录' : '已授权的论文' }}回答 · 重要结论请核对原文</small
+        >
+        <small v-else>{{ config.brand }} {{ config.hint }} {{ config.signature }}</small>
       </footer>
     </section>
     <SurfaceLayer v-if="selected" title="反馈原因" @close="selected = ''">
@@ -435,5 +699,157 @@ async function rate(turn: string, positive: boolean, rev: number) {
   border: 1px solid var(--line);
   border-radius: 8px;
   background: white;
+}
+
+.evaluation {
+  container: assistant / inline-size;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  overflow: auto;
+}
+.research-chat {
+  --kb-accent: var(--tone);
+  --border: 1px solid var(--line);
+  --tint: var(--soft);
+}
+.research-chat .ag-conversation {
+  position: relative;
+  container-type: inline-size;
+}
+.research-chat .ag-conversation header {
+  flex-wrap: wrap;
+  gap: 9px;
+}
+.research-chat .ag-welcome {
+  padding-top: clamp(22px, 9vh, 105px);
+}
+.research-chat .ag-welcome h2 {
+  font-size: 22px;
+}
+.research-chat .ag-compose .fields {
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.research-chat select {
+  max-width: 40%;
+  text-overflow: ellipsis;
+}
+.research-chat .library-switch {
+  max-width: 100%;
+  width: 100%;
+  margin: 6px 0;
+}
+.questions {
+  width: min(700px, 100%);
+  margin: 0 auto 18px;
+}
+.questions button,
+.follows {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+.questions svg {
+  flex-shrink: 0;
+}
+.questions button:hover {
+  background: var(--soft);
+}
+.ag-side .ag-resource {
+  font-size: 13px;
+  color: var(--secondary);
+  padding: 8px 14px;
+  border-radius: 8px;
+  gap: 10px;
+}
+.ag-resource:hover,
+.paper-thread:hover {
+  background: var(--subtle);
+}
+.paper-thread {
+  display: flex;
+  align-items: center;
+  border-radius: 8px;
+  min-width: 0;
+}
+.paper-thread button:first-child {
+  flex: 1;
+  min-width: 0;
+  padding-right: 0;
+}
+.paper-thread button:last-child {
+  padding: 8px;
+  opacity: 0.55;
+}
+.paper-thread button:last-child:hover {
+  opacity: 1;
+}
+.legacy {
+  font-size: 13px;
+  margin-top: 16px;
+}
+.legacy button {
+  white-space: normal;
+}
+.ag-compose [role='alert'] {
+  color: #ac364b;
+}
+.questions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+.questions button {
+  padding: 16px;
+  min-height: 72px;
+  line-height: 1.6;
+  gap: 12px;
+  text-align: left;
+  border: var(--border);
+  border-radius: 13px;
+}
+.questions svg {
+  color: var(--kb-accent);
+}
+.questions svg:last-child {
+  margin-left: auto;
+  color: var(--zinc-400);
+}
+.follows {
+  overflow: auto;
+  white-space: nowrap;
+  margin-bottom: 10px;
+  scrollbar-width: thin;
+  color: var(--kb-accent);
+}
+.follows button {
+  padding: 5px 10px;
+  font-size: 12px;
+  border-radius: 8px;
+  border: 1px solid #dfe6fa;
+}
+
+@container (max-width:610px) {
+  .questions {
+    grid-template-columns: 1fr;
+    gap: 8px;
+  }
+  .questions button {
+    min-height: 42px;
+    padding: 8px;
+  }
+  .research-chat .ag-messages {
+    padding-inline: 14px;
+  }
+  .research-chat .ag-welcome {
+    padding-top: 16px;
+  }
+  .research-chat .ag-compose .fields > small {
+    display: none;
+  }
+  .research-chat .ag-compose select {
+    max-width: 38%;
+  }
 }
 </style>

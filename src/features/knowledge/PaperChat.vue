@@ -5,19 +5,17 @@ import { useRoute, useRouter } from 'vue-router'
 import { Send, BookOpen, Plus } from 'lucide-vue-next'
 import { paperWorks, paperPrompts, type PaperAnswer } from '../../domain/paperQA'
 import type { LibraryView } from '../../domain/knowledge'
-import type { Ask } from '../../application/paperQuestions'
 import { askPaper } from '../../application/service'
 import { useSession } from '../../application/session'
 import { usePapers } from './usePapers'
 import Answer from './PaperAnswer.vue'
-const props = defineProps<{ library: LibraryView; agent?: Ask['agent']; last?: PaperAnswer }>()
-const emit = defineEmits<{ sent: [] }>()
+const props = defineProps<{ library: LibraryView }>()
 const s = useSession(),
   router = useRouter(),
   route = useRoute()
 const { shelf, error } = usePapers(props)
 const works = computed(() => (shelf.value ? paperWorks(shelf.value) : []))
-const work = ref(props.agent ? '' : String(route.query.work || ''))
+const work = ref(String(route.query.work || ''))
 const prompts = computed(() => (shelf.value ? paperPrompts(shelf.value, work.value) : []))
 const remote = ref(false),
   question = ref(''),
@@ -28,7 +26,7 @@ const pending = shallowRef<AbortController>()
 const assistant = computed(() =>
   s.data?.agents.find((a) => a.researchLibraries.includes(props.library.id)),
 )
-const recent = computed(() => (props.agent ? props.last : history.value.at(-1)?.a))
+const recent = computed(() => history.value.at(-1)?.a)
 function clear() {
   pending.value?.abort()
   history.value = []
@@ -37,13 +35,7 @@ function clear() {
 }
 watch(
   () =>
-    [
-      props.library.id,
-      props.library.revision,
-      s.role,
-      s.data?.knowledge.accessRevision,
-      props.agent?.thread,
-    ].join('/'),
+    [props.library.id, props.library.revision, s.role, s.data?.knowledge.accessRevision].join('/'),
   clear,
   { flush: 'sync' },
 )
@@ -57,18 +49,15 @@ watch(
 )
 onBeforeUnmount(clear)
 async function open() {
-  let id = assistant.value?.id
-  if (!id) {
-    id = crypto.randomUUID()
-    if (
-      !(await s.act({
-        kind: 'agent',
-        command: { op: 'paperAssistant', id, library: props.library.id },
-      }))
-    )
-      return
+  if (assistant.value) {
+    await router.push({ path: '/knowledge/assistant', query: { library: props.library.id } })
+    return
   }
-  await router.push('/agent/' + id + '/chat')
+  const id = crypto.randomUUID()
+  if (
+    await s.act({ kind: 'agent', command: { op: 'paperAssistant', id, library: props.library.id } })
+  )
+    await router.push('/agent/' + id + '/chat')
 }
 async function ask() {
   const q = question.value.trim()
@@ -90,63 +79,55 @@ async function ask() {
         question: q,
         previous,
         remote: remote.value,
-        agent: props.agent,
       },
       ctrl.signal,
     )
     if (ctrl.signal.aborted) return
-    if (props.agent) {
-      emit('sent')
-      await s.refresh(true)
-    } else {
-      history.value = [...history.value, { q, a }]
-      await nextTick()
-      body.value?.lastElementChild?.scrollIntoView({ block: 'start' })
-    }
+    history.value = [...history.value, { q, a }]
+    await nextTick()
+    body.value?.lastElementChild?.scrollIntoView({ block: 'start' })
     question.value = ''
   } catch (e) {
     if (!ctrl.signal.aborted) failure.value = (e as Error).message
   } finally {
-    pending.value = undefined
+    if (pending.value === ctrl) pending.value = undefined
   }
 }
 </script>
 <template>
-  <div class="paper-chat" :class="{ embedded: !!agent }">
-    <template v-if="!agent">
-      <div class="controls">
-        <RouterLink class="text-action" :to="'/knowledge/' + library.id + '/papers'"
-          ><BookOpen :size="15" /> 论文版本</RouterLink
-        >
-        <RouterLink class="action" :to="'/knowledge/' + library.id + '/evaluation'"
-          >评测中心</RouterLink
-        ><button class="action" @click="clear"><Plus :size="14" />新会话</button>
-        <RouterLink
-          class="action"
-          :to="{ path: '/knowledge/assistant', query: { library: library.id } }"
-          >对话工作区</RouterLink
-        >
-        <button
-          v-if="assistant || ['a', 'b', 'editor'].includes(s.role)"
-          class="action"
-          @click="open"
-        >
-          {{ assistant ? '打开科研助手' : '创建私有科研助手' }}
-        </button>
+  <div class="paper-chat">
+    <div class="controls">
+      <RouterLink class="text-action" :to="'/knowledge/' + library.id + '/papers'"
+        ><BookOpen :size="15" /> 论文版本</RouterLink
+      >
+      <RouterLink class="action" :to="'/knowledge/' + library.id + '/evaluation'"
+        >评测中心</RouterLink
+      ><button class="action" @click="clear"><Plus :size="14" />新会话</button>
+      <RouterLink
+        class="action"
+        :to="{ path: '/knowledge/assistant', query: { library: library.id } }"
+        >对话工作区</RouterLink
+      >
+      <button
+        v-if="assistant || ['a', 'b', 'editor'].includes(s.role)"
+        class="action"
+        @click="open"
+      >
+        {{ assistant ? '打开科研助手' : '创建私有科研助手' }}
+      </button>
+    </div>
+    <div ref="body" class="stream">
+      <div v-if="!history.length" class="intro">
+        <BookOpen :size="30" />
+        <h2>核验论文结论</h2>
+        <p>限定研究或直接提问，按版本核对指标、原文和页码。</p>
+        <small>调试对话仅在当前页面保留。使用科研助手可保存会话和反馈。</small>
       </div>
-      <div ref="body" class="stream">
-        <div v-if="!history.length" class="intro">
-          <BookOpen :size="30" />
-          <h2>核验论文结论</h2>
-          <p>限定研究或直接提问，按版本核对指标、原文和页码。</p>
-          <small>调试对话仅在当前页面保留。使用科研助手可保存会话和反馈。</small>
-        </div>
-        <div v-for="(r, i) in history" :key="i" class="exchange">
-          <div class="question">{{ r.q }}</div>
-          <Answer :answer="r.a" :shelf="shelf" />
-        </div>
+      <div v-for="(r, i) in history" :key="i" class="exchange">
+        <div class="question">{{ r.q }}</div>
+        <Answer :answer="r.a" :shelf="shelf" />
       </div>
-    </template>
+    </div>
     <form @submit.prevent="ask">
       <div class="choices">
         <select aria-label="研究范围" v-model="work" :disabled="!!pending">
@@ -175,7 +156,7 @@ async function ask() {
       }}</small>
       <div v-if="error || failure" role="alert">{{ error || failure }}</div>
       <small v-else-if="shelf && !works.length"
-        >尚无可用的已发布论文。<RouterLink v-if="!agent" to="/knowledge/research"
+        >尚无可用的已发布论文。<RouterLink to="/knowledge/research"
           >先体验公开案例</RouterLink
         ></small
       >
@@ -217,13 +198,6 @@ async function ask() {
   min-height: 0;
   background: #fafafb;
   --ink: var(--kb-accent, #5146cb);
-}
-.embedded {
-  height: auto;
-  background: transparent;
-  max-height: 48%;
-  overflow: auto;
-  flex-shrink: 0;
 }
 .controls,
 .input,
@@ -292,9 +266,6 @@ form {
   overflow: auto;
   max-height: 55%;
   flex-shrink: 0;
-}
-.embedded form {
-  max-height: none;
 }
 select {
   padding: 6px 10px;

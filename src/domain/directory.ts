@@ -248,7 +248,7 @@ export function inventory(m: Meta) {
         revision: l.revision,
       })),
     ...agents(m)
-      .filter((a) => !a.deleted)
+      .filter((a) => !a.deleted && !a.preset)
       .map((a) => ({
         key: 'agent/' + a.id,
         name: a.draft.name,
