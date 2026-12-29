@@ -1,5 +1,6 @@
 import { askPreset, presetId } from './researchPreset'
-import { consult, type Ask } from './paperQuestions'
+import { finishExecution } from '../domain/paperExecution'
+import { consult, traceFor, type Ask } from './paperQuestions'
 import type { PaperAnswer, Shelf } from '../domain/paperQA'
 import type { Prompt } from '../domain/paperAudit'
 
@@ -22,10 +23,11 @@ export async function consultInteractive(
   x: Ask,
   signal?: AbortSignal,
   transport = fetch,
+  e = traceFor(plan, x),
 ) {
   signal?.throwIfAborted()
   try {
-    return await consult(plan, x, signal, transport)
+    return await consult(plan, x, signal, transport, e)
   } catch (err) {
     signal?.throwIfAborted()
     const local = structuredClone(plan)
@@ -34,6 +36,9 @@ export async function consultInteractive(
       '本次仅使用本地证据 · ' +
         (err instanceof SyntaxError ? '响应格式异常' : (err as Error).message),
     )
-    return local
+    if (!e.error) throw err
+    e.state = '降级'
+    e.nodes.push({ name: '本地核验', state: '降级', detail: '保留已校验的本地证据' })
+    return finishExecution(e, local, x)
   }
 }

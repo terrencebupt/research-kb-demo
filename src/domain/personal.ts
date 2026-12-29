@@ -11,7 +11,13 @@ import {
 } from './knowledge'
 import { historyOf } from './documents'
 import { access, official } from './agents'
-import { citationAccess, canReadAnswer, unavailableAnswer, type Citation } from './citations'
+import {
+  citationAccess,
+  canReadAnswer,
+  canViewTurn,
+  unavailableAnswer,
+  type Citation,
+} from './citations'
 
 export type Sheet = { title: string; rows: string[][]; criteria: string }
 export type BatchPart = {
@@ -42,7 +48,15 @@ export type Source =
   | { kind: 'analysis'; library: string }
   | { kind: 'document'; library: string; item: string; version?: number; level: number }
   | { kind: 'batch'; library: string; operation: number }
-  | { kind: 'report'; app?: string; apps?: string[]; keys?: string[]; turns?: [string, string][] }
+  | {
+      kind: 'report'
+      answers?: string[]
+      callIds?: string[]
+      app?: string
+      apps?: string[]
+      keys?: string[]
+      turns?: [string, string][]
+    }
 type FileJob = {
   id: string
   source: Source
@@ -158,6 +172,29 @@ function allowed(m: Meta, r: Role, job: FileJob) {
   if (x.kind === 'devices') return authorized(m.directory!, r, 'device-analysis', '导出')
   if (x.kind === 'sample') return canSample(m, r, x.scope)
   if (x.kind === 'report') {
+    if (
+      x.answers?.some(
+        (id) =>
+          !m.agents?.some((a) => a.turns.some((t) => t.answerId === id && canViewTurn(m, r, t, a))),
+      )
+    )
+      return false
+    if (
+      x.callIds?.some((id) => {
+        const g = m.paperDebugCalls?.find((c) => c.id === id)?.guard
+        const l = m.knowledge.libraries.find((lib) => lib.id === g?.library)
+        return (
+          !g ||
+          g.owner !== r ||
+          g.access !== m.knowledge.accessRevision ||
+          !l?.research ||
+          l.revision !== g.revision ||
+          l.state !== '使用中' ||
+          libraryLevel(l, r) < 5
+        )
+      })
+    )
+      return false
     if (job.fields?.includes('金额（元）') && (r !== 'a' || !authorized(m.directory!, r, 'fee')))
       return false
     if (!x.app && !authorized(m.directory!, r, 'analytics')) return false
@@ -260,7 +297,7 @@ function newJob(m: Meta, r: Role, name: string, source: Source, module: string, 
       f.citations = source.turns.flatMap(([id, answer]) => {
         const t = app.turns.find((t) => t.id === id && official(t) && t.state === '已完成')
         if (!t) throw Error('原回答已变化，请重新申请')
-        if (!canReadAnswer(m, r, t.sources)) {
+        if (!canViewTurn(m, r, t, app)) {
           if (answer === unavailableAnswer) return []
           throw Error('来源版本已变化，请重新申请')
         }
@@ -275,7 +312,22 @@ function newJob(m: Meta, r: Role, name: string, source: Source, module: string, 
         }))
       })
     }
-    f.source = { kind: 'report', app: source.app }
+    const answers = source.app
+      ? m.agents
+          ?.find((a) => a.id === source.app)
+          ?.turns.filter(
+            (t) =>
+              t.paper &&
+              source.turns?.some(([id, answer]) => id === t.id && answer !== unavailableAnswer),
+          )
+          .map((t) => t.answerId!)
+      : source.answers
+    f.source = {
+      kind: 'report',
+      app: source.app,
+      ...(answers?.length ? { answers } : {}),
+      ...(source.callIds?.length ? { callIds: source.callIds } : {}),
+    }
   }
   return f
 }

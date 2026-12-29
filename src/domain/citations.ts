@@ -64,3 +64,43 @@ export const unavailableAnswer = '来源版本暂不可访问'
 export function canReadAnswer(m: Meta, r: Role, sources: Citation[]) {
   return sources.every((c) => sourceLevel(m, r, c) >= (c.summary ? 1 : 2))
 }
+
+// The same source checks gate the transcript, execution, usage report and re-downloads.
+export function canViewTurn(
+  m: Meta,
+  r: Role,
+  t: import('./agents').Turn,
+  app?: import('./agents').Agent,
+) {
+  if (app && !access(app, r)) return false
+  const usable = (meta: Meta, who: Role, id: string) => {
+    const l = meta.knowledge.libraries.find((x) => x.id === id)
+    return !!l && l.state === '使用中' && libraryLevel(l, who) >= 2
+  }
+  const lib = t.paper && m.knowledge.libraries.find((l) => l.id === t.paper?.library)
+  const live = app?.versions.at(-1)?.config
+  const preset =
+    t.paper &&
+    app?.preset === 'papers' &&
+    t.paper.library === presetId &&
+    t.paper.revision === presetData.revision &&
+    live?.rag &&
+    bound(live).includes(presetId)
+  const changed =
+    t.paper &&
+    app &&
+    (!live?.rag ||
+      !bound(live).includes(t.paper.library) ||
+      !usable(m, app.owner, t.paper.library) ||
+      !canReadAnswer(m, app.owner, t.sources))
+  const hidden =
+    (!preset && !!changed) ||
+    !canReadAnswer(m, r, t.sources) ||
+    !!(
+      !preset &&
+      t.paper &&
+      (!lib?.research || lib.revision !== t.paper.revision || !usable(m, r, lib.id))
+    )
+
+  return !hidden
+}

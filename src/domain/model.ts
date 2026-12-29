@@ -67,6 +67,15 @@ export type Run = {
 export type Meta = {
   paperCases?: import('../application/paperTracking').CaseBook[]
   paperBatches?: import('../application/paperBench').Batch[]
+  paperStops?: {
+    id: string
+    started: number
+    actor: Role
+    ms: number
+    state: string
+    origin: string
+    code?: string
+  }[]
   paperDebugCalls?: import('./consumption').Call[]
   paperReviews?: import('./paperConflicts').ReviewEntry[]
   paperDecisions?: import('./paperLinks').Review[]

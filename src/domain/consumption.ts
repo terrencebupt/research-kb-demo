@@ -1,3 +1,6 @@
+import { canViewTurn } from './citations'
+import { libraryLevel } from './knowledge'
+import type { Execution } from './paperExecution'
 import { beijing } from './documents'
 import { authorized } from './permissions'
 import fixture from '../../docs/reference/02f-samples.json'
@@ -10,6 +13,11 @@ export const types = ['LLM', 'Embedding', 'Rerank', '其它']
 export const behaviors = ['生成', '向量化', '重排', '其它']
 export const states = ['成功', '失败', '超时', '进行中']
 export type Call = {
+  executionId?: string
+  origin?: Execution['origin']
+  error?: string
+  link?: string
+  guard?: { library: string; revision: number; access: number; owner: Role }
   id: string
   message: string
   app: string | null
@@ -23,6 +31,25 @@ export type Call = {
   output?: number
   ms?: number
   cents?: number
+}
+export function executionCall(e: Execution, app: string | null): Call | undefined {
+  const c = e.request
+  if (!c || c.upstream !== '已响应') return
+  return {
+    id: c.id,
+    message: e.answerId ?? e.id,
+    app,
+    executionId: e.id,
+    origin: e.origin,
+    error: e.error,
+    name: c.model || '未上报模型',
+    code: c.model || 'unknown',
+    type: 'LLM',
+    at: beijing(e.started),
+    status: e.error ? '失败' : '成功',
+    ms: c.ms,
+    tokens: c.tokens,
+  }
 }
 const behavior = (type: string) => behaviors[types.indexOf(type)] ?? '其它'
 export function calls(m: Meta, r: Role, group: string, now = Date.now()) {
@@ -40,13 +67,38 @@ export function calls(m: Meta, r: Role, group: string, now = Date.now()) {
   const raw = sample ? [...fixture.calls] : []
   const list: Call[] = []
   if (!sample) {
-    list.push(...(m.paperDebugCalls || []))
+    for (const entry of m.paperDebugCalls || []) {
+      const { guard, ...row } = entry
+      if (!guard) {
+        if (r === 'a') list.push(row)
+        continue
+      }
+      const l = m.knowledge.libraries.find((l) => l.id === guard.library)
+      if (
+        guard.owner === r &&
+        guard.access === m.knowledge.accessRevision &&
+        l?.research &&
+        l.state === '使用中' &&
+        l.revision === guard.revision &&
+        libraryLevel(l, r) >= 5
+      )
+        list.push(row)
+    }
     for (const app of permitted)
       for (const turn of app.turns) {
         const a = turn.paper
-        if (turn.state !== '已完成' || !a?.selected.length) continue
+        if (turn.state !== '已完成' || !a || !turn.answerId || !canViewTurn(m, r, turn, app))
+          continue
+        const link = JSON.stringify([app.id, turn.thread, turn.id, turn.answerId])
+        if (a.execution) {
+          const c = executionCall(a.execution, app.id)
+          if (c && c.message === turn.answerId) list.push({ ...c, link })
+          continue
+        }
+        if (!a.selected.length) continue
         list.push({
           id: turn.id,
+          link,
           message: turn.answerId || turn.id,
           app: app.id,
           name: a.model,
@@ -104,7 +156,7 @@ export function calls(m: Meta, r: Role, group: string, now = Date.now()) {
     list.push({ ...list[2], id: 'C6', status: '进行中', ms: undefined })
   }
   const rows = list
-    .filter((c) => (c.app === null ? amount : Object.hasOwn(names, c.app)))
+    .filter((c) => (c.app === null ? amount || !!c.executionId : Object.hasOwn(names, c.app)))
     .map((c) => {
       if (!amount) delete c.cents
       return { ...c, appName: c.app ? names[c.app] : '未归属应用' }

@@ -140,6 +140,9 @@ export function suggest(d: Diagnosis, row?: ReportRow): [Cause, string] {
 export type Stage = '待处理' | '待复测' | '复测未通过' | '已关闭'
 type Event = { time: number; stage: Stage; note: string; result?: Diagnosis }
 export type Ticket = {
+  answerId?: string
+  executionId?: string
+  publicRow?: ReportRow
   id: string
   input: Prompt
   trial?: string
@@ -169,6 +172,9 @@ export function createTicket(
   return {
     id: crypto.randomUUID(),
     input: { question, work, previous: previous ? { ...previous } : undefined },
+    answerId: sample.answer?.execution?.answerId,
+    executionId: sample.answer?.execution?.id,
+    publicRow: sample.row && !sample.batch ? JSON.parse(JSON.stringify(sample.row)) : undefined,
     trial: sample.row?.id,
     batch: sample.batch,
     remote: !!sample.remote,

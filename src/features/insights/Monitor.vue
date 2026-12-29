@@ -216,7 +216,7 @@ function signature(d: Usage) {
       <h1>模型消费分析</h1>
       <span class="caption" v-if="last">最近统计 {{ last }} · 北京时间</span>
       <span v-if="group !== '本地记录'" class="push caption">独立样例 · 2026-12-15</span
-      ><span v-else class="push caption">本地未连接外部模型</span>
+      ><span v-else class="push caption">本地记录 · 仅统计已确认的模型响应</span>
       <select class="field" :value="group" @change="select" aria-label="数据范围">
         <option v-for="v in modelGroups" :key="v">{{ v }}</option>
       </select>
@@ -228,6 +228,13 @@ function signature(d: Usage) {
       {{ failure }}<button class="text-action" @click="load()">重试</button>
     </div>
     <template v-if="data">
+      <details v-if="data.stops?.length" class="box">
+        <summary>未完成的执行 · {{ data.stops.length }} 条</summary>
+        <p v-for="v in data.stops" :key="v.id" class="caption">
+          {{ new Date(v.started).toLocaleString('zh-CN') }} · {{ v.origin }} · {{ v.state }} ·
+          {{ v.code }} · {{ v.ms }} ms · {{ v.id }}
+        </p>
+      </details>
       <form class="box fields filters controls" @submit.prevent="search">
         <div class="segment">
           <button
@@ -408,6 +415,8 @@ function signature(d: Usage) {
               "
               :criteria="JSON.stringify({ group, from, to, applied, ascending })"
               :sheet="detailSheet(list, data.amount)"
+              :answers="list.filter((c) => c.link).map((c) => c.message)"
+              :call-ids="list.filter((c) => !c.app && c.executionId).map((c) => c.id)"
               :apps="
                 list.flatMap((c) =>
                   c.app && data?.auth.some(([id]) => id === c.app) ? [c.app] : [],

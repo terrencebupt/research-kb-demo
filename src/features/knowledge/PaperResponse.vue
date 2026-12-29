@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ExecutionTrace from '../knowledge/ExecutionTrace.vue'
 import { computed, shallowRef, ref, nextTick, watch } from 'vue'
 import { X, ChevronRight, ClipboardCheck } from 'lucide-vue-next'
 import type { Shelf, Claim, PaperAnswer } from '../../domain/paperQA'
@@ -78,6 +79,8 @@ function close() {
       <details>
         <summary>核验过程</summary>
         <p v-for="line in answer.trace" :key="line">{{ line }}</p>
+        <ExecutionTrace v-if="answer.execution" :run="answer.execution" />
+        <p v-else>历史记录未采集结构化节点</p>
       </details>
     </div>
     <button v-if="source" class="shade" aria-label="收起面板" @click="close"></button>

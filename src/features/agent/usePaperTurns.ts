@@ -94,7 +94,10 @@ export function usePaperTurns(
     evaluating.value = false
     sample.value = undefined
     if (route.query.view === 'evaluation')
-      void router.replace({ path: route.path, query: { ...route.query, view: undefined } })
+      void router.replace({
+        path: route.path,
+        query: { ...route.query, view: undefined, answer: undefined },
+      })
   }
   const sample = shallowRef<Sample>()
   function prior(i: number) {
@@ -106,7 +109,21 @@ export function usePaperTurns(
     )
       return a.scope
   }
-  function evaluate(i?: number) {
+  const target = typeof route.query.answer === 'string' ? route.query.answer : undefined
+  if (target && route.query.view === 'evaluation') {
+    const found = p.app.turns.find(
+      (t) =>
+        t.user === s.role &&
+        t.channel === p.channel &&
+        t.answerId === target &&
+        t.paper?.library === selectedLibrary.value,
+    )
+    if (found) {
+      thread.value = found.thread
+      remember()
+    }
+  }
+  function evaluate(i?: number, replay = false) {
     if (!canEvaluate.value || !shelf.value || busy.value) return
     sample.value = undefined
     if (i !== undefined) {
@@ -117,6 +134,18 @@ export function usePaperTurns(
         turn.paper.revision !== shelf.value.revision
       )
         return
+      if (!replay && turn.answerId) {
+        void router.replace({
+          path: route.path,
+          query: {
+            ...route.query,
+            library: preset ? undefined : turn.paper.library,
+            view: 'evaluation',
+            answer: turn.answerId,
+          },
+        })
+        return
+      }
       sample.value = {
         question: turn.question,
         work: turn.paperWork,
@@ -127,6 +156,28 @@ export function usePaperTurns(
     }
     evaluating.value = true
   }
+  watch(
+    shelf,
+    (active) => {
+      if (!target || route.query.view !== 'evaluation' || !active) return
+      const index = turns.value.findIndex((t) => t.answerId === target)
+      if (index >= 0) evaluate(index, true)
+    },
+    { immediate: true, flush: 'sync' },
+  )
+  const replayMissing = computed(
+    () => !!target && route.query.view === 'evaluation' && !!shelf.value && !sample.value,
+  )
+  watch(
+    () => [sample.value?.answer?.execution?.id, turns.value, canEvaluate.value] as const,
+    ([id, rows, allowed]) => {
+      if (id && (!allowed || !rows.some((t) => t.paper?.execution?.id === id))) {
+        sample.value = undefined
+        evaluating.value = false
+      }
+    },
+    { flush: 'sync' },
+  )
   const remote = ref(false),
     work = ref(''),
     failure = ref('')
@@ -283,6 +334,7 @@ export function usePaperTurns(
     canEvaluate,
     evaluating,
     evaluationDenied,
+    replayMissing,
     closeEvaluation,
     sample,
     evaluate,

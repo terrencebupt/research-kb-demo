@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ExecutionTrace from '../knowledge/ExecutionTrace.vue'
 import { computed, ref, onUnmounted } from 'vue'
 import type { Row } from '../../application/operations'
 import { useSession } from '../../application/session'
@@ -80,6 +81,7 @@ const linked = computed(() => {
       <p class="caption">会话 {{ row.thread }} · 第 {{ row.round }} 轮 · {{ row.name }}</p>
       <h2>{{ row.question }}</h2>
       <p class="hint quote">{{ row.answer }}</p>
+      <ExecutionTrace v-if="row.execution" :run="row.execution" />
       <p class="caption">回答 {{ row.answerId }} · {{ row.topic || '未归类' }}</p>
       <div class="stack sep">
         <div class="fields">
@@ -197,7 +199,7 @@ const linked = computed(() => {
           </div>
         </div>
       </template>
-      <template v-if="!feedback">
+      <template v-if="!feedback || row.execution">
         <details v-if="row.message" class="sep">
           <summary>
             消息 {{ row.message }} · {{ sample ? '查看 3 次调用样例' : '查看本次模型调用' }}
@@ -214,7 +216,7 @@ const linked = computed(() => {
             >核对模型调用明细</RouterLink
           >
         </details>
-        <p v-else class="caption">未记录可查看的模型调用</p>
+        <p v-else-if="!row.execution" class="caption">未记录可查看的模型调用</p>
       </template>
     </div>
   </SurfaceLayer>

@@ -9,6 +9,8 @@ const p = defineProps<{
   criteria: string
   sheet: string[][]
   signature: string
+  answers?: string[]
+  callIds?: string[]
   apps?: string[]
   resources?: string[]
   verify: () => Promise<string>
@@ -61,7 +63,13 @@ async function run() {
           ? { previous }
           : {
               sheet: { title: p.name, rows: p.sheet, criteria: p.criteria },
-              source: { kind: 'report', apps: p.apps, keys: p.resources },
+              source: {
+                kind: 'report',
+                answers: p.answers,
+                callIds: p.callIds,
+                apps: p.apps,
+                keys: p.resources,
+              },
               module: '运营分析',
               range: p.range + ' · ' + (p.sheet.length - 1) + ' 条',
               fail: fail.value,

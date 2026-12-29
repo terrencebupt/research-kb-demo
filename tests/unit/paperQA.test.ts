@@ -137,32 +137,54 @@ it('私有助手拒绝未授权用户、未绑定库、过时应用版本和未�
   ])
     await expect(prepareQuestion(m, table, 'a', { ...x, agent })).rejects.toThrow()
 })
-it.each(['撤权', '变更', '停止'])('模型请求中途%s，丢弃响应，不写入对话和审计表', async (mode) => {
-  const { m, lib, ctx, table } = fixture()
-  const ctrl = new AbortController()
-  const call = vi.fn(async () => {
-    if (mode === '撤权') m.sessions.a.active = false
-    if (mode === '变更') lib.revision++
-    if (mode === '停止') ctrl.abort()
-    return reply(['E1'])
-  })
-  vi.stubGlobal('fetch', call)
-  await expect(askPaper(ctx, x, ctrl.signal)).rejects.toThrow()
-  expect(call).toHaveBeenCalledOnce()
-  expect(m.agents!.find((v) => v.id === 'private')!.turns).toEqual([])
-  expect(table).not.toHaveBeenCalled()
-})
+it.each(['撤权', '变更', '停止', '在途授权修订'])(
+  '模型请求中途%s，丢弃响应，不写入对话和审计表',
+  async (mode) => {
+    const { m, lib, ctx, table } = fixture()
+    const ctrl = new AbortController()
+    const call = vi.fn(async () => {
+      if (mode === '撤权') m.sessions.a.active = false
+      if (mode === '变更') lib.revision++
+      if (mode === '在途授权修订') m.knowledge.accessRevision++
+      if (mode === '停止') ctrl.abort()
+      return reply(['E1'])
+    })
+    vi.stubGlobal('fetch', call)
+    await expect(askPaper(ctx, x, ctrl.signal)).rejects.toThrow()
+    expect(call).toHaveBeenCalledOnce()
+    expect(m.agents!.find((v) => v.id === 'private')!.turns).toEqual([])
+    expect(table).not.toHaveBeenCalled()
+    expect(m.paperStops?.[0].code).toBe(mode === '停止' ? 'CANCELLED' : 'ACCESS_CHANGED')
+    expect(JSON.stringify(m.paperStops)).not.toMatch(/死亡率|0[.]75|private-file-name/)
+  },
+)
 
 it('消费分析仅统计真实模式的成功响应，调试不保存提问和原文', async () => {
-  const { m } = fixture()
-  saveQuestion(m, 'a', x, structuredClone(a))
+  const { m, lib } = fixture()
+  const item = structuredClone(lib.items.find((i) => i.id === 'K1')!)
+  const { seeded } = await import('../../src/domain/documents')
+  const version = seeded(item)
+  lib.items.push({ ...item, id: 'one', published: 3, versions: [{ ...version, n: 3 }] })
+  const plan = planPaper({ ...shelf, revision: lib.revision }, 'internal', x)
+  saveQuestion(m, 'a', x, structuredClone(plan))
   expect(calls(m, 'a', '本地记录').rows).toHaveLength(0)
-  const ans = await consult(a, x, undefined, async () => reply(['E1', 'E2']))
+  const ans = await consult(plan, x, undefined, async () => reply(['E1', 'E2']))
   saveQuestion(m, 'a', x, ans)
-  saveQuestion(m, 'a', { ...x, agent: undefined }, ans)
+  const debug = { ...x, agent: undefined }
+  expect(() => saveQuestion(m, 'a', debug, ans)).toThrow('重复')
+  saveQuestion(
+    m,
+    'a',
+    debug,
+    await consult(plan, debug, undefined, async () => reply(['E1', 'E2'])),
+  )
   const rows = calls(m, 'a', '本地记录').rows
   expect(rows.map((v) => v.tokens)).toEqual([55, 55])
-  expect(JSON.stringify(rows)).not.toMatch(/死亡率|0.75|private-file-name/)
+  expect(rows.map((v) => v.origin)).toEqual(['调试', '正式'])
+  expect(new Set(rows.map((v) => v.executionId)).size).toBe(2)
+  lib.state = '已归档'
+  expect(calls(m, 'a', '本地记录').rows).toHaveLength(0)
+  expect(JSON.stringify(rows)).not.toMatch(/死亡率|0[.]75|private-file-name/)
 })
 
 it.each([

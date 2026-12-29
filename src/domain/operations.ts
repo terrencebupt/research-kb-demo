@@ -31,7 +31,7 @@ export function matching(rows: Row[], page: string, q: Query) {
         allowed(q.channel, r.channel) &&
         allowed(q.type, vote(r)) &&
         allowed(q.status, r.feedback?.status ?? '') &&
-        contains(r.question, q.term) &&
+        (contains(r.question, q.term) || r.answerId === q.term?.trim()) &&
         contains(r.name, q.user)
       )
     })

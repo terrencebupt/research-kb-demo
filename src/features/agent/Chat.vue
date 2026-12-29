@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ExecutionTrace from '../knowledge/ExecutionTrace.vue'
 import { canEnter } from '../../app/navigation'
 import PaperResponse from '../knowledge/PaperResponse.vue'
 import { usePaperTurns } from './usePaperTurns'
@@ -103,6 +104,7 @@ const {
   canEvaluate,
   evaluating,
   evaluationDenied,
+  replayMissing,
   closeEvaluation,
   sample,
   evaluate,
@@ -265,8 +267,8 @@ async function rate(turn: string, positive: boolean, rev: number) {
 }
 </script>
 <template>
-  <div v-if="evaluationDenied" class="ag-empty">
-    当前身份无权查看该应用的评测。
+  <div v-if="evaluationDenied || replayMissing" class="ag-empty">
+    {{ replayMissing ? '原回答不可访问，请核对权限和版本。' : '当前身份无权查看该应用的评测。' }}
     <button class="text-action" @click="closeEvaluation">返回科研助手</button>
   </div>
   <section v-else-if="evaluating && canEvaluate && shelf" class="kb evaluation">
@@ -279,7 +281,7 @@ async function rate(turn: string, positive: boolean, rev: number) {
     />
   </section>
   <div
-    v-show="!evaluationDenied && !(evaluating && canEvaluate && shelf)"
+    v-show="!evaluationDenied && !replayMissing && !(evaluating && canEvaluate && shelf)"
     class="ag ag-chat"
     :class="{ debug, 'research-chat': paperMode }"
     :style="{ '--tone': config.color }"
@@ -450,6 +452,7 @@ async function rate(turn: string, positive: boolean, rev: number) {
           :data-version="t.version"
           :data-turn="t.id"
           :data-answer="t.answerId"
+          :data-execution="t.paper?.execution?.id ?? t.localExecution?.id"
         >
           <small v-if="i && turns[i - 1].version !== t.version"
             >应用版本已更新至 a{{ t.version }}</small
@@ -485,6 +488,10 @@ async function rate(turn: string, positive: boolean, rev: number) {
                 }}<small>{{ source.quote }}</small></RouterLink
               >
             </template>
+            <details v-if="t.localExecution && app.inspect && t.sources.length">
+              <summary>执行记录</summary>
+              <ExecutionTrace :run="t.localExecution" />
+            </details>
             <details v-if="t.debug">
               <summary>
                 检索候选 {{ t.candidates.length }} → 实际上下文 {{ t.context.length }} → 回答引用

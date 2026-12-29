@@ -121,7 +121,11 @@ async function download() {
                   order: p.feedback ? '首次评价倒序' : '提问时间倒序',
                 }),
               },
-              source: { kind: 'report', apps: [...new Set(p.rows.map((row) => row.app))] },
+              source: {
+                kind: 'report',
+                answers: p.rows.filter((r) => r.execution).map((r) => r.answerId),
+                apps: [...new Set(p.rows.map((row) => row.app))],
+              },
               module: '运营明细',
               range: title + ' · ' + p.rows.length + ' 条',
               fail: fail.value,

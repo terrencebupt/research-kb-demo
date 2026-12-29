@@ -1,6 +1,14 @@
 import { consultInteractive } from './presetConsult'
 import { assetPath } from '../infra/paths'
-import { prepareQuestion, consult, saveQuestion, type Ask } from './paperQuestions'
+import { stopExecution } from '../domain/paperExecution'
+import {
+  prepareQuestion,
+  consult,
+  saveQuestion,
+  traceFor,
+  accountDebug,
+  type Ask,
+} from './paperQuestions'
 import { paperShelf } from './paperLinks'
 import {
   system,
@@ -91,7 +99,10 @@ export function readUsage(ctx: Context, group: string) {
   return transact('readonly', async (m) => {
     validate(m, ctx)
     requireAnalytics(m, ctx)
-    return calls(m, ctx.role, group)
+    return {
+      ...calls(m, ctx.role, group),
+      stops: group === '本地记录' ? m.paperStops?.filter((v) => v.actor === ctx.role) : undefined,
+    }
   })
 }
 export function readOperations(ctx: Context, sample: string) {
@@ -1037,28 +1048,67 @@ export const registerPaperAgent = (ctx: Context) =>
 export async function askPaper(ctx: Context, input: Ask, signal?: AbortSignal) {
   const x: Ask = JSON.parse(JSON.stringify(input))
   const start = performance.now()
-  const plan = await transact('readonly', (m, t) => {
+  const scope = (m: Meta) =>
+    [m.knowledge.accessRevision, m.agents?.find((a) => a.id === x.agent?.id)?.revision].join('/')
+  const { plan, initial } = await transact('readonly', async (m, t) => {
     validate(m, ctx)
-    return prepareQuestion(m, t, ctx.role, x)
+    return { plan: await prepareQuestion(m, t, ctx.role, x), initial: scope(m) }
   })
   signal?.throwIfAborted()
-  const answer = x.agent
-    ? await consultInteractive(plan, x, signal)
-    : await consult(plan, x, signal)
-  // 网络调用在事务外完成，返回后重新做权限、发布版本及治理结果核对。
-  return transact('readwrite', async (m, t) => {
-    validate(m, ctx)
-    const current = await prepareQuestion(m, t, ctx.role, x)
-    signal?.throwIfAborted()
-    if (JSON.stringify(plan) !== JSON.stringify(current))
-      throw Error('权限或论文证据已变化，请重新提问')
-    answer.elapsed = Math.round(performance.now() - start)
-    saveQuestion(m, ctx.role, x, answer)
-    if (x.agent)
-      await t('audit').put(
-        { action: 'agent.paperQuestion', actor: ctx.role, at: new Date().toISOString() },
-        [m.epoch, String(m.seq)],
+  const execution = traceFor(plan, x)
+  execution.started -= Math.round(performance.now() - start)
+  let stage: 'consult' | 'check' | 'save' = 'consult'
+  try {
+    const answer = await (x.agent ? consultInteractive : consult)(plan, x, signal, fetch, execution)
+    stage = 'check'
+    // 网络调用在事务外完成，返回后重新做权限、发布版本及治理结果核对。
+    return await transact('readwrite', async (m, t) => {
+      validate(m, ctx)
+      const current = await prepareQuestion(m, t, ctx.role, x)
+      signal?.throwIfAborted()
+      if (scope(m) !== initial || JSON.stringify(plan) !== JSON.stringify(current))
+        throw Error('权限或论文证据已变化，请重新提问')
+      answer.elapsed = Math.round(performance.now() - start)
+      stage = 'save'
+      execution.elapsed = answer.elapsed
+      saveQuestion(m, ctx.role, x, answer)
+      if (x.agent)
+        await t('audit').put(
+          { action: 'agent.paperQuestion', actor: ctx.role, at: new Date().toISOString() },
+          [m.epoch, String(m.seq)],
+        )
+      signal?.throwIfAborted()
+      return answer
+    })
+  } catch (error) {
+    if (signal?.aborted || stage !== 'consult')
+      stopExecution(
+        execution,
+        signal?.aborted ? 'CANCELLED' : stage === 'check' ? 'ACCESS_CHANGED' : 'REJECTED',
       )
-    return answer
-  })
+    // Keep an outcome without prompt, excerpts or candidate IDs. Never attach a
+    // stopped attempt to the successful conversation, even if a late response arrived.
+    await transact('readwrite', async (m) => {
+      if (m.epoch !== ctx.epoch) return
+      const { id, started, state, origin, error: code } = execution
+      m.paperStops = [
+        {
+          id,
+          started,
+          state,
+          origin,
+          code,
+          actor: ctx.role,
+          ms: Math.round(performance.now() - start),
+        },
+        ...(m.paperStops || []),
+      ].slice(0, 100)
+      if (!x.agent && stage === 'consult' && !signal?.aborted && scope(m) === initial) {
+        validate(m, ctx)
+        accountDebug(m, ctx.role, x.library, execution)
+      }
+      m.seq++
+    }).catch(() => {})
+    throw error
+  }
 }

@@ -110,13 +110,17 @@ export async function paperModel(req, res, transport = fetch) {
         ],
       }),
     })
-    if (!r.ok) return reply(502, { error: 'upstream', status: r.status })
+    if (!r.ok) return reply(502, { error: 'upstream', status: r.status, model })
     const body = await r.json()
     let choice
     try {
       choice = JSON.parse(body.choices[0].message.content)
     } catch {
-      return reply(502, { error: 'format' })
+      return reply(502, {
+        error: 'format',
+        model,
+        tokens: Number(body.usage?.total_tokens) || undefined,
+      })
     }
     if (
       !Array.isArray(choice?.order) ||
@@ -125,10 +129,24 @@ export async function paperModel(req, res, transport = fetch) {
       choice.order.some((id) => !evidence.some((e) => e.id === id)) ||
       new Set(choice.order).size !== choice.order.length
     )
-      return reply(502, { error: 'evidence' })
+      return reply(502, {
+        error: 'evidence',
+        model,
+        tokens: Number(body.usage?.total_tokens) || undefined,
+        order:
+          Array.isArray(choice?.order) &&
+          choice.order.length <= 15 &&
+          choice.order.every((id) => typeof id === 'string' && /^E[0-9]{1,4}$/.test(id))
+            ? choice.order
+            : undefined,
+      })
     reply(200, {
       order: choice.order,
-      focus: String(choice.focus).slice(0, 20),
+      focus: ['method', 'significance', 'history', 'source', 'counts', 'facts'].includes(
+        choice.focus,
+      )
+        ? choice.focus
+        : 'facts',
       model,
       tokens: Number(body.usage?.total_tokens) || 0,
     })

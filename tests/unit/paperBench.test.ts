@@ -279,6 +279,12 @@ if (process.env.AIS_P6_DIR) {
         const failed = await nextTrial(ctx, lib.id, remote.id, 0, new AbortController().signal)
         expect(failed).toMatchObject({ failed: true, called: true, pass: false, covered: 0 })
         expect(failed.answer).toBeUndefined()
+        expect(failed.failureTrace).toMatchObject({
+          state: '失败',
+          origin: '评测',
+          error: 'HTTP_503',
+          request: { upstream: '未调用' },
+        })
         expect(request).toHaveBeenCalledOnce()
       } finally {
         request.mockRestore()

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ExecutionTrace from '../knowledge/ExecutionTrace.vue'
 import { computed } from 'vue'
 import { BookOpen, GitCompare } from 'lucide-vue-next'
 import { useSession } from '../../application/session'
@@ -63,6 +64,7 @@ const review = computed(
     <details>
       <summary>查看核验过程</summary>
       <div v-for="t in answer.trace" :key="t">{{ t }}</div>
+      <ExecutionTrace v-if="answer.execution" :run="answer.execution" />
     </details>
   </div>
 </template>

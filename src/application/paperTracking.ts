@@ -6,13 +6,17 @@ import { libraryLevel } from '../domain/knowledge'
 import { bench, trialInput, judge, policy } from '../domain/paperBench'
 import { identify, stage, type Ticket } from '../domain/paperAudit'
 import type { Shelf } from '../domain/paperQA'
+import { beginExecution, finishExecution } from '../domain/paperExecution'
+import { agentView } from './agentAnswers'
 import { askPreset, presetName, presetId } from './researchPreset'
 
 export function publicTrial(s: Shelf, id: string) {
   const c = bench.find((c) => c.id === id)
   if (!c) throw Error('未找到对应题目')
   const { q, shelf } = trialInput(s, presetName, presetId, c, false)
-  return judge(shelf, c, askPreset(shelf, q), 'public')
+  const answer = askPreset(shelf, q)
+  finishExecution(beginExecution(answer, '评测'), answer, q)
+  return judge(shelf, c, answer, 'public')
 }
 export type CaseBook = { library: string; items: string[]; key: string; tickets: Ticket[] }
 export function writeCase(items: Ticket[], record: Ticket) {
@@ -47,7 +51,8 @@ export function caseKey(ctx: Context, s: Shelf, library = presetId, access = 0) 
     s.editions.map((e) => [e.id, e.n, e.fingerprint, e.extractionId]),
   ])
 }
-// Save only explicitly registered questions, diagnostic counts and review notes.
+// Tickets refer to the original answer. Only public, transient benchmark rows
+// need a frozen copy because they have no persistent batch.
 // Library content stays in IndexedDB. Public-sample records live only in this tab.
 export async function caseRecords(
   ctx: Context,
@@ -94,4 +99,25 @@ export async function caseRecords(
     return book.tickets
   }
   return record ? transact('readwrite', accessBook) : transact('readonly', accessBook)
+}
+
+// Never reconstruct a missing answer by asking again.
+export function ticketAnswer(m: Meta, ctx: Context, t: Ticket, library = presetId) {
+  validate(m, ctx)
+  if (!t.answerId || !t.executionId) throw Error('旧记录未保存回答标识，无法回放原回答')
+  const rows = agentView(m, ctx.role).flatMap((a) =>
+    a.turns.filter(
+      (v) =>
+        v.user === ctx.role &&
+        v.answerId === t.answerId &&
+        v.paper?.execution?.id === t.executionId &&
+        v.paper?.library === library &&
+        v.question === t.input.question,
+    ),
+  )
+  if (rows.length !== 1 || !rows[0].paper) throw Error('原回答不可访问，请核对权限和版本')
+  return rows[0].paper
+}
+export function replayTicket(ctx: Context, t: Ticket, library?: string) {
+  return transact('readonly', async (m) => ticketAnswer(m, ctx, t, library))
 }

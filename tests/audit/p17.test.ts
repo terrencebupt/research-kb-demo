@@ -93,8 +93,21 @@ it('对比同一条回答带智能体身份与未带身份的写入结果，模�
       tokens: 17,
     }),
   )
+  // Register the in-memory publication versions so usage checks can verify each source.
+  const { seeded } = await import('../../src/domain/documents')
+  const item = lib.items.find((i) => i.id === 'K1')!
+  for (const e of s.editions)
+    lib.items.push({ ...item, id: e.id, published: e.n, versions: [{ ...seeded(item), n: e.n }] })
   const history = () => operationView(m, 'a').rows.filter((r) => r.app === id)
-  saveQuestion(m, 'a', { ...input, agent: undefined }, structuredClone(answer))
+  const debug = { ...input, agent: undefined }
+  saveQuestion(
+    m,
+    'a',
+    debug,
+    await consult(plan, debug, undefined, async () =>
+      Response.json({ model: 'fixture', order: answer.selected, tokens: 17 }),
+    ),
+  )
   const debugRows = history().length
   saveQuestion(m, 'a', input, structuredClone(answer))
   const rows = history()

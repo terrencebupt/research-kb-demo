@@ -36,7 +36,13 @@ export function processOperation(m: Meta, r: Role, c: OperationCommand, now = Da
     turns(a, c.sample).find(
       (t) => valid(t) && official(t) && t.id === c.turn && t.answerId === c.answer,
     )
-  if (!a || !t?.feedback || t.feedback.id !== c.feedback) throw Error('反馈已失效，请重新查询')
+  if (
+    !a ||
+    !t?.feedback ||
+    t.feedback.id !== c.feedback ||
+    (t.paper && !viewTurn(m, r, t, a).paper)
+  )
+    throw Error('反馈已失效，请重新查询')
   const id = key(c.sample, c.feedback)
   const f = c.sample ? (m.operationSamples?.[id] ?? t.feedback) : t.feedback
   const result = resolveFeedback(
@@ -78,6 +84,7 @@ export function operationView(m: Meta, r: Role, sample = '', now = Date.now()) {
           round,
           turn: t.id,
           answerId: t.answerId!,
+          execution: sample ? undefined : (safe.paper?.execution ?? safe.localExecution),
           question: safe.question,
           time: t.time,
           channel: t.channel,
@@ -118,7 +125,9 @@ export function operationView(m: Meta, r: Role, sample = '', now = Date.now()) {
             ? t.answerId === 'Q1' && r === 'a'
               ? 'M1'
               : ''
-            : safe.paper?.selected.length && access(a, r) >= 2
+            : (safe.paper?.execution?.request?.upstream === '已响应' ||
+                  safe.paper?.selected.length) &&
+                access(a, r) >= 2
               ? t.answerId!
               : '',
         },

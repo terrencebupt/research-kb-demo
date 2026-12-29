@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ExecutionTrace from '../knowledge/ExecutionTrace.vue'
 import { isPages } from '../../infra/paths'
 import { computed, ref, shallowRef, onBeforeUnmount, watch } from 'vue'
 import { Play, Pause, Download, RefreshCw, Search, ChevronRight } from 'lucide-vue-next'
@@ -122,6 +123,14 @@ const adjudicated = computed(() =>
   shelf.value ? rows.value.filter((r) => supplement(shelf.value!, r)).map((r) => r.id) : [],
 )
 const stats = computed(() => totals(rows.value))
+const unknownTokens = computed(() =>
+  rows.value.some((r) => {
+    const request = (r.answer?.execution ?? r.failureTrace)?.request
+    return request
+      ? request.upstream !== '未调用' && request.tokens === undefined
+      : r.called && !r.answer?.tokens
+  }),
+)
 const ids = computed(() =>
   bench
     .filter((c) =>
@@ -184,6 +193,7 @@ async function load() {
   if (!s.data || !shelf.value) return
   try {
     if (props.preset) {
+      if (tab.value === tabs[3]) return
       if (!runs.value.length) {
         const b = demoBatch(bench.map((c) => c.id))
         runs.value = [b]
@@ -218,6 +228,7 @@ watch(
   { immediate: true, flush: 'sync' },
 )
 watch(tab, () => {
+  if (tab.value === tabs[0] && !runs.value.length && props.preset) void load()
   detail.value = search.value = ''
   filter.value = '全部'
 })
@@ -283,12 +294,13 @@ async function download() {
       planned: b.ids.length,
       revision: b.revision,
       sources: b.sources.map(({ hash, v, kind }) => ({ hash, v, kind })),
-      totals: totals(b.rows),
+      totals: { ...totals(b.rows), tokenUsageIncomplete: unknownTokens.value },
       postHoc: { revision: 'P12.1', verifiedOptional: adjudicated.value },
       rows: b.rows.map(({ answer, ...r }) => ({
         ...r,
         model: answer?.model,
-        tokens: answer?.tokens,
+        execution: answer?.execution,
+        tokens: answer?.execution ? answer.execution.request?.tokens : answer?.tokens,
         elapsed: answer?.elapsed,
         selected: answer?.selected,
         pages: answer?.facts.map((f) => f.source.page),
@@ -401,7 +413,14 @@ async function download() {
         </select>
         <template v-if="run"
           ><span class="caption"
-            >{{ stats.called }} 次请求 · {{ stats.failed }} 次失败 · {{ stats.tokens }} tokens</span
+            >{{ stats.called }} 次请求 · {{ stats.failed }} 次失败 ·
+            {{
+              unknownTokens
+                ? stats.tokens
+                  ? '已知 ' + stats.tokens + ' tokens，部分缺失'
+                  : '用量未上报'
+                : stats.tokens + ' tokens'
+            }}</span
           >
           <button
             v-if="!active && run.rows.length < run.ids.length"
@@ -650,6 +669,11 @@ async function download() {
               </button>
               <PaperAnswer v-if="selected.answer && !preset" :answer="selected.answer" />
               <p v-else-if="selected.answer">{{ selected.answer.summary }}</p>
+              <ExecutionTrace v-if="selected.failureTrace" :run="selected.failureTrace" />
+              <ExecutionTrace
+                v-else-if="preset && selected.answer?.execution"
+                :run="selected.answer.execution"
+              />
             </template>
           </template>
           <template v-else-if="history">
@@ -659,6 +683,7 @@ async function download() {
             </p>
             <p v-if="!history.pass" class="warn">{{ history.issues.join(' · ') }}</p>
             <div v-for="line in history.evidence" :key="line" class="fact">{{ line }}</div>
+            <p>历史归档仅保存选证与评分摘要，未采集完整执行节点。</p>
             <p>原始选择 · {{ history.order?.join('、') || '未调用模型' }}</p>
             <p v-if="history.restored.length">系统补齐 · {{ history.restored.join('、') }}</p>
           </template>

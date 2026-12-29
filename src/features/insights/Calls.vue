@@ -27,7 +27,18 @@ defineEmits<{ open: [c: Entry]; sort: [] }>()
       <tbody>
         <tr v-for="c in rows" :key="c.id">
           <td>{{ c.id }}</td>
-          <td>{{ c.message }}</td>
+          <td>
+            {{ c.message }}
+            <template v-if="c.executionId">
+              <small>{{ c.origin }} · 执行 {{ c.executionId }} {{ c.error }}</small>
+              <RouterLink
+                v-if="c.link && c.origin === '正式'"
+                class="text-action"
+                :to="{ path: '/operation/history', query: { detail: c.message, locate: c.link } }"
+                >查看关联问答</RouterLink
+              >
+            </template>
+          </td>
           <td>{{ c.name }}</td>
           <td>{{ c.behavior }}</td>
           <td>{{ c.tokens ?? '—' }}</td>
@@ -48,3 +59,14 @@ defineEmits<{ open: [c: Entry]; sort: [] }>()
     <p v-if="!rows.length" class="empty">暂无匹配调用</p>
   </div>
 </template>
+
+<style scoped>
+td small {
+  display: block;
+  color: var(--secondary);
+  max-width: 260px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  line-height: 1.5;
+}
+</style>

@@ -171,3 +171,24 @@ it('普通制度助手沿用原问答、评价及明细，不出现论文对比'
   expect(t.paper).toBeUndefined()
   expect(agentView(m, 'a').find((a) => a.id === id)!.uses).toBe(0)
 })
+
+it('P19 按回答标识深链回看送评，错误标识不切换到其他题目', async () => {
+  const m = setup()
+  const x = {
+    library: presetId,
+    question: '穿心莲提取物能显著降低肺炎发生率吗？',
+    remote: false,
+    agent: { id, version: 1, thread: 'share', channel: '站内' as const, parent: '' },
+  }
+  const a = await prepareQuestion(m, vi.fn() as ReadTable, 'a', x)
+  saveQuestion(m, 'a', x, a)
+  const link = path + '?view=evaluation&answer='
+  const send = vi.fn()
+  vi.stubGlobal('fetch', send)
+  const direct = await render(m, link + a.execution!.answerId)
+  expect(direct).toContain('科研评测中心')
+  expect(direct).toContain('data-execution="' + a.execution!.id + '"')
+  expect(await render(m, link + 'unknown')).toContain('原回答不可访问')
+  expect(await render(m, link + a.execution!.answerId, 'b')).not.toContain(a.execution!.id)
+  expect(send).not.toHaveBeenCalled()
+})

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ExecutionTrace from '../knowledge/ExecutionTrace.vue'
 import { ref, shallowRef, computed, onMounted, onBeforeUnmount } from 'vue'
 import {
   ArrowRight,
@@ -23,7 +24,7 @@ import {
   type Sample,
   type Ticket,
 } from '../../domain/paperAudit'
-import { caseRecords, publicTrial } from '../../application/paperTracking'
+import { caseRecords, publicTrial, replayTicket } from '../../application/paperTracking'
 import { beginBatch, nextTrial, readBatches } from '../../application/paperBench'
 import { useSession } from '../../application/session'
 import { askPaper } from '../../application/service'
@@ -111,13 +112,15 @@ async function task(fn: () => Promise<void>) {
 async function load(t: Ticket, retest = false): Promise<Sample> {
   const { input, trial: id } = t
   if (!id) {
+    if (!retest)
+      return { ...input, answer: await replayTicket(ctx, t, props.library), remote: t.remote }
     const a = props.library
       ? await askPaper(ctx, { ...input, library: props.library, remote: false }, ctrl.signal)
       : askPreset(props.shelf, input)
     return { ...input, answer: a }
   }
   let row
-  if (!props.library) row = publicTrial(props.shelf, id)
+  if (!props.library) row = retest ? publicTrial(props.shelf, id) : t.publicRow
   else if (retest) {
     const b = await beginBatch(ctx, props.library, [id], t.remote)
     row = await nextTrial(ctx, props.library, b.id, 0, ctrl.signal)
@@ -130,6 +133,7 @@ async function load(t: Ticket, retest = false): Promise<Sample> {
   return { ...input, row, answer: row.answer, batch: t.batch, remote: t.remote }
 }
 async function open(t: Ticket) {
+  view()
   const original = await load(t)
   view(original, t)
 }
@@ -174,7 +178,7 @@ onMounted(() =>
         </select>
       </div>
       <button
-        v-if="sample && props.initial"
+        v-if="props.initial"
         class="entry"
         :class="{ chosen: !selected }"
         :disabled="busy"
@@ -226,6 +230,8 @@ onMounted(() =>
       <h2>{{ sample.question }}</h2>
       <p v-if="answer">{{ answer.summary }}</p>
       <p v-else>{{ sample.row?.message || '本次未生成回答' }}</p>
+      <ExecutionTrace v-if="answer?.execution" :run="answer.execution" />
+      <ExecutionTrace v-else-if="sample.row?.failureTrace" :run="sample.row.failureTrace" />
       <div v-if="available.length > 1 && !selected" class="modes">
         <span><FlaskConical :size="15" /> 模拟错误</span>
         <button

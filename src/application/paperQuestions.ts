@@ -1,6 +1,12 @@
+import {
+  beginExecution,
+  finishExecution,
+  stopExecution,
+  type Execution,
+} from '../domain/paperExecution'
 import { askPreset, openPreset, presetId } from './researchPreset'
 import { isPages } from '../infra/paths'
-import { beijing } from '../domain/documents'
+import { executionCall } from '../domain/consumption'
 import { access, agents, bound, type Turn } from '../domain/agents'
 import { libraryLevel } from '../domain/knowledge'
 import type { Meta, Role } from '../domain/model'
@@ -107,80 +113,157 @@ const focus = {
   counts: '事件数',
   facts: '逐条核验',
 }
-export async function consult(a: PaperAnswer, x: Ask, signal?: AbortSignal, transport = fetch) {
-  if (!x.remote) return structuredClone(a)
-  if (isPages) throw Error('在线体验仅支持浏览器本地核验')
-  if (!a.facts.length) return { ...a, model: '证据不足 · 未调用模型' }
-  let res: Response
-  try {
-    res = await transport('/api/paper-model', {
-      method: 'POST',
-      signal,
-      headers: { 'Content-Type': 'application/json', 'X-Paper-Client': '1' },
-      body: JSON.stringify(modelInput(x.question, a)),
-    })
-  } catch (e) {
-    signal?.throwIfAborted()
-    throw Error(
-      (e as Error).name === 'TimeoutError'
-        ? '模型核验超时，请重试'
-        : '无法连接模型服务，请检查网络或切换到本地核验',
-    )
-  }
-  if (!res.ok) {
-    const message: Record<number, string> = {
-      429: '模型服务繁忙，请稍后重试',
-      503: '服务端未配置模型，请选择本地模式',
-      504: '模型核验超时，请重试',
-    }
-    throw Error(message[res.status] || '模型调用或证据校验失败，可重试或选择本地模式')
-  }
-  const { order, model, tokens, focus: key } = await res.json()
-  if (
-    !model ||
-    !Array.isArray(order) ||
-    !order.length ||
-    order.some((id) => !a.facts.some((f) => f.id === id)) ||
-    new Set(order).size !== order.length
+export function traceFor(a: PaperAnswer, x: Ask) {
+  return beginExecution(
+    a,
+    x.agent && ['站内', 'SDK'].includes(x.agent.channel) ? '正式' : '调试',
+    x.agent?.parent || undefined,
   )
-    throw Error('模型返回的出处无效，已拦截')
+}
+class ModelError extends Error {
+  constructor(
+    public code: string,
+    message: string,
+  ) {
+    super(message)
+  }
+}
+// Keep only protocol fields. Provider text, request headers and arbitrary error strings
+// never become part of a persisted execution.
+function safeOrder(order: unknown): string[] | undefined {
+  return Array.isArray(order) &&
+    order.length <= 15 &&
+    order.every((id) => typeof id === 'string' && /^E[0-9]{1,4}$/.test(id))
+    ? order
+    : undefined
+}
+export async function consult(
+  a: PaperAnswer,
+  x: Ask,
+  signal?: AbortSignal,
+  transport = fetch,
+  e = traceFor(a, x),
+) {
+  signal?.throwIfAborted()
   const answer = structuredClone(a)
-  answer.selected = order
-  answer.model = model
-  answer.tokens = Number(tokens) || 0
-  const rank = (id: string) => (order.includes(id) ? order.indexOf(id) : order.length)
-  // 模型可调整同稿内的证据顺序，不可覆盖原文、稿别优先级或删除必需证据。
-  answer.facts.sort((u, v) => (u.source.item === v.source.item ? rank(u.id) - rank(v.id) : 0))
-  answer.trace.push(
-    '模型核验 · ' +
-      (focus[key as keyof typeof focus] || '逐条核验') +
-      ' · 选择 ' +
-      order.join('、'),
-  )
-  const missing = a.facts.filter((f) => !order.includes(f.id))
-  if (missing.length) answer.trace.push('补齐模型漏选证据 ' + missing.map((f) => f.id).join('、'))
-  return answer
+  if (!x.remote || !a.facts.length) {
+    if (x.remote) answer.model = '证据不足 · 未调用模型'
+    return finishExecution(e, answer, x)
+  }
+  if (isPages) throw Error('在线体验仅支持浏览器本地核验')
+  const request: NonNullable<Execution['request']> = {
+    id: crypto.randomUUID(),
+    ms: 0,
+    upstream: '未知',
+  }
+  e.request = request
+  const start = performance.now()
+  try {
+    let res: Response
+    try {
+      res = await transport('/api/paper-model', {
+        method: 'POST',
+        signal,
+        headers: { 'Content-Type': 'application/json', 'X-Paper-Client': '1' },
+        body: JSON.stringify(modelInput(x.question, a)),
+      })
+    } catch (err) {
+      if ((err as Error)?.name === 'TimeoutError')
+        throw new ModelError('TIMEOUT', '模型核验超时，请重试')
+      throw new ModelError('NETWORK', '无法连接模型服务，请检查网络或切换到本地核验')
+    }
+    request.http = res.status
+    signal?.throwIfAborted()
+    const body = await res.json().catch(() => null)
+    signal?.throwIfAborted()
+    if ([400, 403, 413, 429, 503].includes(res.status)) request.upstream = '未调用'
+    if (res.ok || (res.status === 502 && ['format', 'upstream', 'evidence'].includes(body?.error)))
+      request.upstream = '已响应'
+    if (request.upstream === '已响应') {
+      if (
+        typeof body?.model === 'string' &&
+        /^[a-zA-Z0-9._:/-]{1,80}$/.test(body.model) &&
+        !/^(sk-|bearer|api[_-]?key)/i.test(body.model)
+      )
+        request.model = body.model
+      if (Number.isSafeInteger(body?.tokens) && body.tokens > 0) request.tokens = body.tokens
+      e.selected = safeOrder(body?.order)
+    }
+    if (!res.ok) {
+      const message: Record<number, string> = {
+        429: '模型服务繁忙，请稍后重试',
+        503: '服务端未配置模型，请选择本地模式',
+        504: '模型核验超时，请重试',
+      }
+      if (res.status === 502 && body?.error === 'evidence')
+        throw new ModelError('INVALID_EVIDENCE', '模型返回的出处无效，已拦截')
+      throw new ModelError(
+        'HTTP_' + res.status,
+        message[res.status] || '模型调用或证据校验失败，可重试或选择本地模式',
+      )
+    }
+    if (!body || !request.model) throw new ModelError('FORMAT', '响应格式异常')
+    const order = e.selected
+    if (
+      !order?.length ||
+      order.some((id) => !a.facts.some((f) => f.id === id)) ||
+      new Set(order).size !== order.length
+    )
+      throw new ModelError('INVALID_EVIDENCE', '模型返回的出处无效，已拦截')
+    answer.selected = order
+    answer.model = request.model
+    answer.tokens = request.tokens ?? 0
+    const key = body.focus
+    e.nodes.push({ name: '模型核验', state: '完成', detail: answer.model })
+    const rank = (id: string) => (order.includes(id) ? order.indexOf(id) : order.length)
+    // 模型可调整同稿内的证据顺序，不可覆盖原文、稿别优先级或删除必需证据。
+    answer.facts.sort((u, v) => (u.source.item === v.source.item ? rank(u.id) - rank(v.id) : 0))
+    answer.trace.push(
+      '模型核验 · ' +
+        (focus[key as keyof typeof focus] || '逐条核验') +
+        ' · 选择 ' +
+        order.join('、'),
+    )
+    const missing = a.facts.filter((f) => !order.includes(f.id))
+    if (missing.length) answer.trace.push('补齐模型漏选证据 ' + missing.map((f) => f.id).join('、'))
+    return finishExecution(e, answer, x)
+  } catch (err) {
+    if (signal?.aborted) {
+      stopExecution(e, 'CANCELLED')
+      signal.throwIfAborted()
+    }
+    const error = err instanceof ModelError ? err : new ModelError('FORMAT', '响应格式异常')
+    e.error = error.code
+    e.state = '失败'
+    e.nodes.push({ name: '模型核验', state: '失败', detail: error.code })
+    if (e.selected)
+      e.nodes.push({ name: '原始选择', state: '拦截', detail: e.selected.join('、') || '空' })
+    throw error
+  } finally {
+    request.ms = Math.round(performance.now() - start)
+    e.elapsed = Date.now() - e.started
+  }
+}
+export function accountDebug(m: Meta, r: Role, library: string, e: Execution) {
+  const c = executionCall(e, null)
+  if (!c) return
+  c.guard = { library, owner: r, access: m.knowledge.accessRevision, revision: e.revision }
+  ;(m.paperDebugCalls ??= []).push(c)
+  m.seq++
 }
 export function saveQuestion(m: Meta, r: Role, x: Ask, answer: PaperAnswer) {
+  if (!answer.execution) finishExecution(traceFor(answer, x), answer, x)
+  const execution = answer.execution!
   if (!x.agent) {
-    if (answer.selected.length) {
-      const id = crypto.randomUUID()
-      ;(m.paperDebugCalls ??= []).push({
-        id,
-        app: null,
-        message: id,
-        code: answer.model,
-        name: answer.model,
-        type: 'LLM',
-        at: beijing(),
-        status: '成功',
-        tokens: answer.tokens || undefined,
-        ms: answer.elapsed,
-      })
-      m.seq++
-    }
+    if (execution.origin === '正式') throw Error('正式回答不能重复计入调试')
+    accountDebug(m, r, x.library, execution)
     return
   }
+  if (
+    !execution.answerId ||
+    agents(m).some((a) => a.turns.some((t) => t.answerId === execution.answerId))
+  )
+    throw Error('回答已保存或已失效')
   const { id, thread, channel } = x.agent
   for (const f of answer.facts) f.source.paperApp = id
   const turn = crypto.randomUUID()
@@ -200,7 +283,7 @@ export function saveQuestion(m: Meta, r: Role, x: Ask, answer: PaperAnswer) {
     paperWork: x.work,
     answer: textOf(answer),
     sources: answer.facts.map((f) => f.source),
-    answerId: crypto.randomUUID(),
+    answerId: execution.answerId,
     state: '已完成',
     due: 0,
     retrieved: true,

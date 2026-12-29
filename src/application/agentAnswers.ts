@@ -1,6 +1,4 @@
-import { presetId } from '../domain/paperSources'
-import presetData from '../domain/researchPreset.json' with { type: 'json' }
-import { canReadAnswer, unavailableAnswer } from '../domain/citations'
+import { canViewTurn, unavailableAnswer } from '../domain/citations'
 import {
   access,
   agents,
@@ -32,35 +30,13 @@ function visibleConfig(m: Meta, r: Role, c: Config): Config {
 }
 export function viewTurn(m: Meta, r: Role, t: Turn, app?: Agent) {
   const show = (s: Source) => !s.summary && sourceLevel(m, r, s) >= 2
-  const lib = t.paper && m.knowledge.libraries.find((l) => l.id === t.paper?.library)
-  const live = app?.versions.at(-1)?.config
-  const preset =
-    t.paper &&
-    app?.preset === 'papers' &&
-    t.paper.library === presetId &&
-    t.paper.revision === presetData.revision &&
-    live?.rag &&
-    bound(live).includes(presetId)
-  const changed =
-    t.paper &&
-    app &&
-    (!live?.rag ||
-      !bound(live).includes(t.paper.library) ||
-      !usable(m, app.owner, t.paper.library) ||
-      !canReadAnswer(m, app.owner, t.sources))
-  const hidden =
-    (!preset && !!changed) ||
-    !canReadAnswer(m, r, t.sources) ||
-    !!(
-      !preset &&
-      t.paper &&
-      (!lib?.research || lib.revision !== t.paper.revision || !usable(m, r, lib.id))
-    )
+  const hidden = !canViewTurn(m, r, t, app)
   const redact = hidden && !!t.paper
   const debug =
     t.user === r && t.channel === '调试' && t.debug ? visibleConfig(m, r, t.debug) : undefined
   return {
     ...t,
+    localExecution: hidden ? undefined : t.localExecution,
     question: redact ? unavailableAnswer : t.question,
     feedback: redact ? undefined : t.feedback,
     paperWork: redact ? undefined : t.paperWork,
@@ -483,10 +459,31 @@ export async function finishAttempt(m: Meta, table: WriteTable, key: AnswerAttem
       m.seq++
       return true
     }
+    const answerId = crypto.randomUUID()
+    const localExecution: import('../domain/paperExecution').Execution = {
+      id: crypto.randomUUID(),
+      answerId,
+      origin: official(t) ? '正式' : '调试',
+      started: t.time,
+      elapsed: Math.max(0, Date.now() - t.time),
+      revision: t.version,
+      state: '完成',
+      nodes: [
+        { name: '应用配置', state: '完成', detail: '应用版本 ' + t.version },
+        {
+          name: '检索',
+          state: draft.retrieved ? '完成' : '跳过',
+          detail: draft.retrieved ? '按应用范围检索' : '未执行检索',
+        },
+        { name: '模型核验', state: '跳过', detail: '本地模拟' },
+        { name: '最终输出', state: '完成', detail: '本地回答' },
+      ],
+    }
     Object.assign(latest.t, {
       due: 0,
       answer: text,
-      answerId: crypto.randomUUID(),
+      answerId,
+      localExecution,
       state: '已完成',
       fault: '',
       ...draft,

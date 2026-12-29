@@ -30,6 +30,7 @@ export const bench = [
 ]
 export type Trial = (typeof bench)[number]
 export type ReportRow = {
+  failureTrace?: import('./paperExecution').Execution
   id: string
   pass: boolean
   issues: string[]
@@ -410,6 +411,9 @@ export function totals(rows: ReportRow[]) {
     links: sum('links'),
     landed: sum('landed'),
     supplemented: rows.filter((r) => r.rawMissing.length).length,
-    tokens: rows.reduce((n, r) => n + (r.answer?.tokens || 0), 0),
+    tokens: rows.reduce(
+      (n, r) => n + (r.answer?.tokens || r.failureTrace?.request?.tokens || 0),
+      0,
+    ),
   }
 }

@@ -24,6 +24,7 @@ export type Claim = {
   source: Source
 }
 export type PaperAnswer = {
+  execution?: import('./paperExecution').Execution
   basis?: {
     range: string
     inherited: boolean
@@ -270,6 +271,8 @@ export function planPaper(s: Shelf, name: string, input: Question): PaperAnswer 
       scope: name,
       score: 1,
       paperRevision: s.revision,
+      fingerprint: e.fingerprint,
+      anchorStart: a.start,
       path:
         '/knowledge/' +
         input.library +

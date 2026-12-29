@@ -54,6 +54,8 @@ watch(
     let current = true
     cleanup(() => (current = false))
     loading.value = true
+    if (data.value?.access !== s.data?.knowledge.accessRevision || context.role !== s.role)
+      data.value = undefined
     try {
       const fresh = await readOperations(context, sample)
       if (!current) return

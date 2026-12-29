@@ -1,7 +1,8 @@
 import { transact, type ReadTable, type WriteTable } from '../infra/database'
 import { validate, type Context } from './service'
 import { paperShelf } from './paperLinks'
-import { checkTransfer, consult, saveQuestion } from './paperQuestions'
+import { beginExecution } from '../domain/paperExecution'
+import { checkTransfer, consult, accountDebug } from './paperQuestions'
 import {
   bench,
   policy,
@@ -124,20 +125,23 @@ export async function nextTrial(
     prepare(m, t, ctx, library, id, index),
   )
   signal.throwIfAborted()
+  const execution = beginExecution(plan, '评测')
   let row: ReportRow
   try {
-    const answer = await consult(plan, q, signal)
+    const answer = await consult(plan, q, signal, fetch, execution)
     answer.elapsed = Math.round(performance.now() - start)
     row = judge(shelf, c, answer)
   } catch (e) {
     signal.throwIfAborted()
-    row = failedRow(c, (e as Error).message, q.remote && !!plan.facts.length)
+    row = failedRow(c, (e as Error).message, !!execution.request)
+    row.failureTrace = execution
   }
   return transact('readwrite', async (m, t) => {
     const now = await prepare(m, t, ctx, library, id, index)
     signal.throwIfAborted()
     if (JSON.stringify(plan) !== JSON.stringify(now.plan)) throw Error('证据已变化，请重新评测')
-    if (row.answer?.selected.length) saveQuestion(m, ctx.role, q, row.answer)
+    execution.elapsed = Math.round(performance.now() - start)
+    accountDebug(m, ctx.role, library, execution)
     now.b.rows.push(row)
     m.seq++
     return row

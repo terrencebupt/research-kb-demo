@@ -177,6 +177,8 @@ export function expand(prompt: string, q: string, context: string, time: number)
 }
 export type Source = {
   paperRevision?: number
+  fingerprint?: string
+  anchorStart?: number
   paperApp?: string
   library: string
   item: string
@@ -204,6 +206,7 @@ export type Feedback = {
   handler?: Role
 }
 export type Turn = {
+  localExecution?: import('./paperExecution').Execution
   paperWork?: string
   paper?: import('./paperQA').PaperAnswer
   retrieved?: boolean
