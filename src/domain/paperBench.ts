@@ -36,13 +36,14 @@ export type ReportRow = {
   proofs?: {
     id: string
     key?: string
+    reference?: string
     label: string
     version: string
     counted: boolean
     correct: boolean
     landed: boolean
   }[]
-  targets?: { key: string; label: string; hit: boolean }[]
+  targets?: { key: string; label: string; hit: boolean; reference?: string }[]
   failureTrace?: import('./paperExecution').Execution
   id: string
   pass: boolean
@@ -92,6 +93,12 @@ export const expected = (id: string) =>
 export function anchorLabel(id: string) {
   const e = gold.evidence[id as keyof typeof gold.evidence]
   return e ? e.version_id + ' · ' + e.locator : '无可用证据'
+}
+export function anchorUrl(id: string) {
+  const e = gold.evidence[id as keyof typeof gold.evidence]
+  return e && pages[id] && originals[e.version_id]
+    ? originals[e.version_id] + '#page=' + pages[id]
+    : undefined
 }
 function factLabel(key: string) {
   const f = facts[key]
@@ -370,10 +377,16 @@ export function judge(
   return {
     id: c.id,
     pass,
-    targets: c.required.map((key) => ({ key, label: factLabel(key), hit: !missing.includes(key) })),
+    targets: c.required.map((key) => ({
+      key,
+      label: factLabel(key),
+      hit: !missing.includes(key),
+      reference: anchorUrl(facts[key].evidence_ids[0]),
+    })),
     proofs: mapped.map((x) => ({
       id: x.claim.id,
       key: x.key,
+      reference: x.key ? anchorUrl(facts[x.key].evidence_ids[0]) : undefined,
       label: x.key ? factLabel(x.key) : '冻结标注未收录',
       version: x.version,
       counted: claims.includes(x),

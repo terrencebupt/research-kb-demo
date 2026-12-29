@@ -1,5 +1,5 @@
 import { latest, type Run, type Dataset, type Case, type Row, type Attempt } from './evaluations'
-import { bench, type ReportRow } from './paperBench'
+import { bench, previousBad, type ReportRow } from './paperBench'
 import type { Batch } from '../application/paperBench'
 import { textOf } from './paperQA'
 import { presetId } from './paperSources'
@@ -16,7 +16,7 @@ export const metrics = [
   '版本不符',
   '差异完整',
 ] as const
-export type Metric = (typeof metrics)[number]
+export type Metric = (typeof metrics)[number] | '检索命中' | '回答通过'
 export const groups = [
   '全部',
   '未通过',
@@ -78,18 +78,22 @@ export function points(item: Item, m: Metric): Point[] {
   const one = (hit: boolean, label = row.id): Point[] => [{ id: row.id, label, hit }]
   if (m === '题目通过') return verdict(item) === undefined ? [] : one(verdict(item)!)
   if (!question.trial) {
-    const check = attempt?.checks[m === '引用正确' ? '引用' : m === '观点覆盖' ? '回答' : '检索']
-    if (
-      check === undefined ||
-      !['引用正确', '观点覆盖', '原文落点'].includes(m) ||
-      m === '原文落点'
-    )
-      return []
-    return one(check, m === '引用正确' ? question.evidence : question.expected)
+    const rule =
+      m === '检索命中' ? '检索' : m === '引用正确' ? '引用' : m === '回答通过' ? '回答' : undefined
+    const check = rule && attempt?.checks[rule]
+    return check === undefined
+      ? []
+      : one(check, m === '回答通过' ? question.expected : question.evidence)
   }
   if (!p || !out) return []
+  const rules = item.report.task.rules
+  if ((m === '引用正确' || m === '原文落点' || m === '版本不符') && !rules.includes('引用'))
+    return []
+  if (m === '差异完整' && !rules.includes('回答')) return []
+  if (m === '观点覆盖' && !rules.includes('回答') && !rules.includes('检索')) return []
   if (m === '版本不符') return one(p.wrongVersion)
-  if (m === '差异完整') return p.change === null ? [] : one(p.change, p.difference)
+  if (m === '差异完整')
+    return p.change === null ? [] : one(p.change && out.sources.length === p.links, p.difference)
   if (m === '观点覆盖')
     return (p.targets || []).map((t) => ({
       id: row.id,
@@ -121,6 +125,24 @@ export function aggregate(lines: Line[], metric: Metric) {
     total: all.length,
     ratio: all.length ? hits + '/' + all.length : '未测',
   }
+}
+export function executionDifference(line: Line) {
+  const a = line.old?.attempt,
+    b = line.now?.attempt
+  const left = a?.output?.trace ?? a?.failure,
+    right = b?.output?.trace ?? b?.failure
+  if (!left || !right) return '执行轨迹不完整，无法核对节点差异。'
+  if (left.id === right.id) return '两次评分使用同一次执行。'
+  for (let i = 0; i < Math.max(left.nodes.length, right.nodes.length); i++) {
+    const before = left.nodes[i],
+      after = right.nodes[i]
+    if (JSON.stringify(before) !== JSON.stringify(after)) {
+      const label = (n: typeof before | undefined) =>
+        n ? n.name + ' · ' + n.state + ' · ' + n.detail : '没有该节点'
+      return '首个不同节点（第 ' + (i + 1) + ' 步）　' + label(before) + ' → ' + label(after)
+    }
+  }
+  return '执行标识不同，已记录的节点内容一致。'
 }
 export function delta(line: Line) {
   const a = line.old,
@@ -211,7 +233,6 @@ function batchRow(c: Case, r?: ReportRow): Row {
   return { id: c.id, status: r.failed ? '失败' : r.pass ? '通过' : '未通过', attempts: [attempt] }
 }
 
-import { previousBad } from './paperBench'
 export type Scope = {
   group?: string
   search?: string
@@ -248,7 +269,9 @@ export function selectReport(current: Snapshot, previous: Snapshot | undefined, 
     }
   })
   const cards = (
-    current.dataset.kind === '科研' ? metrics : (['题目通过', '观点覆盖', '引用正确'] as const)
+    current.dataset.kind === '科研'
+      ? metrics
+      : (['题目通过', '检索命中', '回答通过', '引用正确'] as const)
   ).map((m) => aggregate(lines, m))
   const active = cards.find((c) => c.metric === scope.metric)
   const drill = active?.all.filter((x) =>

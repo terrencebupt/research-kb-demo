@@ -1,3 +1,5 @@
+import { fromBatch, type Snapshot } from '../domain/evaluationReport'
+import type { Batch } from './paperBench'
 import { capture } from '../domain/supplement'
 import { transact, type ReadTable, type WriteTable } from '../infra/database'
 import { isPages } from '../infra/paths'
@@ -506,9 +508,7 @@ export async function stepTask(
 export type Book = Awaited<ReturnType<typeof workspace>>
 
 // Access to saved reports is checked again for navigation, comparisons and exports.
-import { fromBatch, type Snapshot } from '../domain/evaluationReport'
-import type { Batch } from './paperBench'
-type Archive = { id: string; name: string; started: number; target: Target }
+type Archive = { id: string; name: string; started: number; target: Target; access?: number }
 function batchTarget(m: Meta, r: Role, library: string) {
   const v = targets(m, r).targets.find(
     (t) => t.library === library && (library === presetId ? t.app === presetAgentId : !t.app),
@@ -535,7 +535,13 @@ export const archiveBatches = (ctx: Context, batches: Batch[]) =>
         throw Error('记录不可用或评测尚未完成')
       if (saved.some((v) => v.id === b.id)) continue
       const report = fromBatch(b, target.scope)
-      saved.unshift({ id: b.id, name: report.task.name, started: b.started, target })
+      saved.unshift({
+        id: b.id,
+        name: report.task.name,
+        started: b.started,
+        target,
+        access: b.library === presetId ? undefined : b.access,
+      })
       await t('meta').put(report, key(ctx, 'archive/' + b.id))
     }
     await t('meta').put(saved, key(ctx, 'archive'))
@@ -544,7 +550,12 @@ export const readReport = (ctx: Context, id: string, other = '') =>
   transact('readonly', async (m, t) => {
     const c = await catalog(ctx, m, t)
     const saved: Archive[] = (await t('meta').get(key(ctx, 'archive'))) || []
-    const choices = [...c.tasks, ...saved]
+    const choices = [
+      ...c.tasks,
+      ...saved.filter(
+        (v) => v.target.library === presetId || v.access === m.knowledge.accessRevision,
+      ),
+    ]
       .filter((v) => {
         try {
           resolve(m, ctx.role, v.target)

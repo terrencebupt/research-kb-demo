@@ -10,6 +10,7 @@ import {
   changes,
   compare,
   delta,
+  executionDifference,
   groups,
   parts,
   type Scope,
@@ -102,7 +103,12 @@ function move(n: number) {
 }
 async function copy() {
   try {
-    await navigator.clipboard.writeText(location.href)
+    const q = { ...route.query }
+    // A shared locator contains identifiers, never free-text queries.
+    delete q.search
+    await navigator.clipboard.writeText(
+      new URL(router.resolve({ path: route.path, query: q }).href, location.href).href,
+    )
     info.value = '已复制，需在有权限的原浏览器中打开'
   } catch {
     info.value = '请复制地址栏中的链接'
@@ -225,6 +231,16 @@ async function download() {
             {{ ch }} {{ pairs.filter((l) => l.change === ch).length }}
           </button>
         </div>
+        <p
+          v-if="
+            view.lines.some(
+              (l) => l.now?.attempt?.output?.paper && !l.now.attempt.output.paper.proofs,
+            )
+          "
+          class="muted"
+        >
+          部分历史题目未保存逐条标注。仅统计可核对的明细，未采集的项目显示未测。
+        </p>
         <p class="muted">
           统计范围 · {{ scope.group || '全部' }} {{ scope.change }} {{ scope.search }} ·
           {{ view.lines.length }} 道题。指标按当前任务统计，未执行项不计入已测分母。
@@ -239,11 +255,7 @@ async function download() {
               set({ metric: card.metric, part: card.metric === '版本不符' ? '命中' : undefined })
             "
           >
-            <span>{{
-              data.current.dataset.kind === '制度' && card.metric === '观点覆盖'
-                ? '回答通过'
-                : card.metric
-            }}</span><b>{{ card.ratio }}</b>
+            <span>{{ card.metric }}</span><b>{{ card.ratio }}</b>
             <progress v-if="card.total" :max="card.total" :value="card.hits" />
           </button>
         </div>
@@ -266,7 +278,9 @@ async function download() {
           分母为当前范围内的全部已测对象，命中为分子。{{
             view.active.metric === '版本不符' ? '命中表示版本不符。' : ''
           }}{{
-            view.active.metric === '引用正确' ? '同一版本同一指标的分组计数按一个观点统计。' : ''
+            data.current.dataset.kind === '科研' && view.active.metric === '引用正确'
+              ? '同一版本同一指标的分组计数按一个观点统计。'
+              : ''
           }}
         </p>
         <p v-if="focus && !line" role="alert">当前范围内没有该题，或该记录已失效。</p>
@@ -315,8 +329,11 @@ async function download() {
           </div>
           <p class="muted" v-if="info">{{ info }}</p>
           <div v-if="data.previous" class="diff">
-            {{ line.change }} · 变化项
-            {{ delta(line).join('、') || '无' }}。不可比项不计为修复或新增失败。
+            {{ line.change }} · 变化项 {{ delta(line).join('、') || '无' }}。<template
+              v-if="line.change === '不可比'"
+              >请核对两次题目、评分规则及完成状态。</template
+            >
+            <p>{{ executionDifference(line) }}</p>
           </div>
           <div class="columns">
             <section v-if="data.previous">

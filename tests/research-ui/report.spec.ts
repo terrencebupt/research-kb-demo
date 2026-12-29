@@ -49,6 +49,10 @@ test('P21 遍历 70 题，按保存批次逐项验证问题、上轮、屏蔽、
     await expect(panel.locator('.execution')).toHaveAttribute('data-execution', out.trace.id)
     await expect(panel.locator('.execution li')).toHaveCount(out.trace.nodes.length)
     await expect(panel.locator('.required')).toHaveCount(c.trial!.required.length)
+    await expect(panel.locator('.required a')).toHaveCount(c.trial!.required.length)
+    await expect(panel.locator('.reference')).toHaveCount(
+      out.paper!.proofs!.filter((p) => p.reference).length,
+    )
     for (const [j, t] of out.paper!.targets!.entries())
       await expect(panel.locator('.required').nth(j)).toContainText(t.label)
     if (c.trial!.previous) {
@@ -137,6 +141,7 @@ test('P21 六个错误注入副本与同题比较分类均可下钻', async ({ p
   await expect(page.locator('.entry')).toHaveCount(1)
   await page.locator('.entry').click()
   await expect(page.locator('.full-answer')).toHaveCount(2)
+  await expect(page.locator('.diff')).toContainText('执行标识不同')
   const ids = await page
     .locator('.execution')
     .evaluateAll((els) => els.map((el) => el.getAttribute('data-execution')))
@@ -157,6 +162,8 @@ test('P21 工作区制度题结果可定位，撤销应用后深链不可读', a
   await page.getByRole('link', { name: '查看评测报告' }).click()
   await page.locator('.entry').first().click()
   await expect(page.locator('.full-answer')).toContainText('行程单')
+  await expect(page.locator('.cards button')).toHaveCount(4)
+  await expect(page.locator('.cards')).toContainText('检索命中')
   await page.evaluate(async () => {
     const db = await new Promise<IDBDatabase>((resolve, reject) => {
       const op = indexedDB.open('ais-knowledge-demo')

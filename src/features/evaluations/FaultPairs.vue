@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ref } from 'vue'
-import { injections, anchorLabel } from '../../domain/paperBench'
+import { injections, anchorLabel, anchorUrl } from '../../domain/paperBench'
 const shown = ref('')
 </script>
 <template>
@@ -46,6 +46,14 @@ const shown = ref('')
                   <article v-for="(f, j) in o.claims" :key="j">
                     <p>{{ f.text }}</p>
                     <p>标注 · {{ f.id || '已移除' }}　落点 · {{ f.dest || '已移除' }}</p>
+                    <a
+                      v-if="f.dest && anchorUrl(f.dest)"
+                      :href="anchorUrl(f.dest)"
+                      class="text-action"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      >核验实际落点 ↗</a
+                    >
                     <p>{{ anchorLabel(f.dest || '') }}</p>
                   </article>
                   <p v-if="!o.claims.length">观点已移除</p>

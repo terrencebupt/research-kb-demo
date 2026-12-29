@@ -2,7 +2,7 @@
 import { computed } from 'vue'
 import type { Item } from '../../domain/evaluationReport'
 import { refKey } from '../../domain/evaluations'
-import { expected } from '../../domain/paperBench'
+import { points } from '../../domain/evaluationReport'
 import { originals } from '../../domain/paperSources'
 import ExecutionTrace from '../knowledge/ExecutionTrace.vue'
 const props = defineProps<{ item: Item; anchor?: string }>()
@@ -23,6 +23,14 @@ const claims = computed(() =>
     proof: paper.value?.proofs?.[i],
   })),
 )
+const summary = computed(() =>
+  ['观点覆盖', '引用正确', '原文落点'].map((name, i) => {
+    const list = points(props.item, (['观点覆盖', '引用正确', '原文落点'] as const)[i])
+    return (
+      name + ' ' + (list.length ? list.filter((x) => x.hit).length + '/' + list.length : '未测')
+    )
+  }),
+)
 function publicLink(path: string) {
   return Object.values(originals).some((url) => path.startsWith(url + '#page='))
 }
@@ -35,7 +43,8 @@ function publicLink(path: string) {
     </header>
     <p>
       {{ task.target.label }} · {{ task.target.library }} r{{ task.target.revision }} ·
-      {{ task.mode }} · {{ task.remote ? '严格模型核验' : '无新增模型调用' }}
+      {{ item.report.legacy ? '科研回归' : task.mode }} ·
+      {{ task.remote ? '严格模型核验' : '无新增模型调用' }}
     </p>
     <p>
       {{ task.policy }} · {{ task.rules.join('、') }} ·
@@ -44,6 +53,14 @@ function publicLink(path: string) {
     <small
       >任务 {{ task.id }}<span v-if="task.source"> · 来源 {{ task.source }}</span></small
     >
+    <p v-if="a?.started">
+      本次尝试 · {{ new Date(a.started).toLocaleString() }} ·
+      {{ a.ended !== undefined ? a.ended - a.started + ' ms' : '耗时见执行记录' }}
+    </p>
+    <p v-if="!item.report.legacy">
+      目标配置 · {{ task.target.model }} · {{ task.target.app || '知识库'
+      }}<span v-if="task.target.version"> · a{{ task.target.version }}</span>
+    </p>
     <h3>问题与范围</h3>
     <p class="question">{{ c.question }}</p>
     <template v-if="trial">
@@ -77,6 +94,9 @@ function publicLink(path: string) {
     </p>
     <p v-if="a?.review">人工评审 · {{ a.review.note }}</p>
     <template v-if="trial">
+      <p v-if="paper" class="scores">
+        {{ summary.join(' · ') }} · {{ paper.wrongVersion ? '版本不符' : '未检出版本不符' }}
+      </p>
       <p v-if="trial.original">{{ trial.original.expect }}</p>
       <p v-if="!trial.required.length">本题无必答观点，按应答策略核验。</p>
       <p
@@ -87,7 +107,18 @@ function publicLink(path: string) {
         :data-anchor="'expected-' + k"
       >
         {{ paper ? (paper.missing.includes(k) ? '缺失' : '覆盖') : '未测' }} ·
-        {{ paper?.targets?.find((t) => t.key === k)?.label || expected(k) }}
+        {{ paper?.targets?.find((t) => t.key === k)?.label || k }}
+        <a
+          v-for="t in paper?.targets?.filter(
+            (t) => t.key === k && t.reference && publicLink(t.reference),
+          )"
+          :key="t.key"
+          :href="t.reference"
+          target="_blank"
+          rel="noopener noreferrer"
+        >
+          核验预期原文 ↗</a
+        >
       </p>
       <p v-if="paper?.issues.length" class="bad">{{ paper.issues.join('、') }}</p>
       <p v-if="paper && !paper.proofs">历史记录未采集逐条判定，仅展示已有证据。</p>
@@ -116,6 +147,14 @@ function publicLink(path: string) {
             · {{ supplement.revision }} 补标 A.pre.v1 第 21 页</template
           >
         </p>
+        <a
+          v-if="proof?.reference && publicLink(proof.reference)"
+          class="reference"
+          :href="proof.reference"
+          target="_blank"
+          rel="noopener noreferrer"
+          >核验预期原文 ↗</a
+        >
         <template v-if="src">
           <p>实际引用 · {{ f.label }} · {{ src.title }} · v{{ src.v }} · 第 {{ src.page }} 页</p>
           <blockquote>{{ src.quote }}</blockquote>
@@ -155,6 +194,10 @@ function publicLink(path: string) {
       <p v-if="!out?.sources.length">无引用</p>
     </template>
     <h3>执行与重试</h3>
+    <p v-if="paper?.answer?.selected.length">
+      原始选证 · {{ paper.answer.selected.join('、') }}　系统补齐 ·
+      {{ paper.rawMissing.join('、') || '无' }}
+    </p>
     <p v-if="task.source">展示原执行记录，本次{{ task.mode }}未重新请求模型。</p>
     <ExecutionTrace v-if="trace" :run="trace" />
     <p v-else>未采集执行轨迹</p>

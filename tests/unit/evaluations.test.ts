@@ -1,3 +1,17 @@
+import { archiveBatches, readReport } from '../../src/application/evaluations'
+import {
+  selectReport,
+  exportReport,
+  changes,
+  delta,
+  executionDifference,
+  compare,
+} from '../../src/domain/evaluationReport'
+import { bench, injections } from '../../src/domain/paperBench'
+import { textOf } from '../../src/domain/paperQA'
+import { openPreset } from '../../src/application/researchPreset'
+import { publicTrial } from '../../src/application/paperTracking'
+import type { Batch } from '../../src/application/paperBench'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import * as db from '../../src/infra/database'
 import { seed, type Meta } from '../../src/domain/model'
@@ -254,19 +268,6 @@ it('科研模拟保留原始证据与轨迹，以副本实际缺失的引用触�
   expect((await getTask(ctx, base.id)).rows).toEqual(base.rows)
 })
 
-import { archiveBatches, readReport } from '../../src/application/evaluations'
-import {
-  selectReport,
-  exportReport,
-  changes,
-  delta,
-  compare,
-} from '../../src/domain/evaluationReport'
-import { bench, injections } from '../../src/domain/paperBench'
-import { textOf } from '../../src/domain/paperQA'
-import { openPreset } from '../../src/application/researchPreset'
-import { publicTrial } from '../../src/application/paperTracking'
-import type { Batch } from '../../src/application/paperBench'
 it('P21 对齐 70 题快照、逐条指标、屏蔽与追问条件，以及导出的实际对象', async () => {
   const s = await setup('70')
   const finished = await finish(await startTask(ctx, s, 'report'))
@@ -286,6 +287,8 @@ it('P21 对齐 70 题快照、逐条指标、屏蔽与追问条件，以及导�
     expect(out.text).toBe(textOf(p.answer!))
     expect(out.trace.id).toBe(p.answer?.execution?.id)
     expect(p.targets!.map((x) => x.key)).toEqual(bench[i].required)
+    expect(p.targets!.every((t) => t.reference?.includes('#page='))).toBe(true)
+    expect(p.proofs!.every((t) => !t.correct || t.reference?.includes('#page='))).toBe(true)
     expect(p.proofs!.map((x) => x.id)).toEqual(p.answer?.facts.map((f) => f.id))
     expect(p.proofs!.filter((x) => x.counted && x.correct)).toHaveLength(p.correct)
     expect(p.proofs!.filter((x) => x.landed)).toHaveLength(p.landed)
@@ -332,6 +335,7 @@ it('P21 同题比较双向核对新增、修复、持续、均通过、不可比
   const { current, previous } = await readReport(ctx, 'changed', 'base')
   const results = compare(current, previous)
   expect(results.filter((r) => r.change === '新增失败').map((l) => l.id)).toEqual([first.id])
+  expect(executionDifference(results.find((r) => r.id === first.id)!)).toContain('同一次执行')
   expect(delta(results.find((r) => r.id === first.id)!)).toContain('引用')
   expect(compare(previous!, current).find((l) => l.id === first.id)?.change).toBe('修复')
   expect(results.filter((l) => l.change === '持续失败').map((l) => l.id)).toEqual(['A01'])
