@@ -77,7 +77,6 @@ function review() {
 async function act(op: 'submitTask' | 'retryTask' | 'cancelTask' | 'formatTask') {
   const revision = op === 'submitTask' ? confirmingRevision.value : p.task?.revision
   if (revision === undefined || s.busy || (op !== 'submitTask' && changed.value)) return
-  confirmingRevision.value = undefined
   const target = {
     id: p.appId,
     object: id,
@@ -94,6 +93,7 @@ async function act(op: 'submitTask' | 'retryTask' | 'cancelTask' | 'formatTask')
           ? { ...target, op, format: output.value?.format === '检查表' ? '分项清单' : '检查表' }
           : { ...target, op },
   })
+  confirmingRevision.value = undefined
   if (!ok) {
     error.value = s.notice
     return
@@ -292,7 +292,7 @@ async function act(op: 'submitTask' | 'retryTask' | 'cancelTask' | 'formatTask')
       v-if="confirmingRevision !== undefined"
       title="确认任务输入"
       accept="确认提交"
-      @close="confirmingRevision = undefined"
+      @close="!s.busy && (confirmingRevision = undefined)"
       @confirm="act('submitTask')"
       ><div class="stack">
         <p v-if="conflict && task">将在输入 r{{ task.inputs.length }} 后新增一版，保留此前记录。</p>

@@ -134,6 +134,10 @@ test('B24 已发布应用按次数和标识排序，三类入口、旧链接、�
   await apps.filter({ hasText: '材料核对' }).click()
   await expect(p).toHaveURL(/demo\/apps\/T\/use$/)
   await start(p)
+  // Reload once the submission is durable, without waiting for the generated result.
+  await expect(
+    p.locator('.aw-content summary').filter({ hasText: '确认过的输入 · 1 版' }),
+  ).toBeVisible()
   await p.reload()
   await expect(p.locator('.ag-table')).toContainText('费用凭证', { timeout: 12000 })
   await p.goto('/workbench')
