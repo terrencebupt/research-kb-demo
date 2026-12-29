@@ -2,6 +2,10 @@
 
 [直接在线体验](https://terrencebupt.github.io/research-kb-demo/) · [项目首页](../README.md) · [系统架构](../docs/research/architecture.md) · [四分钟讲解与 PDF 来源](../docs/research/p7-demo.md)
 
+## 在线问答
+
+在[完整平台](https://terrencebupt.github.io/research-kb-demo/)输入“穿心莲提取物能显著降低肺炎发生率吗？”。点击「对比两版」后查看 E2 的预印本原文，再切到 E1 查看正式版。关闭出处栏，点击「评测回答」，选「跨版错引」。登记并复测后，可在「Bad Case 跟踪」看到处理前后的结果。[全流程说明](../README.md#三分钟演示)
+
 ## 方式一 · 下载单个文件
 
 打开 [paper-demo.html](paper-demo.html) 文件页，在 GitHub 点击下载原始文件的按钮，保存到本地后用 Chrome 或 Edge 打开。如果已经拿到附件，直接用浏览器打开即可。页面不需要安装依赖、上传材料、配置密钥或启动本地服务。
