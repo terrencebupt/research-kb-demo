@@ -1,5 +1,5 @@
 import { presetAgentId, presetId } from './paperSources'
-import presetData from './researchPreset.json'
+import presetData from './researchPreset.json' with { type: 'json' }
 import { access } from './agents'
 import { stale } from './advanced'
 import type { Meta, Role } from './model'

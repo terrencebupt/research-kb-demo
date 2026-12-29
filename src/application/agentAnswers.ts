@@ -1,5 +1,5 @@
 import { presetId } from '../domain/paperSources'
-import presetData from '../domain/researchPreset.json'
+import presetData from '../domain/researchPreset.json' with { type: 'json' }
 import { canReadAnswer, unavailableAnswer } from '../domain/citations'
 import {
   access,

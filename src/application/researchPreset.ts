@@ -1,4 +1,4 @@
-import raw from '../domain/researchPreset.json'
+import raw from '../domain/researchPreset.json' with { type: 'json' }
 import { deriveFindings } from './paperConflicts'
 import { paperWorks, planPaper, type Shelf, type Question } from '../domain/paperQA'
 import type { Anchor } from '../domain/paper'
