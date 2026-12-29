@@ -14,7 +14,7 @@ import { stale } from '../domain/advanced'
 import { published, travelPages } from '../domain/documents'
 import { available, effective, itemLevel, itemPath, libraryLevel } from '../domain/knowledge'
 import type { Meta, Role } from '../domain/model'
-import type { WriteTable } from '../infra/database'
+import type { ReadTable, WriteTable } from '../infra/database'
 import { contentFor } from './documents'
 
 import { usable, permittedLink, sourceLevel, choices, archiveSentence } from './agentSources'
@@ -144,9 +144,9 @@ export function agentView(m: Meta, r: Role) {
 export type AgentView = ReturnType<typeof agentView>[number]
 const normalize = (s: string) => s.replace(/[\s?？。！!,，、]/g, '').toLowerCase()
 const noMatch = '在当前可用资料中未找到依据。请补充问题或核对资料范围。'
-async function answer(
+export async function answer(
   m: Meta,
-  table: WriteTable,
+  table: WriteTable | ReadTable,
   a: Agent,
   t: Turn,
   c: Config,

@@ -214,6 +214,13 @@ export const routes: RouteRecordRaw[] = [
     () => import('../features/agent/Editor.vue'),
   ),
   route(
+    '/agent/evaluations',
+    '评测工作区',
+    '/agent',
+    'main',
+    () => import('../features/evaluations/Workspace.vue'),
+  ),
+  route(
     '/agent/:appId/chat',
     '应用首页',
     '/agent',

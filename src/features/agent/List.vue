@@ -124,6 +124,13 @@ async function create(kind: Kind) {
           ><Plus :size="16" />
         </button>
       </div>
+      <RouterLink
+        v-if="['a', 'b', 'editor'].includes(s.role)"
+        class="text-action"
+        style="justify-self: start"
+        to="/agent/evaluations"
+        >评测工作区</RouterLink
+      >
       <div class="fields ag-tools">
         <button
           v-for="(v, i) in ['全部应用', '我创建的']"

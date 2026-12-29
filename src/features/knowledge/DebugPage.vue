@@ -236,6 +236,12 @@ const results = computed(() =>
       >
         {{ label }}
       </button>
+      <RouterLink
+        v-if="library.level >= 5"
+        class="text-action"
+        :to="{ path: '/agent/evaluations', query: { library: library.id, mode: 'debug' } }"
+        >批量评测</RouterLink
+      >
     </header>
     <PaperChat v-if="tab === '科研问答' && library.research" :library="library" />
     <div v-else class="work">

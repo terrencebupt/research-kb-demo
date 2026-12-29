@@ -328,6 +328,12 @@ async function download() {
           {{ library?.name || presetName }} · 按研究、稿别、指标与原文位置核验每个观点
         </p>
       </div>
+      <RouterLink
+        v-if="!active"
+        class="action"
+        :to="{ path: '/agent/evaluations', query: { library: library?.id || presetId } }"
+        >通用评测</RouterLink
+      >
       <button class="action push" @click="chat" :disabled="!!active">
         {{ embedded ? '返回科研助手' : '对话工作区' }}
       </button>
