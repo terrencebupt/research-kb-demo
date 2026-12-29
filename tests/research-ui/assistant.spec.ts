@@ -174,3 +174,23 @@ test('同题比较、真实标注争议和历史错题独立显示', async ({ pa
   await button('复盘历史 8 题').click()
   await expect(page.getByText(/发表稿”未召回/)).toBeVisible()
 })
+
+test('手动选模型后遇到 503 明示降级，保留可评测的本地证据', async ({ page }) => {
+  let calls = 0
+  await page.route('**/api/paper-model', (r) => {
+    calls++
+    return r.fulfill({ status: 503 })
+  })
+  await page.goto('/knowledge/assistant')
+  await page.getByLabel('核验方式').selectOption({ label: 'DeepSeek 核验' })
+  await page.getByRole('button', { name: /穿心莲提取物能显著/ }).click()
+  const turn = page.getByRole('article').last()
+  await expect(turn).toContainText('本地降级')
+  await expect(turn).toContainText('0.112')
+  await expect(turn).toContainText('0.039')
+  await turn.getByText('核验过程').click()
+  await expect(turn).toContainText('服务端未配置模型')
+  await turn.getByRole('button', { name: '评测回答' }).click()
+  await expect(page.getByText('原文匹配 3/3')).toBeVisible()
+  expect(calls).toBe(1)
+})

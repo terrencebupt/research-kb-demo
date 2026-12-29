@@ -52,9 +52,13 @@ function submit() {
   confirm.value = true
 }
 async function save() {
-  confirm.value = false
-  if (await act({ op: 'operator', operator: form.value })) load(form.value.kind)
-  else error.value = s.notice
+  if (s.busy) return
+  try {
+    if (await act({ op: 'operator', operator: form.value })) load(form.value.kind)
+    else error.value = s.notice
+  } finally {
+    confirm.value = false
+  }
 }
 </script>
 <template>
@@ -159,7 +163,7 @@ async function save() {
         v-if="confirm"
         title="保存算子配置"
         accept="确认保存"
-        @close="confirm = false"
+        @close="!s.busy && (confirm = false)"
         @confirm="save"
         >影响 {{ count }} 个流程。停用或撤权将阻止后续调试和发布，历史版本会保留原配置。</ConfirmBox
       >
