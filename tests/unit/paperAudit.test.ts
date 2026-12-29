@@ -99,3 +99,21 @@ it('历史八题逐一对应已归档的复盘记录', async () => {
   expect(historyNotes).toHaveLength(8)
   expect(historyNotes.every((x) => x.cause && x.fix && x.outcome === '通过')).toBe(true)
 })
+it('P12.1 仅复核确有预印本四药组原文的可选指标，不覆盖原得分或其他故障', async () => {
+  const { supplement } = await import('../../src/domain/supplement')
+  const a = publicTrial(s, 'A01')
+  expect(supplement(s, a)).toMatchObject({ correct: 4, cited: 4 })
+  expect(a.pass).toBe(false)
+  for (const edit of ['page', 'value', 'missing', 'duplicate', 'binding', 'status']) {
+    const r = structuredClone(a),
+      fs = r.answer!.facts
+    const v = fs.find((f) => f.metric === 'aRR')!
+    if (edit === 'page') v.source.page++
+    if (edit === 'value') v.value = [0.63, 0.33, 1.18]
+    if (edit === 'missing') fs.shift()
+    if (edit === 'duplicate') fs.push(v)
+    if (edit === 'binding') v.source = fs[0].source
+    if (edit === 'status') v.significant = true
+    expect(supplement(s, r), edit).toBeUndefined()
+  }
+})

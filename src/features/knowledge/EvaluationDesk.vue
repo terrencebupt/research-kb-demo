@@ -29,6 +29,7 @@ import { useSession } from '../../application/session'
 import { askPaper } from '../../application/service'
 import { askPreset } from '../../application/researchPreset'
 import type { Shelf } from '../../domain/paperQA'
+import { supplement } from '../../domain/supplement'
 import OriginalEvidence from './OriginalEvidence.vue'
 import { expected, bench } from '../../domain/paperBench'
 const props = defineProps<{ shelf: Shelf; library?: string; initial?: Sample }>()
@@ -58,6 +59,9 @@ const current = computed(
   () =>
     selected.value?.before ??
     (sample.value ? diagnose(props.shelf, sample.value, fault.value) : undefined),
+)
+const extra = computed(() =>
+  sample.value?.row ? supplement(props.shelf, sample.value.row) : undefined,
 )
 const trial = computed(() => bench.find((c) => c.id === sample.value?.row?.id))
 const focused = computed(() => answer.value?.facts.find((f) => f.id === evidence.value))
@@ -251,6 +255,10 @@ onMounted(() =>
           检查稿别、指标、原文行、页码与撤回依据。自由问题没有标准答案，不能据此判断回答完整性。
         </p>
       </div>
+      <p v-if="extra" class="quote">
+        补标复核 {{ extra.revision }} · {{ extra.claim }} 是四药组可选 aRR，补标引用
+        {{ extra.correct }}/{{ extra.cited }}。原评分和处理记录不变。
+      </p>
       <div v-if="sample.row" class="criteria">
         <b
           >必需观点 {{ sample.row.covered }}/{{ sample.row.required }}　严格引用

@@ -13,6 +13,7 @@ import {
   editionId,
 } from '../../domain/paperBench'
 import { historyNotes } from '../../domain/paperHistory'
+import { supplement } from '../../domain/supplement'
 import archived from '../../../docs/research/p6-results.json'
 import PaperAnswer from './PaperAnswer.vue'
 import { usePapers } from './usePapers'
@@ -116,6 +117,9 @@ function demoBatch(ids: string[]): Batch {
     rows: ids.map((id) => publicTrial(props.preset!, id)),
   }
 }
+const adjudicated = computed(() =>
+  shelf.value ? rows.value.filter((r) => supplement(shelf.value!, r)).map((r) => r.id) : [],
+)
 const stats = computed(() => totals(rows.value))
 const ids = computed(() =>
   bench
@@ -279,6 +283,7 @@ async function download() {
       revision: b.revision,
       sources: b.sources.map(({ hash, v, kind }) => ({ hash, v, kind })),
       totals: totals(b.rows),
+      postHoc: { revision: 'P12.1', verifiedOptional: adjudicated.value },
       rows: b.rows.map(({ answer, ...r }) => ({
         ...r,
         model: answer?.model,
@@ -429,6 +434,14 @@ async function download() {
         >
           <span>{{ key }}</span><b>{{ val }}</b>
         </div>
+      </div>
+      <div v-if="adjudicated.length" class="delta">
+        <b>事后补标 P12.1</b> · {{ adjudicated.join('、') }} 的可选 aRR 已按原文另核。补标口径通过
+        {{ stats.passed + adjudicated.length }}/{{ stats.n }}，引用
+        {{ stats.correct + adjudicated.length }}/{{
+          stats.cited
+        }}。上方保留冻结评分，补标不计作模型提升。
+        <button class="text-action" @click="showResult(adjudicated[0])">查看依据</button>
       </div>
       <p v-if="run && stats.n" class="caption">
         差异类型判对 {{ ratio(stats.detected, stats.positive) }} · 无变化误报
@@ -620,6 +633,10 @@ async function download() {
               单题评测 · {{ remote ? 'DeepSeek' : '本地' }}
             </button>
             <template v-if="selected">
+              <p v-if="adjudicated.includes(selected.id)" class="delta">
+                补标复核通过 · 预印本第 21 页，四药组 aRR 0.62（95% CI 0.33 至
+                1.18）。点击「诊断与跟踪」核验原件。
+              </p>
               <p v-if="!selected.pass" class="warn">
                 {{ selected.issues.join(' · ') }} {{ selected.message }}
               </p>

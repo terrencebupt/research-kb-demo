@@ -9,7 +9,8 @@ export default defineConfig({
   reporter: [['list'], ['json', { outputFile: 'artifacts/dev02/playwright.json' }]],
   use: {
     baseURL: previewOrigin,
-    channel: process.env.PW_CHANNEL || 'chrome',
+    channel:
+      process.env.PW_CHANNEL === 'headless-shell' ? undefined : process.env.PW_CHANNEL || 'chrome',
     headless: true,
     viewport: { width: 1440, height: 900 },
     serviceWorkers: 'block',
