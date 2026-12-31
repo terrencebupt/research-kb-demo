@@ -19,7 +19,7 @@ for (const [width, height] of sizes) {
       const dir = 'artifacts/dev21/' + width + 'x' + height
       await mkdir(dir, { recursive: true })
       await p.setViewportSize({ width, height })
-      await p.clock.setFixedTime(new Date('2026-12-15T12:00:00+08:00'))
+      await p.clock.install({ time: new Date('2026-12-15T12:00:00+08:00') })
       const measurements: { state: string; target: Box; actual: Box; delta: number }[] = []
       const snapshots: string[] = []
       const scrolls: Record<string, number> = {}

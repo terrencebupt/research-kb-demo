@@ -117,7 +117,9 @@ const jobs = computed(() => {
   return result
 })
 const tab = ref(
-    jobs.value.some((j) => j.tab === 0)
+    jobs.value.some(
+      (j) => j.tab === 0 && !j.rows?.some((r) => r.l.id === s.data?.installation?.library),
+    )
       ? 0
       : jobs.value.some((j) => j.tab === 2)
         ? 2

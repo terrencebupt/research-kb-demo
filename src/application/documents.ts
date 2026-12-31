@@ -654,6 +654,13 @@ export async function processDue(m: Meta, t: WriteTable, now: number) {
         }
       }
       if (v.stage === '处理完成') {
+        const job = m.paperInstall
+        if (
+          !i.published &&
+          job?.library === l.id &&
+          Object.values(job.slots).some((slot) => slot.item === i.id)
+        )
+          job.additions = (job.additions ?? 0) + 1
         i.published = v.n
         i.body = v.summary
         i.start = v.start

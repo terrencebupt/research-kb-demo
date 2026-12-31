@@ -1,226 +1,208 @@
-import { execFileSync } from 'node:child_process'
-import { readFile, mkdir, readdir } from 'node:fs/promises'
-import { resolve, sep } from 'node:path'
 import { chromium, expect as check } from '@playwright/test'
-
-const expect = check.configure({ timeout: 15000 })
-const oldEntry = '/research-kb-demo/assets/index-F7rKb8Fc.js'
-const root = 'https://terrencebupt.github.io/research-kb-demo/'
-const question = '穿心莲提取物能显著降低肺炎发生率吗？'
+import { readFile, readdir } from 'node:fs/promises'
+import { resolve, sep } from 'node:path'
+import { setTimeout as sleep } from 'node:timers/promises'
+const expect = check.configure({ timeout: 20000 })
+export const root = 'https://terrencebupt.github.io/research-kb-demo/'
 const dir = resolve('dist-pages')
-const mode = JSON.parse(await readFile('qa/target.json', 'utf8'))
-export async function verify() {
-  await mkdir('artifacts/online', { recursive: true })
-  for (const [bin, args] of [
-    ['npm', ['run', 'build:pages']],
-    ['node', ['scripts/stage-pages.mjs']],
-    ['node', ['scripts/verify-pages.mjs']],
-  ])
-    execFileSync(bin, args, { stdio: 'inherit' })
-  const release = JSON.parse(await readFile('dist-pages/release.json', 'utf8'))
-  if (mode.expected) expect(release.content).toEqual(mode.expected)
-  const browser = await chromium.launch()
+const question = '正式版说穿心莲组肺炎发生率显著更低吗？'
+const ready = (page) =>
+  expect(page.getByText(/已发布 6\s*\/\s*6 份/).first()).toBeVisible({ timeout: 35000 })
+const route = async (r) => {
+  const file = resolve(
+    dir,
+    decodeURIComponent(new URL(r.request().url()).pathname.slice(new URL(root).pathname.length)) ||
+      'index.html',
+  )
+  if (!file.startsWith(dir + sep)) return r.abort()
+  return r.fulfill({ path: file })
+}
+async function state(page) {
+  return page.evaluate(async () => {
+    const read = (q) =>
+      new Promise((ok, no) => {
+        q.onsuccess = () => ok(q.result)
+        q.onerror = () => no(q.error)
+      })
+    const db = await read(indexedDB.open('research-kb-demo-pages-v1'))
+    const m = await read(db.transaction('meta').objectStore('meta').get('active'))
+    db.close()
+    return {
+      epoch: m.epoch,
+      libraries: m.knowledge.libraries.map((l) => [
+        l.id,
+        l.owner,
+        l.state,
+        l.grants,
+        l.items.map((i) => [i.id, i.grants, i.published]),
+      ]),
+      turns: m.agents.flatMap((a) =>
+        a.turns.map((t) => [a.id, t.id, t.answerId, t.answer, t.feedback?.id]),
+      ),
+      job: m.paperInstall,
+    }
+  })
+}
+async function ordinary(p) {
+  await p.goto(root + '#/agent/G/chat')
+  const f = p.getByLabel('提问', { exact: true })
+  await f.fill('本次归档要交什么？')
+  await f.press('Enter')
+  await expect(p.locator('.ag-turn').last()).toContainText('请备齐行程与费用两类证明')
+}
+async function checkUpgrade(browser) {
+  const p = await browser.newPage({ serviceWorkers: 'block' })
+  await ordinary(p)
+  const old = await state(p)
+  expect(old.turns.length).toBeGreaterThan(0)
+  await p.goto('about:blank')
+  await p.route(root + '**', route)
+  await p.goto(root)
+  await ready(p)
+  await p.getByRole('link', { name: '前往问答', exact: true }).click()
+  const box = p.getByLabel('科研问题', { exact: true })
+  await box.fill(question)
+  await box.press('Enter')
+  await expect(p.locator('.ag-turn')).toContainText('0.112')
+  const after = await state(p)
+  expect(after.epoch).toBe(old.epoch)
+  expect(after.libraries).toEqual(expect.arrayContaining(old.libraries))
+  expect(after.turns).toEqual(expect.arrayContaining(old.turns))
+  expect(after.turns.length).toBe(old.turns.length + 1)
+  await p.goto('about:blank')
+  await p.unroute(root + '**', route)
+  await ordinary(p)
+  const restored = await state(p)
+  expect(restored.libraries).toEqual(after.libraries)
+  expect(restored.turns).toEqual(expect.arrayContaining(after.turns))
+  expect(restored.job).toEqual(after.job)
+  await p.goto('about:blank')
+  await p.route(root + '**', route)
+  await p.goto(root)
+  await ready(p)
+  expect(await state(p)).toEqual(restored)
+  console.log('PASS upgrade, P23 rollback with ordinary write, and second upgrade')
+  await p.close()
+}
+async function tour(browser, release, live, width) {
   const page = await browser.newPage({
-    viewport: { width: 1440, height: 900 },
+    viewport: { width, height: 900 },
     locale: 'zh-CN',
     serviceWorkers: 'block',
   })
   const errors = []
   page.on('pageerror', (e) => errors.push(e.message))
   page.on('response', (r) => {
-    if (r.status() >= 400) errors.push(r.status() + ' ' + r.url())
+    if (r.status() >= 400) errors.push(r.url())
   })
-  page.on('request', (r) => {
-    if (r.url().includes('/api/') || (/^https?:/.test(r.url()) && !r.url().startsWith(root)))
-      errors.push(r.url())
+  await page.route('**/*', (r) => {
+    const url = r.request().url()
+    if (!/^https?:/.test(url)) return r.continue()
+    if (!url.startsWith(root) || url.includes('/api/')) {
+      errors.push(url)
+      return r.abort()
+    }
+    return live ? r.continue() : route(r)
   })
-  const box = page.getByRole('textbox', { name: '科研问题' })
-  const entry = page.locator('script[type=module]').first()
-  const turn = page.locator('.ag-turn')
+  await page.goto(root)
+  await expect(page).toHaveURL(/#\/home$/)
+  await expect(page.locator('script[type=module]').first()).toHaveAttribute(
+    'src',
+    '/research-kb-demo/' + release.entry,
+  )
+  await ready(page)
+  const link = (name) => page.getByRole('link', { name, exact: true }).click()
   const button = (name) => page.getByRole('button', { name, exact: true })
-  async function open(path = '') {
-    await page.goto('about:blank')
-    await page.goto(root + path)
-    await expect(box).toBeVisible()
-  }
-  async function ask() {
-    await box.fill(question)
-    await box.press('Enter')
-  }
-  async function candidate(route) {
-    const file =
-      decodeURIComponent(route.request().url().slice(root.length).split('?')[0]) || 'index.html'
-    const path = resolve(dir, file)
-    if (!path.startsWith(dir + sep)) return route.abort()
-    return route.fulfill({ path })
-  }
-  async function snapshot() {
-    return page.evaluate(async () => {
-      const db = await new Promise((resolve, reject) => {
-        const q = indexedDB.open('research-kb-demo-pages-v1')
-        q.onsuccess = () => resolve(q.result)
-        q.onerror = () => reject(q.error)
-      })
-      const object = db.transaction('meta').objectStore('meta')
-      const read = (req) =>
-        new Promise((resolve, reject) => {
-          req.onsuccess = () => resolve(req.result)
-          req.onerror = () => reject(req.error)
-        })
-      const [m, keys] = await Promise.all([read(object.get('active')), read(object.getAllKeys())])
-      const legacy = Object.keys(sessionStorage)
-        .filter((k) => k.startsWith('ais.paper.dialog.v1:'))
-        .map((k) => sessionStorage.getItem(k))
-      db.close()
-      return {
-        epoch: m.epoch,
-        session: m.sessions.a.revision,
-        access: m.knowledge.accessRevision,
-        libraries: m.knowledge.libraries.map((l) => [
-          l.id,
-          l.revision,
-          l.state,
-          l.owner,
-          l.grants,
-          l.external,
-          l.scope,
-          l.items.map((i) => [i.id, i.grants]),
-        ]),
-        legacy,
-        ordinary: (m.agents || [])
-          .filter((a) => a.id === 'G')
-          .flatMap((a) => a.turns.map((t) => [t.id, t.answerId, t.version, t.thread, t.answer])),
-        turns: (m.agents || [])
-          .filter((a) => a.id === 'research-papers')
-          .flatMap((a) =>
-            a.turns.map((t) => [t.id, t.answerId, t.version, t.thread, t.answer, t.feedback?.id]),
-          ),
-        tasks: keys.filter(
-          (k) => Array.isArray(k) && k[1] === 'evaluations' && String(k[3]).startsWith('run/'),
-        ),
-      }
-    })
-  }
-  try {
-    if (!mode.expected) {
-      await open()
-      await expect(entry).toHaveAttribute('src', oldEntry)
-      await ask()
-      await expect(page.getByRole('article').last()).toContainText('0.112')
-      // Materialize the platform's first-write sample libraries in the old version.
-      const pristine = await snapshot()
-      await page.goto(root + '#/agent/G/chat')
-      const ordinary = page.getByLabel('提问', { exact: true })
-      await ordinary.fill('本次归档要交什么？')
-      await ordinary.press('Enter')
-      await expect(page.locator('.ag-cite')).toContainText('第 12 页')
-      const before = await snapshot()
-      expect(before.ordinary).toHaveLength(1)
-      // P15 also initializes the monthly sample table on first write.
-      const table = pristine.libraries.find((x) => x[0] === 'S')[7]
-      expect(table).toEqual([])
-      table.push(['T1', {}])
-      expect(before.libraries.slice(0, pristine.libraries.length)).toEqual(pristine.libraries)
-      expect(before.libraries.slice(pristine.libraries.length).map((x) => x[0])).toEqual([
-        'finance',
-        'office',
-      ])
-      expect(before.legacy).toHaveLength(1)
-      expect(before.legacy[0]).toContain(question)
-      expect(before.turns).toHaveLength(0)
-      await page.route(root + '**', candidate)
-      await open('#/knowledge/assistant')
-      await expect(page.locator('.legacy')).toContainText('旧版对话 · 仅存问题')
-      await expect(page.locator('.legacy')).toContainText(question)
-      await expect(turn).toHaveCount(0)
-      expect(await snapshot()).toEqual(before)
-      console.log('P23 old public entry, question-only migration and access snapshot verified')
-    } else {
-      const info = await page.request.get(root + 'release.json?check=' + mode.expected)
-      expect(info.status()).toBe(200)
-      expect(await info.json()).toEqual(release)
-      const originals = (await readdir(dir + '/paper-originals')).map((f) => 'paper-originals/' + f)
-      expect(originals).toHaveLength(6)
-      for (const file of [
-        'index.html',
-        release.entry,
-        'legacy.html',
-        'pdf-credits.html',
-        ...originals,
-      ]) {
-        const res = await page.request.get(root + file + '?check=' + mode.expected)
-        expect(res.status()).toBe(200)
-        expect((await res.body()).equals(await readFile(dir + '/' + file)), file).toBe(true)
-      }
-      console.log(
-        'P23 verified live entry, JavaScript, legacy page, credits and six PDFs byte for byte',
-      )
-      await open()
-    }
-    await expect(entry).toHaveAttribute('src', '/research-kb-demo/' + release.entry)
-    await expect(box).toBeVisible()
-    await expect(page.getByLabel('核验方式')).toHaveCount(0)
-    await ask()
-    await expect(turn).toHaveCount(1)
-    for (const value of ['0.039', '0.112']) await expect(turn).toContainText(value)
-    await button('E2').press('Enter')
+  const fit = async () =>
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
+      width + 1,
+    )
+  await fit()
+  await link('前往问答')
+  const input = page.getByLabel('科研问题', { exact: true })
+  await input.fill(question)
+  await input.press('Enter')
+  await button('停止核验').click()
+  await expect(input).toHaveValue(question)
+  await expect(page.locator('.ag-turn[data-answer]')).toHaveCount(0)
+  const start = Date.now()
+  await input.press('Enter')
+  await expect(button('停止核验')).toBeVisible()
+  const row = page.locator('.ag-turn[data-answer]')
+  await expect(row).toContainText('0.112')
+  expect(Date.now() - start).toBeGreaterThanOrEqual(490)
+  await expect(row).toContainText('0.039')
+  await expect(row).toContainText('撤回')
+  await fit()
+  const id = await row.getAttribute('data-answer')
+  for (const [i, n] of [3, 12, 1].entries()) {
+    const c = row.locator('.sources button').nth(i)
+    await expect(c).toContainText('第 ' + n + ' 页')
+    await c.press('Enter')
     const panel = page.getByRole('complementary', { name: '出处核验' })
-    await expect(panel).toContainText('已高亮引文所在行 · 第 12 页')
-    await expect(panel.locator('canvas')).toBeVisible()
-    await button('关闭出处').click()
-    await button('点赞').click()
-    await expect(turn).toContainText('已赞')
-    await page.screenshot({ path: 'artifacts/online/candidate.png' })
-    await page.goto(root + '#/agent/evaluations')
-    await button('填入差旅示例').click()
-    await button('发布题集').click()
-    await button('开始评测').click()
-    await page.getByRole('link', { name: '查看评测报告' }).click()
-    await expect(page.locator('.entry')).toHaveCount(3)
-    const after = await snapshot()
-    expect(after.tasks).toHaveLength(1)
-    expect(after.turns).toHaveLength(1)
-    if (!mode.expected) {
-      await page.unroute(root + '**', candidate)
-      await page.goto('about:blank')
-      await page.goto(root + '#/home')
-      await expect(page.locator('main')).toBeVisible()
-      await expect(entry).toHaveAttribute('src', oldEntry)
-      expect(await snapshot()).toEqual(after)
-      await page.route(root + '**', candidate)
+    await expect(panel).toContainText('已高亮引文所在行')
+    await button('关闭出处').press('Enter')
+    await expect(c).toBeFocused()
+  }
+  await page.screenshot({ path: 'artifacts/online/chat-' + width + '.png' })
+  await page.goto(root + '#/knowledge/assistant')
+  await expect(row).toHaveAttribute('data-answer', id)
+  await link('评测中心')
+  await button('创建任务').click()
+  await button('指定题目').click()
+  await page.getByLabel('选择题号').fill('B01')
+  await page.getByRole('checkbox', { name: /B01/ }).check()
+  await button('开始评测').click()
+  await link('查看评测报告')
+  await page.locator('.entry[data-id="B01"]').click()
+  await expect(page.locator('.snapshot .claim')).toHaveCount(3)
+  await page.reload()
+  await expect(page.locator('.snapshot')).toHaveAttribute('data-case', 'B01')
+  await fit()
+  await page.screenshot({ path: 'artifacts/online/report-' + width + '.png' })
+  await page.goto(root + '#/knowledge/assistant?view=evaluation')
+  await expect(page).toHaveURL(/#\/operation\/evaluations/)
+  await expect(page.getByText('69/70', { exact: true })).toBeVisible()
+  await ordinary(page)
+  expect(errors).toEqual([])
+  console.log(
+    'PASS',
+    width,
+    'home, stop, focus, 3 original highlights, B01 report, old routes, ordinary assistant, zero model requests',
+  )
+  await page.close()
+}
+export async function verify(release, target) {
+  const live = !!target.expected
+  if (live) expect(release.content).toBe(target.expected)
+  for (let i = 0; i < 24; i++) {
+    const remote = await fetch(root + 'release.json?check=' + Date.now())
+      .then((r) => r.json())
+      .catch(() => null)
+    if (remote?.content === (target.expected || target.previous)) break
+    if (!live || i === 23) throw Error('Unexpected public release version')
+    await sleep(6000)
+  }
+  if (live) {
+    for (const file of [
+      'index.html',
+      release.entry,
+      'legacy.html',
+      'pdf-credits.html',
+      ...(await readdir(dir + '/paper-originals')).map((f) => 'paper-originals/' + f),
+    ]) {
+      const res = await fetch(root + file + '?check=' + release.content)
+      expect(res.status).toBe(200)
+      expect(
+        Buffer.from(await res.arrayBuffer()).equals(await readFile(resolve(dir, file))),
+        file,
+      ).toBe(true)
     }
-    await open('#/demo/apps/research-papers/use')
-    await expect(turn).toContainText('已赞')
-    await page.reload()
-    await expect(turn).toHaveCount(1)
-    expect(await snapshot()).toEqual(after)
-    console.log(
-      'P23',
-      mode.expected ? 'public release' : 'rollback and re-upgrade',
-      'one unchanged answer, feedback, task and permission snapshot',
-    )
-    await page.goto(root + '#/knowledge/assistant?view=evaluation')
-    await expect(page.getByText('69/70', { exact: true })).toBeVisible()
-    await button('查看评测报告').click()
-    await expect(page.locator('.entry')).toHaveCount(70)
-    await page.locator('.entry[data-id="A01"]').click()
-    await page.getByRole('link', { name: '跟踪问题' }).click()
-    await button('登记问题').click()
-    await expect(page.getByLabel('变更类型')).toHaveValue('标注争议')
-    await page.setViewportSize({ width: 390, height: 844 })
-    await expect(page.getByRole('heading', { name: '问题跟踪' })).toBeVisible()
-    await page.screenshot({ path: 'artifacts/online/issues.png' })
-    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(391)
-    expect(errors).toEqual([])
-    console.log(
-      'P23 Pages verified',
-      JSON.stringify(release),
-      'no model calls, external requests or page errors',
-    )
-  } catch (e) {
-    console.error(errors)
-    await page.screenshot({ path: 'artifacts/online/failed.png' })
-    throw e
+  }
+  const browser = await chromium.launch()
+  try {
+    if (!live) await checkUpgrade(browser)
+    for (const w of [1440, 390]) await tour(browser, release, live, w)
   } finally {
     await browser.close()
   }

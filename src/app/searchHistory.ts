@@ -3,7 +3,7 @@ import { watch, provide, inject, onScopeDispose, ref, type InjectionKey } from '
 import { useRouter } from 'vue-router'
 import { roles } from '../domain/model'
 import { useSession } from '../application/session'
-import { readCatalog, StaleSessionError } from '../application/service'
+import { readCatalog, StaleSessionError, type Snapshot } from '../application/service'
 import { remember } from '../domain/search'
 import { docPath } from './navigation'
 import { openChannel, sendSignal } from '../infra/channel'
@@ -19,6 +19,13 @@ export function useSearchHistory() {
 }
 
 // 会话代次或授权修订变化时，外框重建，旧页的词和待确认记录随之释放。
+export function searchScope(s?: Snapshot | null) {
+  // A new public PDF cannot revoke an existing result. All authorisation
+  // changes still discard the query, and readCatalog checks the full revision.
+  return s
+    ? [s.boundary, s.knowledge.accessRevision - (s.installation?.additions ?? 0)].join(':')
+    : ''
+}
 function createHistory() {
   const session = useSession(),
     router = useRouter()
@@ -54,9 +61,11 @@ function createHistory() {
       }
     }
   watch(
-    () => session.data?.knowledge.accessRevision + '-' + session.data?.boundary,
-    () => {
-      if (session.data) snapshot = session.data
+    () => session.data,
+    (data) => {
+      const prev = searchScope(snapshot)
+      if (data) snapshot = data
+      if (prev === searchScope(data)) return
       positions.clear()
       pending = undefined
       recent.value = []

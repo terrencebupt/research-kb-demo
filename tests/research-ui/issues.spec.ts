@@ -12,7 +12,8 @@ async function approve(page: Page, action: string) {
   await page.getByLabel('操作理由').fill('已核对原记录')
   await expect(page.getByRole('button', { name: action, exact: true })).toBeEnabled()
   await click(page, action)
-  if (action === '关联变更') await expect(page.locator('.issues section')).toContainText('变更 · ')
+  if (action === '关联变更')
+    await expect(page.locator('.issues section[aria-busy]')).toContainText('变更 · ')
 }
 test('P22 正式点踩从会话登记，跳回反馈，重复进入定位同一单，复核后才入集', async ({ page }) => {
   await page.goto('/agent/evaluations')
@@ -38,7 +39,7 @@ test('P22 正式点踩从会话登记，跳回反馈，重复进入定位同一�
   await click(page, '保存脱敏草稿')
   await page.getByLabel('脱敏复核意见').fill('已核对无个人信息')
   await click(page, '确认已脱敏并入集')
-  await expect(page.locator('.issues section')).toContainText('已复核入集')
+  await expect(page.locator('.issues section[aria-busy]')).toContainText('已复核入集')
 })
 test('P22 单次执行超时，原题重试后仅登记模拟恢复', async ({ page }) => {
   await page.goto('/agent/G/chat')
@@ -51,7 +52,7 @@ test('P22 单次执行超时，原题重试后仅登记模拟恢复', async ({ p
   await expect(page.locator('.ag-turn')).toContainText('行程单')
   await expect(page.locator('.ag-turn')).not.toContainText('本次回答未完成')
   await follow(page, '跟踪第 1 次失败')
-  await expect(page.locator('.issues section')).toContainText('已找到未注入的成功记录')
+  await expect(page.locator('.issues section[aria-busy]')).toContainText('已找到未注入的成功记录')
   await approve(page, '关联变更')
   await approve(page, '人工确认关闭')
   await expect(page.locator('.issues aside')).toContainText('模拟恢复')
@@ -68,7 +69,7 @@ test('P22 科研错题 A01 补标与重开保留首轮及审批记录', async ({
   await page.reload()
   await approve(page, '重开问题')
   await expect(page.locator('.issues aside')).toContainText('待处理')
-  await expect(page.locator('.issues section')).toContainText('关闭 · 重新标注')
+  await expect(page.locator('.issues section[aria-busy]')).toContainText('关闭 · 重新标注')
   await follow(page, '查看原记录 ↗')
   await expect(page.locator('.snapshot[data-case="A01"]')).toBeVisible()
 })

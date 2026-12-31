@@ -132,6 +132,7 @@ const date = (time: number) => new Date(time).toLocaleString('zh-CN', { hour12: 
       >
       <label
         >题号<select
+          aria-label="题号"
           class="field"
           :value="q.case || ''"
           @change="filter(String(q.library), changed($event))"

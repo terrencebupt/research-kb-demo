@@ -198,7 +198,7 @@ test('手动选模型后遇到 503 明示降级，保留可评测的本地证据
   await expect(turn).toContainText('本地降级')
   await expect(turn).toContainText('0.112')
   await expect(turn).toContainText('0.039')
-  await turn.getByText('核验过程').click()
+  await turn.getByText('核验过程', { exact: true }).click()
   await expect(turn).toContainText('服务端未配置模型')
   await turn.getByRole('button', { name: '评测回答' }).click()
   await expect(page.getByText('原文匹配 3/3')).toBeVisible()

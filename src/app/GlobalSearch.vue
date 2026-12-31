@@ -8,7 +8,7 @@ import { searchArticles } from '../application/articles'
 import { searchInput } from '../domain/search'
 import type { ArticleSummary } from '../domain/model'
 import { docPath } from './navigation'
-import { useSearchHistory, type SearchPosition } from './searchHistory'
+import { useSearchHistory, searchScope, type SearchPosition } from './searchHistory'
 import SurfaceLayer from '../ui/SurfaceLayer.vue'
 const session = useSession(),
   route = useRoute(),
@@ -42,13 +42,20 @@ function close() {
   show.value = false
   field.value = searchInput('')
 }
-watch([() => route.fullPath, () => session.data?.boundary], close)
+watch([() => route.fullPath, () => searchScope(session.data)], close)
 // Background imports invalidate old hits, while the user's query stays active.
 watch(
   () => session.data?.knowledge.accessRevision,
   () => {
-    if (!show.value || composing) invalidate()
-    else change(term.value, 0)
+    if (!show.value || composing) return invalidate()
+    const item = matches.value[active.value]
+    change(
+      term.value,
+      0,
+      item
+        ? { term: term.value, path: docPath(item), scroll: list.value?.scrollTop ?? 0 }
+        : undefined,
+    )
   },
   { flush: 'sync' },
 )

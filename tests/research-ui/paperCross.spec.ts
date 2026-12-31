@@ -16,8 +16,10 @@ test('P28 在真实库提问、核对原件并从通用评测中心回看原答'
   const question = '正式版说穿心莲组肺炎发生率显著更低吗？'
   const input = page.getByLabel('科研问题', { exact: true })
   const send = async (text: string) => {
+    const before = await page.locator('.ag-turn[data-answer]').count()
     await input.fill(text)
     await input.press('Enter')
+    await expect(page.locator('.ag-turn[data-answer]')).toHaveCount(before + 1)
     await expect(page.locator('.ag-turn .paper-response').last()).toBeVisible()
     await expect(input).toBeEnabled()
   }

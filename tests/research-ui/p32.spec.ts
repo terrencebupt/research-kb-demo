@@ -99,6 +99,18 @@ async function revoke(p: Page, id: string) {
 
 test.beforeEach(async ({ page }) => {
   test.setTimeout(135000)
+  if (base && process.env.AIS_PAGES_PREVIEW) {
+    await page.context().route(base + '**', (r) => {
+      const file = resolve(
+        'dist-pages',
+        decodeURIComponent(
+          new URL(r.request().url()).pathname.slice(new URL(base).pathname.length),
+        ) || 'index.html',
+      )
+      if (!file.startsWith(resolve('dist-pages') + '/')) return r.abort()
+      return r.fulfill({ path: file })
+    })
+  }
   await page.goto(base || '/')
   await expect(page.getByText(/已发布 6\s*\/\s*6 份/).first()).toBeVisible({ timeout: 35000 })
 })

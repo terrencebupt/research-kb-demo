@@ -32,7 +32,7 @@ test('P18 并发首次进入、连续刷新、从列表及旧渠道返回均定�
     expect(await identity(p)).toEqual(ids)
   }
   await page.locator('.ag-side').getByRole('link', { name: '智能体', exact: true }).click()
-  const link = page.getByRole('link', { name: '科研论文助手', exact: true })
+  const link = page.getByRole('link', { name: '科研论文助手 · 历史回放', exact: true })
   await expect(link).toHaveCount(1)
   await link.click()
   await expect(page).toHaveURL(new RegExp(appPath + '$'))

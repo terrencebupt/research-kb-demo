@@ -32,6 +32,7 @@ test('P27 全局、库内、工作台复用同一肺炎问题，退回再提交�
   await expect(queue.locator('tbody tr')).toHaveCount(5)
   await expect(queue).not.toContainText('CRP')
   await main.click()
+  await expect(page).toHaveURL(/[?&]issue=RH-/)
   const detail = page.url()
   const id = new URL(detail).searchParams.get('issue')!
   expect(id).toMatch(/^RH-/)
@@ -39,7 +40,7 @@ test('P27 全局、库内、工作台复用同一肺炎问题，退回再提交�
   await expect(page.locator('.difference')).toContainText('0.112')
   await page.getByRole('link', { name: '← 治理记录' }).click()
   await main.click()
-  expect(page.url()).toBe(detail)
+  await expect(page).toHaveURL(detail)
   await page.getByLabel('科研处理人').selectOption('editor')
   const note = page.getByLabel('复核说明')
   await note.fill('请核对初稿和正式版')

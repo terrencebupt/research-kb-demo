@@ -13,7 +13,7 @@ import { applyDocument } from './documents'
 import { applyAgent } from './agents'
 
 type Slot = { attempt: number; at: string; error?: string; item?: string }
-export type Install = { library: string; slots: Record<string, Slot> }
+export type Install = { library: string; slots: Record<string, Slot>; additions?: number }
 export type InstallCommand =
   | { op: 'start' }
   | {
@@ -61,7 +61,12 @@ export function installation(m: Meta, role: Role, libraries: LibraryView[]) {
               : item.process,
     }
   })
-  return { library: job?.library, files, ready: files.filter((f) => f.live).length }
+  return {
+    library: job?.library,
+    additions: job?.additions ?? 0,
+    files,
+    ready: files.filter((f) => f.live).length,
+  }
 }
 
 // One command = one IndexedDB transaction. Never fetch/parse while holding the write lock.
@@ -132,6 +137,7 @@ export async function installPaper(m: Meta, t: WriteTable, role: Role, x: Instal
         },
       })
       slot.item = l.items[0].id
+      job.additions = (job.additions ?? 0) + 1
     }
     job.slots[p.id] = slot
   }
