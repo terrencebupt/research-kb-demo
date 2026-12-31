@@ -23,6 +23,7 @@ import SurfaceLayer from '../../ui/SurfaceLayer.vue'
 import Pager from '../governance/Pager.vue'
 import { useReport } from './useReport'
 import Export from './Export.vue'
+import Receipts from './Receipts.vue'
 import Calls from './Calls.vue'
 const { data, group, change, load, last, busy, failure, readFresh } = useReport(
   readUsage,
@@ -123,7 +124,7 @@ const cards = computed(() => {
   return [
     [
       '消耗 Token',
-      d.tokens,
+      group.value === '本地记录' && d.calls && !d.known ? '—' : d.tokens,
       Boxes,
       d.known === d.calls ? '已上报总量' : '部分缺失 · 已上报 ' + d.known + ' / ' + d.calls,
     ],
@@ -300,6 +301,16 @@ function signature(d: Usage) {
           用量按已确认响应的请求编号去重。重试按独立请求计入，本地规则、等待动画和回放均不产生费用。
         </p>
       </section>
+      <Receipts
+        v-if="group === '本地记录'"
+        :rows="report.rows"
+        :activity="data.activity"
+        :duplicates="data.duplicates"
+        :amount="data.amount"
+        :from="from"
+        :to="to"
+        @open="dialog = $event"
+      />
       <p v-if="data.amount && group === '本地记录'" class="caption">
         {{
           stats.calls

@@ -38,6 +38,7 @@ import { readRetrieval } from '../../application/readRetrieval'
 import { canReplay, diagnosisTask } from '../../domain/diagnosisLab'
 import { latest } from '../../domain/evaluations'
 import CaseSnapshot from './CaseSnapshot.vue'
+import Cohort from './Cohort.vue'
 import FaultPairs from './FaultPairs.vue'
 const session = useSession(),
   route = useRoute(),
@@ -103,6 +104,18 @@ const shownId = (key: string) =>
   blind.value
     ? '样本 ' + String(nav.value.findIndex((x) => x.id === key) + 1).padStart(2, '0')
     : key.split('/').at(-1)
+const cohortItems = computed(() => view.value?.visible.flatMap((l) => (l.now ? [l.now] : [])) ?? [])
+const cohortLabs = computed(() => labs.value.filter((v) => nav.value.some((x) => x.id === v.id)))
+const sampleStep = ref<number>()
+const stageNumber = /^stage-(?:[1-9]|1[0-3])$/.test(anchor) ? Number(anchor.slice(6)) : undefined
+const returnState = history.state?.cohortTask === id ? history.state.cohort : undefined
+function drill(key: string, n: number, state: string) {
+  if (labMode.value) {
+    sampleStep.value = n
+    return choose(key)
+  }
+  return set({ case: key, anchor: 'stage-' + n }, state)
+}
 const entries = ref<HTMLDivElement>()
 const labAvailable = ref(false)
 let originButton: HTMLElement | undefined
@@ -144,6 +157,7 @@ async function closeDetail() {
   const key = picked.value
   modal.value?.close()
   picked.value = ''
+  sampleStep.value = undefined
   await nextTick()
   if (originButton?.isConnected) originButton.focus()
   else restore(key)
@@ -226,7 +240,9 @@ async function verifiedReport(purpose: ReportAccess = '查看') {
   const projection = selectReport(result.current, result.previous, scope)
   if (
     (focus &&
-      !projection.entries.some((v) => v.id === focus && (!anchor || v.anchor === anchor))) ||
+      !projection.entries.some(
+        (v) => v.id === focus && (!anchor || !!stageNumber || v.anchor === anchor),
+      )) ||
     (q.metric && !projection.cards.some((c) => c.metric === q.metric))
   )
     throw Error(invalidLocation)
@@ -287,10 +303,12 @@ watch(
   load,
   { immediate: true },
 )
-function set(query: Record<string, string | undefined>) {
+function set(query: Record<string, string | undefined>, cohort?: string) {
   return router.replace({
     path: route.path,
     state: {
+      cohortTask: id,
+      cohort: cohort ?? (focus && !blind.value ? returnState : null),
       judgeReport: blind.value ? id : null,
       restoreReport: focus && !query.case ? id : null,
       restoreKey: focus,
@@ -559,6 +577,15 @@ async function download() {
                 {{ view.progress.failed }} 题。</template
               >
             </p>
+            <Cohort
+              v-if="
+                view.progress.complete && data.current.dataset.kind === '科研' && cohortItems.length
+              "
+              :task="id"
+              :items="cohortItems"
+              :restore="returnState"
+              @drill="drill"
+            />
             <div v-if="view.cards.length" class="cards">
               <button
                 v-for="card in view.cards"
@@ -657,6 +684,13 @@ async function download() {
               未通过 7 题
             </button>
           </div>
+          <Cohort
+            v-if="!blind && labBase"
+            :task="id"
+            :items="[labBase]"
+            :samples="cohortLabs"
+            @drill="drill"
+          />
           <div class="list" ref="entries">
             <button
               v-for="x in nav"
@@ -773,6 +807,7 @@ async function download() {
                 :key="sample.id + blind"
                 :item="labBase"
                 :sample="sample"
+                :start-step="blind ? undefined : sampleStep"
                 :related="
                   data.drillLinks.find(
                     (x) => x.sample === sample?.id && x.ref === labBase?.attempt?.id,
@@ -806,7 +841,8 @@ async function download() {
                       v-if="line.now"
                       :key="rowId + String(blind)"
                       :item="line.now"
-                      :anchor="blind ? undefined : anchor"
+                      :start-step="blind ? undefined : stageNumber"
+                      :anchor="blind || stageNumber ? undefined : anchor"
                       :blind="blind"
                       :display-id="shownId(rowId)"
                       :related="related"

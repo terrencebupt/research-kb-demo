@@ -26,11 +26,28 @@ export type Assessment = DecisionLog & { diagnosis: Diagnosis }
 export type TraceRead =
   | { state: '完成' | '截断'; detail: Snapshot; assessment?: Assessment }
   | { state: '无权查看' | '采集不完整' | '未采集' }
+const batchRun = Symbol('authorized run')
+export async function readGroup(
+  ctx: Context,
+  task: string,
+  ids: { id: string; version?: number }[],
+) {
+  return transact('readonly', async (m, t) => {
+    const run = await readRun(ctx, m, t, task)
+    const tx = { m, t, [batchRun]: run }
+    return Promise.all(ids.map((x) => readRetrieval(ctx, x.id, x.version, tx)))
+  })
+}
 export async function readRetrieval(
   ctx: Context,
   id: string,
   version?: number,
-  transaction?: { m: Meta; t: ReadTable | WriteTable; sourceOnly?: boolean },
+  transaction?: {
+    m: Meta
+    t: ReadTable | WriteTable
+    sourceOnly?: boolean
+    [batchRun]?: Awaited<ReturnType<typeof readRun>>
+  },
 ): Promise<TraceRead> {
   if (!version) return { state: '未采集' }
   const denied = { state: '无权查看' } as const
@@ -61,7 +78,8 @@ export async function readRetrieval(
       const gate = evaluationGate(m, r)
       let binder = r
       if (owner.type === 'task') {
-        const run = await readRun(ctx, m, t, owner.task)
+        const cached = transaction?.[batchRun]
+        const run = cached?.id === owner.task ? cached : await readRun(ctx, m, t, owner.task)
         const row = run.rows.find((x) => x.id === owner.row)
         if (
           !row?.attempts.some(

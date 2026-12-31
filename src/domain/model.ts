@@ -82,6 +82,7 @@ export type Meta = {
     id: string
     at: number
     kind: import('./consumption').ActivityKind
+    request?: import('./paperExecution').Execution['request']
     guard: NonNullable<import('./consumption').Call['guard']>
   }[]
   paperDebugCalls?: import('./consumption').Call[]

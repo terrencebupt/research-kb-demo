@@ -34,11 +34,16 @@ export async function researchStock(m: Meta, t: ReadTable | WriteTable, r: Role)
 
 export async function researchActivity(m: Meta, t: ReadTable | WriteTable, ctx: Context) {
   const seen = new Set<string>()
-  const entries: { day: string; kind: ActivityKind }[] = []
-  function add(id: string, time: number, kind: ActivityKind) {
+  const entries: import('../domain/receipts').Activity[] = []
+  function add(
+    id: string,
+    time: number,
+    kind: ActivityKind,
+    request?: import('../domain/paperExecution').Execution['request'],
+  ) {
     if (!id || seen.has(id)) return
     seen.add(id)
-    entries.push({ day: beijing(time).slice(0, 10), kind })
+    entries.push({ id, day: beijing(time).slice(0, 10), kind, request })
   }
   const r = ctx.role
   for (const app of agents(m)) {
@@ -51,11 +56,11 @@ export async function researchActivity(m: Meta, t: ReadTable | WriteTable, ctx: 
         canListPaperTurn(m, r, app, turn) &&
         canViewTurn(m, r, turn, app)
       )
-        add(e.id, e.started, activityKind(e))
+        add(e.id, e.started, activityKind(e), e.request)
     }
   }
   for (const row of m.paperDebugRuns ?? [])
-    if (canReadUsage(m, r, row.guard)) add(row.id, row.at, row.kind)
+    if (canReadUsage(m, r, row.guard)) add(row.id, row.at, row.kind, row.request)
   const c = await catalog(ctx, m, t)
   for (const entry of c.tasks) {
     if (entry.target.kind !== '科研') continue
@@ -72,7 +77,7 @@ export async function researchActivity(m: Meta, t: ReadTable | WriteTable, ctx: 
         const e = a.output?.checksTrace ?? a.output?.trace ?? a.failure
         if (!e) continue
         if (run.source) add(a.id, a.started, run.inject === row.id ? '模拟故障' : '历史回放')
-        else add(e.id, e.started, activityKind(e))
+        else add(e.id, e.started, activityKind(e), e.request)
       }
   }
   return entries

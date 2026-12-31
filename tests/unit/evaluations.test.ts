@@ -240,7 +240,19 @@ it('503 严格失败，单题重试保留记录，回放锁定重试前结果', 
   expect(usage.activity.filter((v) => v.kind === '请求失败')).toHaveLength(1)
   expect(usage.activity.filter((v) => v.kind === '实时执行')).toHaveLength(confirmed)
   expect(usage.activity.filter((v) => v.kind === '历史回放')).toHaveLength(20)
+  const { reconcile } = await import('../../src/domain/receipts')
+  const { normalize } = await import('../../src/domain/consumption')
+  const ledger = reconcile(
+    normalize(usage.rows, '', '9999'),
+    usage.activity,
+    usage.duplicates,
+    '',
+    '9999',
+  )
+  expect(ledger.matched).toHaveLength(confirmed)
+  expect(ledger.issues).toEqual([])
   m.paperDebugCalls!.push(structuredClone(m.paperDebugCalls![0]))
+  expect((await readUsage(ctx, '本地记录')).duplicates).toHaveLength(1)
   expect(recorded()).toHaveLength(confirmed)
   agents(m).find((a) => a.id === s.target.app)!.deleted = true
   expect(recorded()).toHaveLength(0)
@@ -1508,4 +1520,71 @@ it('P48 报告查看、复制与导出仅审计获准动作，停用后旧标签
   for (const op of ops) await expect(readReport(ctx, run.id, '', op)).rejects.toThrow()
   await expect(getTask(ctx, run.id)).rejects.toThrow()
   expect(await audit()).toEqual(records)
+})
+
+it('P51 冻结报告、独立演练与人工判定按分支分离，重看不修改成绩', async () => {
+  const { readGroup, reviewDiagnosis } = await import('../../src/application/readRetrieval')
+  const { summarize, aggregate51 } = await import('../../src/domain/cohort')
+  const s = await setup('20')
+  const task = await finish(await startTask(ctx, { ...s, caseIds: ['A01', 'B01'] }, 'cohort51'))
+  const report = await readReport(ctx, task.id)
+  const items = selectReport(report.current, undefined, {}).visible.map((l) => l.now!)
+  const reqs = items.map((i) => ({ id: i.attempt!.id, version: 1 }))
+  const records = await readGroup(ctx, task.id, reqs)
+  expect(records.map((r) => r.state)).toEqual(['完成', '完成'])
+  const output = items.map((item, i) =>
+    summarize({ id: item.row.id, status: item.row.status, item, read: records[i] }),
+  )
+  expect(output[0].groups.首个偏差[0]).toMatchObject({ group: '标注争议', step: 13 })
+  expect(output[0].metrics.可定位率[0].bucket).toBe('未命中')
+  expect(output[1].metrics.观点支持.every((x) => x.bucket === '分子')).toBe(true)
+  expect(output[1].metrics.实际落点.every((x) => x.bucket === '分子')).toBe(true)
+  const id = reqs[1].id
+  const base = await logged(id)
+  const samples = diagnosisTask(base)
+  const build = async () => {
+    const [r] = await readGroup(ctx, task.id, [reqs[1]])
+    return aggregate51(
+      samples.map((x) =>
+        summarize({
+          id: x.id,
+          status: x.snapshot.generation!.grade!.result,
+          sample: x.snapshot,
+          read: r,
+        }),
+      ),
+    )
+  }
+  const stats = await build()
+  expect(stats.metrics.slice(0, 3).map((x) => [x.hit, x.total, x.unknown, x.excluded])).toEqual([
+    [6, 7, 1, 0],
+    [5, 6, 1, 1],
+    [4, 5, 1, 2],
+  ])
+  expect(stats.metrics.slice(5).map((x) => [x.hit, x.total])).toEqual([
+    [6, 7],
+    [1, 8],
+    [0, 0],
+  ])
+  expect(stats.groups[0].clusters).toHaveLength(7)
+  expect(stats.metrics[0].units[4].bucket).toBe('未知')
+  const input = {
+    sample: samples[1].id,
+    branch: 0,
+    decision: '无异常',
+    version: 0,
+    note: '复核对照',
+    advice: '',
+  }
+  await reviewDiagnosis(ctx, id, input)
+  expect((await build()).metrics[7]).toMatchObject({ hit: 1, total: 1 })
+  const [updated] = await readGroup(ctx, task.id, [reqs[1]])
+  expect(
+    summarize({ id: 'B01', read: updated, item: items[1], status: '通过' }).metrics.人工改判[0]
+      .bucket,
+  ).toBe('排除')
+  await reviewDiagnosis(ctx, id, { ...input, decision: '接受建议', version: 1 })
+  expect((await build()).metrics[7]).toMatchObject({ hit: 0, total: 1 })
+  expect((await readReport(ctx, task.id)).current.task.rows).toEqual(task.rows)
+  expect(fetch).not.toHaveBeenCalled()
 })

@@ -154,10 +154,30 @@ export function calls(m: Meta, r: Role, group: string, now = Date.now()) {
       if (!amount) delete c.cents
       return { ...c, appName: c.app ? names[c.app] : '未归属应用' }
     })
+  const seen = new Map<string, (typeof rows)[number]>()
+  const duplicates: { id: string; day: string; conflict: boolean }[] = []
+  if (!sample)
+    for (const row of rows) {
+      const prev = seen.get(row.id)
+      if (!prev) seen.set(row.id, row)
+      else
+        duplicates.push({
+          id: row.id,
+          day: prev.at.slice(0, 10),
+          conflict:
+            prev.executionId !== row.executionId ||
+            prev.tokens !== row.tokens ||
+            prev.code !== row.code ||
+            prev.cents !== row.cents ||
+            prev.status !== row.status ||
+            prev.purpose !== row.purpose,
+        })
+    }
   return {
+    duplicates,
     now: sample ? Date.parse(stamp) : now,
     amount,
-    rows: sample ? rows : [...new Map(rows.map((row) => [row.id, row])).values()],
+    rows: sample ? rows : [...seen.values()],
     scope: m.knowledge.accessRevision,
     auth: permitted.map((a) => [a.id, a.revision]),
   }

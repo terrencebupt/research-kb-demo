@@ -21,6 +21,7 @@ import ExecutionTrace from '../knowledge/ExecutionTrace.vue'
 const props = defineProps<{
   item: Item
   anchor?: string
+  startStep?: number
   sample?: { snapshot: Snapshot; id: string }
   blind?: boolean
   displayId?: string
@@ -194,7 +195,8 @@ watch(
     if (seq !== serial) return
     record.value = read
     if (!hidden.value) {
-      step.value = initial.value
+      if (props.startStep) tab.value = '执行轨迹 Trace'
+      step.value = props.startStep || initial.value
       if (!props.anchor && diagnosisLabel(diagnosis.value) === '已定位')
         tab.value = '执行轨迹 Trace'
       if (supplement.value && !props.sample) claim.value = supplement.value.claim

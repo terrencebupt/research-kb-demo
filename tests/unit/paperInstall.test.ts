@@ -1340,6 +1340,35 @@ it.runIf(process.env.AIS_P6_DIR)(
       expect(await live45('A01')).toMatchObject({
         assessment: { diagnosis: { findings: [{ kind: '标注争议', first: 13 }] } },
       })
+      const { readGroup } = await import('../../src/application/readRetrieval')
+      const { aggregate51, summarize } = await import('../../src/domain/cohort')
+      const { items: reportItems } = await import('../../src/domain/evaluationReport')
+      const scope51 = reportItems(original)
+      const records51 = await readGroup(
+        ctx,
+        run.id,
+        scope51.map((i) => ({
+          id: i.attempt!.id,
+          version: i.attempt!.output!.trace.retrievalVersion,
+        })),
+      )
+      expect(records51.filter((r) => r.state === '完成')).toHaveLength(70)
+      const aggregate = aggregate51(
+        scope51.map((item, i) =>
+          summarize({ item, id: item.row.id, status: item.row.status, read: records51[i] }),
+        ),
+      )
+      const totals51 = aggregate.metrics.map(({ name, hit, total, unknown, excluded }) => ({
+        name,
+        hit,
+        total,
+        unknown,
+        excluded,
+      }))
+      if (process.env.AIS_P51_CAPTURE === '1') console.log('P51_METRICS', JSON.stringify(totals51))
+      expect(totals51[3]).toMatchObject({ hit: 138, total: 139 })
+      expect(totals51[4]).toMatchObject({ hit: 147, total: 147 })
+      expect(aggregate.groups[0].clusters.map(([k]) => k)).toEqual(['标注争议'])
       const b45 = await live45('B01')
       if (b45.state !== '完成') throw Error('B01 缺少快照')
       expect(diagnosisTask(b45.detail).map((x) => diagnose(x.snapshot).status)).toEqual([

@@ -347,6 +347,7 @@ export function saveQuestion(m: Meta, r: Role, x: Ask, answer: PaperAnswer) {
         id: execution.id,
         at: execution.started,
         kind: activityKind(execution),
+        request: execution.request,
         guard: {
           library: x.library,
           owner: r,

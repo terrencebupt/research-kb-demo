@@ -163,6 +163,8 @@ it('消费分析仅统计真实模式的成功响应，调试不保存提问和�
   const { m, lib } = fixture()
   const item = structuredClone(lib.items.find((i) => i.id === 'K1')!)
   const { seeded } = await import('../../src/domain/documents')
+  // The cloned test paper has no expiry. K1's travel-policy dates don't apply to it.
+  item.start = item.end = ''
   const version = seeded(item)
   lib.items.push({ ...item, id: 'one', published: 3, versions: [{ ...version, n: 3 }] })
   const plan = planPaper({ ...shelf, revision: lib.revision }, 'internal', x)
