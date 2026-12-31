@@ -17,7 +17,7 @@ run(
   'node_modules/@playwright/test/cli.js',
   'test',
   '-c',
-  'playwright.research.config.ts',
+  'qa/pages.config.ts',
   'p32.spec.ts',
   '--reporter=list',
   '--output=artifacts/online/tests',
