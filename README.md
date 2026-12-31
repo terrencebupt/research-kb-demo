@@ -1,21 +1,23 @@
 # 科研知识库 · 同一篇论文，两版结论该引哪一版？
 
-**[直接提问](https://terrencebupt.github.io/research-kb-demo/)**　·　[评测中心](https://terrencebupt.github.io/research-kb-demo/#/knowledge/assistant?view=evaluation)　·　[完整平台首页](https://terrencebupt.github.io/research-kb-demo/#/home)　·　[总验收报告](docs/research/final-acceptance.md)　·　[系统架构](docs/research/architecture.md)　·　[运行示例](examples/README.md)
+**[完整平台首页](https://terrencebupt.github.io/research-kb-demo/)**　·　[知识库](https://terrencebupt.github.io/research-kb-demo/#/knowledge)　·　[知识健康](https://terrencebupt.github.io/research-kb-demo/#/knowledge-health/analytics)　·　[评测中心](https://terrencebupt.github.io/research-kb-demo/#/operation/evaluations)　·　[问题跟踪](https://terrencebupt.github.io/research-kb-demo/#/operation/evaluations/issues)
 
-打开链接即可体验，无需安装、登录或 API 密钥。你可以输入问题、连续追问、并排核对两个版本，再把当前回答送评。公开示范库预置两项研究的六份材料。网页使用浏览器本地规则和已核验的证据，**不会调用云端模型**。自建库和评测记录保存在当前浏览器，体验时请使用公开样例。
+P32 将两项研究的六份原件放入完整平台。进入首页，等到「已发布 6 / 6 份」，再点「前往问答」。首次使用会在当前浏览器解析 PDF。无需安装、登录或配置密钥。公开站只做本地核验。请用公开样例，数据保存在当前浏览器。
 
 ## 三分钟演示
 
 | 操作 | 核验重点 |
 | --- | --- |
-| 1. 输入“穿心莲提取物能显著降低肺炎发生率吗？” | 正式版 P = 0.112，预印本 v1 报告 P = 0.039。助手提示显著性发生变化，单独说明初稿已撤回。 |
-| 2. 展开「对比两版」，选择 E2，再切换 E1、E3 | 两组事件数相同。逐条核验初稿第 12 页、正式版第 3 页、撤回声明第 1 页。文件指纹和原文行匹配后显示高亮。 |
-| 3. 追问“那只看最早的预印本呢？” | 保留上轮的研究与终点，限用所问版本并提示撤回。另问“那 CRP 呢？”可检查无变化对照。 |
-| 4. 回到首条双版回答，点「评测回答 → 跨版错引」 | 保留正式版观点，将 E1 指到预印本。原文匹配从 3/3 变为 2/3。错误只注入本次评测副本。 |
-| 5. 点「登记问题 → 填入排查建议 → 加入问题跟踪」 | 填写处理说明，提交后按原条件复测。移除模拟错误后恢复到 3/3。刷新后可在「Bad Case 跟踪」重新打开。 |
-| 6. 在「评测中心」点「开始评测 · 70 题」 | 查看未通过题 A01。冻结结果 69/70，版本不符 0/70。单独的事后补标解决了遗漏的可选观点，不计入模型提升。 |
+| 1. 首页点「查看论文」 | 按研究筛选，穿心莲 4 份、四药联合 2 份。点「加工记录」可核对原件指纹、解析记录和 440 个切片。 |
+| 2. 回首页点「前往问答」，输入“正式版说穿心莲组肺炎发生率显著更低吗？” | 正式版 P = 0.112，初稿 P = 0.039。正文提示初稿已撤回，治理状态单独显示。 |
+| 3. 展开「对比两版」，依次点 E1、E2、E3 | 对照正式版第 3 页、初稿第 12 页、撤回声明第 1 页。关闭后追问“那 CRP 呢？”核对无变化项。 |
+| 4. 进入「知识健康」或从回答点「查看治理记录」 | 对照同一个肺炎发生率问题及两侧原文，可分派、退回、复核。改判后重问，原答仍保留当时的治理状态。 |
+| 5. 从主导航打开「评测中心」 | 「关联原答」可对比同题回答。选题集 → 创建任务 → 指定题目 B01 → 开始评测 → 查看评测报告。打开 B01 核对标准、原答、实际跳转目标和执行轨迹。 |
+| 6. 在 B01 详情点「演练 E1 错引」 | 跟踪问题 → 登记问题 → 填写操作理由 → 关联变更 → 恢复 E1 并复测 → 人工确认关闭。三次匹配数依次为 3/3、2/3、3/3。模拟故障只改副本。 |
 
-![在线实测，双版统计结果与预印本 PDF 第 12 页高亮](docs/research/screens/pdf.png)
+[P32 逐题记录](docs/research/p32/P32逐题回归记录.md)　·　[P32 验收记录](docs/research/p32/P32全站验收与交付记录.md)　·　[历史验收](docs/research/final-acceptance.md)　·　[系统架构](docs/research/architecture.md)
+
+原 20 题 19/20，已调试扩展 50 题 50/50。冻结标准保留 A01 标注争议。引用正确 138/139，原文落点 147/147，版本不符 0/66。历史错题 8 道是子集。本次没有调用付费模型，分数仅说明已知样本的本地回归情况。
 
 [原文出处与许可](https://terrencebupt.github.io/research-kb-demo/pdf-credits.html) · [查看复测截图](docs/research/screens/retest.png) · [旧版轻量演示](https://terrencebupt.github.io/research-kb-demo/legacy.html) · [下载单文件示例](https://github.com/terrencebupt/research-kb-demo/raw/refs/heads/main/examples/paper-demo.html)
 
@@ -23,7 +25,7 @@
 
 - **错引**。回答声称使用正式版，实际证据却来自预印本。系统逐条核对稿别、实际链接、文件与修订、页码、证据行、研究终点和数值。相同版本内引错行也会失败，单独归因。
 - **标注遗漏**。A01 的额外观点是预印本第 21 页的 aRR 0.62（95% CI 0.33 至 1.18）。[补充标注](docs/research/supplement-v1.json)仅在版本、组别、事件数、指标和原文都满足条件，且其余必答观点独立通过时生效。冻结成绩保留 69/70 与 138/139，补标复核为 70/70 与 139/139。
-- **范围限制**。自由提问核验现有引用，回归题另检查应答观点是否齐全。70 题来自两项已知研究。公开网页的即时评测、归档的 DeepSeek 回归和本次模型抽测分别记录。
+- **范围限制**。自由提问核验现有引用，回归题另检查应答观点是否齐全。70 题来自两项已知研究。公开网页的即时评测、归档的 DeepSeek 回归和历史模型抽测分别记录。
 
 ## 一次问答，三处证据
 
@@ -53,32 +55,35 @@
 | 原文跳转目标一致 | 147/147 | 程序检查目标与锚点，不代表所有观点都通过评分 |
 | 严格引用核验 | 138/139 | A01 多给出的预印本 aRR 有来源，冻结标注未收录，保留扣分 |
 
-真实入库回归中，66 题调用 DeepSeek，4 题在本地澄清或拒答。模型选择和排序证据，系统保留必要出处。以上是系统交付成绩。另选一篇新论文，首次仅通过 1/4，改进解析后同题复测 4/4。[查看失败分析及复跑方法](docs/research/p6-report.md)
+2026 年 12 月 28 日的归档回归中，66 题调用 DeepSeek，4 题在本地澄清或拒答。模型选择和排序证据，系统保留必要出处。P32 的本地核验结果见本文开头。另选一篇新论文，首次仅通过 1/4，改进解析后同题复测 4/4。[查看失败分析及复跑方法](docs/research/p6-report.md)
 
 ## 运行与开发
+
+**P23 历史入口**　[科研论文助手](https://terrencebupt.github.io/research-kb-demo/)使用统一会话。进入[评测工作区](https://terrencebupt.github.io/research-kb-demo/#/agent/evaluations)发布题集、执行任务。正式点踩、失败轮次和批量错题可进入[问题跟踪](https://terrencebupt.github.io/research-kb-demo/#/agent/evaluations/issues)。上方截图来自此前版本。
 
 **命令行示例**　用 Node.js 24 在项目根目录运行 `node scripts/paper-example.mjs`。无需安装依赖，可查看两个案例、缺证据时的回答和六类错误检测。[实际输出](examples/cli-output.txt)
 
 **完整平台**　使用 Node.js 24 和 npm 11，首次安装通常需要联网。
 
 ```sh
-# 以下 clone 获取当前公开版。开发分支已有源码时直接运行 npm ci 和 npm run dev。
-git clone https://github.com/terrencebupt/research-kb-demo.git
+# P32 源码在开发分支，main 保持原版本。
+git clone --branch feat/research-delivery-p12 https://github.com/terrencebupt/research-kb-demo.git
 cd research-kb-demo
 npm ci
+node scripts/fetch-originals.mjs
 npm run dev
 ```
 
-打开本机 [科研助手](http://127.0.0.1:5173/knowledge/assistant)。本地查看 PDF 高亮可先执行 `node scripts/fetch-originals.mjs`，从演示站点下载并校验六份原件至 `artifacts/integration`。遇到指纹不符会停止，保留已有文件。也可用「选择本地 PDF」逐份核验。
+打开本机 [平台首页](http://127.0.0.1:5173/)。本地查看 PDF 高亮可先执行 `node scripts/fetch-originals.mjs`，从演示站点下载并校验六份原件至 `artifacts/integration`。遇到指纹不符会停止，保留已有文件。也可用「选择本地 PDF」逐份核验。
 
-**使用 DeepSeek**　将密钥填入项目根目录的 `.env.research.local`（变量名 `DEEPSEEK_API_KEY`），重启本机服务。在公开示范库顶部选择「DeepSeek 核验」，再提问。模型选择并排序证据，系统按原文组装回答。服务异常会显示「本地降级」。刷新历史仅恢复本地结果。自建库的真实批量评测从库内「科研评测」进入，调用失败单独计入。模型请求会产生费用。
+**使用 DeepSeek**　将密钥填入项目根目录的 `.env.research.local`（变量名 `DEEPSEEK_API_KEY`），重启本机服务。在公开示范库顶部选择「DeepSeek 核验」，再提问。模型选择并排序证据，系统按原文组装回答。服务异常会显示「本地降级」。刷新历史读取已保存的回答与执行记录，不重新请求模型。自建库的评测从「评测中心」进入，调用失败单独计入。模型请求会产生费用。
 
-**自行上传论文**　在[科研案例](http://127.0.0.1:5173/knowledge/research)开始。
+**自行上传论文**　从首页「从空库上传」开始。
 
-1. **上传与发布**　使用演示身份「甲」点击「新建科研库」，进入「论文版本 → 上传论文」。将[研究 A 的两份 PDF](docs/research/p7-demo.md#原件清单)分别作为独立文档上传，确认解析并发布，保留两版原文。
+1. **上传与发布**　使用演示身份「甲」提交库名称，进入「论文版本 → 上传论文」。将[研究 A 的两份 PDF](docs/research/p7-demo.md#原件清单)分别作为独立文档上传，确认解析并发布，保留两版原文。
 2. **版本关联与冲突治理**　在「论文版本」核对 DOI、试验号和作者，到「冲突治理」对照指标与原文。关联不确定时由人工复核。
 3. **提问与追溯**　在「科研问答」选本地核验，提问“四药联合能显著降低 28 天死亡率吗？”，点击各条「核验原文」。再问“只给出预印本的调整后风险差和区间。”检查引用范围。
-4. **评测与复盘**　在「科研评测」先跑 A03 单题。完整 70 题需两项研究的六份匹配原件和人工关联。[逐题结果](docs/research/p6-results.json) · [运行指南](examples/README.md)
+4. **评测与复盘**　在「评测中心」绑定自建库，发布题集，先跑 A03 单题。完整 70 题需两项研究的六份匹配原件和人工关联。[逐题结果](docs/research/p6-results.json) · [运行指南](examples/README.md)
 
 默认本地运行，数据保存在当前浏览器和端口的 IndexedDB。可选 DeepSeek 需在服务端的 `.env.research.local` 配置 `DEEPSEEK_API_KEY`。只有选择模型模式并提交后，才会发送问题、候选观点、版本标签和必要摘录。请勿提交密钥、私有文件或无权外发的内容。
 
@@ -87,7 +92,7 @@ npm run dev
 | 重新生成单文件示例 | `npm run build:example` |
 | 类型、规范与测试 | `npm run typecheck`、`npm run lint`、`npm run test:unit`、`npm run test:research` |
 | 构建与生产预览 | `npm run build` 后运行 `npm run preview` |
-| Pages 构建 | `npm run build:pages`，有匹配原件时再执行 `node scripts/stage-pages.mjs`。仅部署生成的 `dist-pages/` |
+| Pages 构建 | `npm run build:pages`，有匹配原件时再执行 `node scripts/stage-pages.mjs` 和 `node scripts/verify-pages.mjs`。仅部署生成的 `dist-pages/` |
 | 浏览器回归 | 构建后执行 `npx playwright install chromium --only-shell`，再运行 `PW_CHANNEL=headless-shell AIS_PAPER_DIR=artifacts/integration node scripts/regress-platform.mjs`（先准备六份原件） |
 | 公网验收 | `node qa/pages.mjs` 使用 Playwright 直接检查公开页面 |
 | 原知识库平台 | [技术方案](docs/03-技术方案文档.md) · [演示手册](docs/05-演示说明.md) · [数据约定](docs/02I-全站数据与状态约定.md) |
