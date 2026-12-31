@@ -334,7 +334,10 @@ function reset() {
 const value = (e: Event) => (e.target as HTMLSelectElement).value
 function move(n: number) {
   const l = nav.value[index.value + n]
-  if (l) return choose(l.id)
+  if (l) {
+    sampleStep.value = undefined
+    return choose(l.id)
+  }
 }
 async function recheck(purpose: ReportAccess = '查看') {
   const old = data.value

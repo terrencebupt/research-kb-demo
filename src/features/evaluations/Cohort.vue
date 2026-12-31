@@ -108,7 +108,7 @@ function pick(v: string) {
           <select aria-label="异常分组" v-model="axis" @change="pick('')">
             <option v-for="(g, i) in report.groups" :value="i" :key="g.name">{{ g.name }}</option>
           </select>
-          <span>未通过与执行失败按题去重。并行偏差可分属多组。</span>
+          <span>未通过与执行失败按题去重。并行偏差可分属多组，论文版本按题目要求统计。</span>
         </div>
         <div class="row">
           <button

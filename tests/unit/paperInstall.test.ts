@@ -1366,6 +1366,7 @@ it.runIf(process.env.AIS_P6_DIR)(
         excluded,
       }))
       if (process.env.AIS_P51_CAPTURE === '1') console.log('P51_METRICS', JSON.stringify(totals51))
+      expect(totals51[0]).toMatchObject({ hit: 39, total: 39, unknown: 14, excluded: 17 })
       expect(totals51[3]).toMatchObject({ hit: 138, total: 139 })
       expect(totals51[4]).toMatchObject({ hit: 147, total: 147 })
       expect(aggregate.groups[0].clusters.map(([k]) => k)).toEqual(['标注争议'])

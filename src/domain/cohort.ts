@@ -1,11 +1,13 @@
 import { diagnose, nodeName, type Diagnosis, type Ruling } from './diagnosis'
+import { facts } from './paperBench'
 import { defaultStep } from './traceProjection'
 import { details, points, type Item } from './evaluationReport'
 import type { Snapshot } from './retrievalTrace'
 import type { TraceRead } from '../application/readRetrieval'
 
 export const definitions51 = {
-  原始召回: '应有主证且可判的题中，N04 命中至少一条合格主证的题数。',
+  原始召回:
+    '应有主证且可判的题中，N04 命中至少一条合格主证的题数。未要求主证的题排除，候选不足记未知。',
   筛选保留: '已召回的题中，N07 仍有同一主证的题数。',
   上下文送达: '已保留的题中，N08 实际送入上下文的题数。',
   观点支持: '需核验的已答观点中，内容得到支持且稿件归属正确的观点数。缺引记未支持。',
@@ -16,7 +18,7 @@ export const definitions51 = {
   人工改判: '已人工复核的题中，任一分支最新结论与自动诊断不同的题数。只看诊断复核，不改原判。',
 }
 export type Indicator = keyof typeof definitions51
-export const dimensions = ['首个偏差', '适用稿别', '责任模块', '失败类型'] as const
+export const dimensions = ['首个偏差', '适用稿别', '论文版本', '责任模块', '失败类型'] as const
 export type Dimension51 = (typeof dimensions)[number]
 export const buckets = ['分子', '未命中', '未知', '排除'] as const
 type Bucket = (typeof buckets)[number]
@@ -68,7 +70,8 @@ export function summarize({ id, item, status, read, sample }: Input): Analysis {
   let candidates = primary ?? []
   let uncertain = !!deps?.some((x) => x.primary === undefined)
   let blocked: Bucket | undefined
-  if (!grade || !deps?.length || s?.truncated) blocked = '未知'
+  if (!sample && !denied && item?.question.trial?.required.length === 0) blocked = '排除'
+  else if (!grade || !deps?.length || s?.truncated) blocked = '未知'
   else if (!primary?.length && !uncertain) blocked = '排除'
   for (const [i, k] of indicators.entries()) {
     const n = [4, 7, 8][i]
@@ -221,6 +224,10 @@ export function summarize({ id, item, status, read, sample }: Input): Analysis {
         ? evidence.versions
         : ['未标注'])
       group('适用稿别', v, v)
+    const required = sample ? deps?.map((p) => p.key) : item?.question.trial?.required
+    const editions = required?.map((k) => facts[k]?.version_id).filter(Boolean)
+    for (const v of editions?.length ? editions : ['未标注'])
+      group('论文版本', v, '题目要求 · ' + v)
     const types = evidence?.errors ?? []
     for (const t of types.length
       ? types

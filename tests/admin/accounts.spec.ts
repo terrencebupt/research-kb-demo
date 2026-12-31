@@ -250,6 +250,8 @@ test('U46 新团队同步协作者，撤销最后来源后遮蔽旧正文', asyn
   await click(p, '保存')
   await click(p, '确认保存')
   const b = await context.newPage()
+  // Exercise team revocation during K1's published validity window.
+  await b.clock.setFixedTime(new Date('2026-12-15T10:00:00+08:00'))
   await identity(b, 'b', '/knowledge/A/K1/preview')
   await expect(b.locator('article h1')).toHaveText('住宿标准')
   await p.goto('/setting/team')
