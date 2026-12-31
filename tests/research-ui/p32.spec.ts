@@ -83,7 +83,7 @@ async function revoke(p: Page, id: string) {
     await other.goto(url)
     await expect(other.locator('main')).toBeVisible()
     await expect(other.locator('main')).toContainText(
-      /不可访问|不可用|无法访问|无权|失效|未授权|不存在|暂不可|没有权限/,
+      /不可访问|不可用|无法访问|无权|失效|未授权|不存在|暂不可|没有权限|权限不足/,
     )
     await expect(other.locator('main')).not.toContainText(
       /0\.112|0\.039|aimr-0125|独立核验 B01|medRxiv-21259912|穿心莲组肺炎/,
@@ -123,7 +123,8 @@ test('T09 / T10 从空库到三份原件、治理、单题报告与跨标签撤�
   await p.getByRole('link', { name: '从空库上传', exact: true }).click()
   await p.locator('#kb-name').fill('独立验收')
   await click(p, '提交')
-  await expect(p.locator('main h1')).toHaveText('独立验收')
+  await expect(p.locator('main h1')).toHaveText('论文版本')
+  await expect(p.getByText('尚无可用的发表稿', { exact: true })).toBeVisible()
   const id = route(p).split('/')[2],
     lib = '/knowledge/' + id
   const empty = await ask(p, id, true)

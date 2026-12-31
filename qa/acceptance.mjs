@@ -48,7 +48,8 @@ async function ordinary(p) {
   const f = p.getByLabel('提问', { exact: true })
   await f.fill('本次归档要交什么？')
   await f.press('Enter')
-  await expect(p.locator('.ag-turn').last()).toContainText('请备齐行程与费用两类证明')
+  await expect(p.locator('.ag-turn').last()).toContainText('本次归档需交行程单和费用凭证')
+  await expect(p.locator('.ag-turn').last().locator('.ag-cite')).toContainText('第 12 页')
 }
 async function checkUpgrade(browser) {
   const p = await browser.newPage({ serviceWorkers: 'block' })
@@ -201,8 +202,14 @@ export async function verify(release, target) {
   }
   const browser = await chromium.launch()
   try {
-    if (!live) await checkUpgrade(browser)
-    for (const w of [1440, 390]) await tour(browser, release, live, w)
+    const cases = [1440, 390].map((w) => tour(browser, release, live, w))
+    if (!live) cases.push(checkUpgrade(browser))
+    const results = await Promise.allSettled(cases)
+    for (const result of results)
+      if (result.status === 'rejected') {
+        console.error(result.reason)
+        process.exitCode = 1
+      }
   } finally {
     await browser.close()
   }

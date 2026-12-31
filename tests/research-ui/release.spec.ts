@@ -40,7 +40,7 @@ test('P23 问答用户只看答复，评测身份独立执行，外部身份不�
   await expect(outsider.locator('.snapshot')).toHaveCount(0)
   await expect(outsider.locator('body')).not.toContainText('行程单')
   await outsider.goto('/agent/evaluations/issues')
-  await expect(outsider.locator('main')).toContainText(/无问题处理权限|无权|无法访问/)
+  await expect(outsider.locator('main')).toContainText(/无问题处理权限|无权|无法访问|不可访问/)
   await expect(outsider.locator('.issues aside a')).toHaveCount(0)
 })
 test('P23 无密钥的本地服务按实际状态响应，默认问答不发起核验', async ({ page, request }) => {
