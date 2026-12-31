@@ -176,6 +176,7 @@ async function tour(browser, release, live, width) {
 export async function verify(release, target) {
   const live = !!target.expected
   expect(release.content).toBe(target.expected || target.candidate)
+  expect(release.source).toBe(target.source)
   for (let i = 0; i < 24; i++) {
     const remote = await fetch(root + 'release.json?check=' + Date.now())
       .then((r) => r.json())
