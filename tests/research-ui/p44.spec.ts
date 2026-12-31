@@ -24,7 +24,11 @@ for (const width of [1440, 390])
       .locator('summary > strong')
       .filter({ hasText: /N12.*引用绑定/ })
       .click()
-    await expect(log.locator('article').filter({ hasText: 'E4' })).toContainText('第 21 页')
+    const e4 = log.locator('article').filter({
+      has: page.locator('strong').filter({ hasText: /^E4\s/ }),
+    })
+    await expect(e4).toHaveCount(1)
+    await expect(e4.locator('dt:text-is("绑定原件") + dd')).toContainText('第 21 页')
     await log
       .locator('summary > strong')
       .filter({ hasText: /N13.*评分与复核/ })

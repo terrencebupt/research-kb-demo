@@ -89,6 +89,9 @@ test('P31 反馈明细定位上轮与治理，登记去重，实库与执行记�
   await expect(drawer).toContainText('回答时治理 · 显著性变化')
   await page.getByRole('link', { name: /^当前治理/ }).click()
   await expect(page.getByRole('heading', { name: '穿心莲提取物 · 肺炎发生率' })).toBeVisible()
+  const issue = page.getByRole('dialog', { name: '问题详情' })
+  await issue.getByRole('button', { name: '关闭', exact: true }).click()
+  await expect(issue).toHaveCount(0)
   await follow('知识资产分析')
   await expect(
     page.getByRole('region', { name: '科研知识资产' }).getByRole('row').last().getByRole('cell'),
