@@ -1,71 +1,37 @@
 <script setup lang="ts">
-import { computed } from 'vue'
-import { ArrowLeft, ChevronRight, Plus } from 'lucide-vue-next'
+// Compatibility for saved case links. Resolve only the requested library and object.
+import { computed, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import { useSession } from '../../application/session'
-import ResearchCases from './ResearchCases.vue'
-const session = useSession()
-const libs = computed(
-  () => session.data?.knowledge.libraries.filter((l) => l.research && l.level >= 5) || [],
+import { available, itemPath } from '../../domain/knowledge'
+import StatePanel from '../../ui/StatePanel.vue'
+const route = useRoute(),
+  router = useRouter(),
+  s = useSession()
+const target = computed(() => {
+  const { library, item } = route.query
+  if (!s.data || Object.keys(route.query).some((key) => !['library', 'item'].includes(key)))
+    return undefined
+  if (library === undefined && item === undefined) return '/knowledge'
+  if (typeof library !== 'string' || !library) return undefined
+  const lib = s.data.knowledge.libraries.find(
+    (l) => l.id === library && l.research && l.level >= 2 && l.state === '使用中',
+  )
+  if (!lib) return undefined
+  if (item === undefined) return '/knowledge/' + encodeURIComponent(lib.id) + '/0/folder'
+  const file = lib.items.find((i) => i.id === item && i.kind === 'file' && available(lib, i))
+  return file ? itemPath(lib.id, file) : undefined
+})
+watch(
+  target,
+  (path) => {
+    if (path) void router.replace({ path, state: { focusPublic: path === '/knowledge' } })
+  },
+  { immediate: true },
 )
 </script>
 <template>
-  <ResearchCases>
-    <template #navigation>
-      <header>
-        <RouterLink class="action" to="/knowledge"><ArrowLeft />知识库</RouterLink>
-        <h1>科研案例</h1>
-        <span class="caption">本地样例 · 公开材料整理 · 不读取库内文档</span>
-        <div class="push tools">
-          <RouterLink class="action" to="/knowledge/assistant">科研助手</RouterLink>
-          <template v-if="libs.length === 1">
-            <RouterLink
-              class="action"
-              v-if="
-                session.data?.evaluation.sources.some((t) => !t.app && t.library === libs[0].id)
-              "
-              :to="{
-                path: '/operation/evaluations',
-                query: { library: libs[0].id, from: 'examples' },
-              }"
-              >科研评测</RouterLink
-            >
-            <RouterLink
-              class="action primary"
-              :to="'/knowledge/' + libs[0].id + '/debug?mode=papers'"
-              >进入库内问答 <ChevronRight
-            /></RouterLink>
-          </template>
-          <RouterLink
-            v-if="session.role === 'a'"
-            class="action"
-            :class="{ primary: libs.length !== 1 }"
-            to="/knowledge/create?template=research"
-            ><Plus />新建科研库</RouterLink
-          >
-        </div>
-      </header>
-      <div class="tools" v-if="libs.length > 1">
-        进入库内问答
-        <RouterLink
-          v-for="l in libs"
-          :key="l.id"
-          class="action"
-          :to="'/knowledge/' + l.id + '/debug?mode=papers'"
-          >{{ l.name }}</RouterLink
-        >
-      </div>
-    </template>
-  </ResearchCases>
+  <StatePanel v-if="!target" text="资料暂不可访问"
+    ><RouterLink class="text-action" to="/knowledge">返回知识库</RouterLink></StatePanel
+  >
 </template>
-<style scoped>
-header,
-.tools {
-  display: flex;
-  align-items: center;
-  gap: 9px;
-  flex-wrap: wrap;
-}
-header {
-  gap: 15px;
-}
-</style>

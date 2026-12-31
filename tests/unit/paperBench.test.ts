@@ -72,7 +72,12 @@ async function ingest(
       const get = (key: unknown) => structuredClone(values.get(name + JSON.stringify(key)))
       const put = (value: unknown, key: unknown) =>
         values.set(name + JSON.stringify(key), structuredClone(value))
-      return { get, put, add: put }
+      const getAll = (prefix: unknown[]) =>
+        [...values.entries()]
+          .filter(([k]) => k.startsWith(name + JSON.stringify(prefix).slice(0, -1) + ','))
+          .sort(([a], [b]) => a.localeCompare(b, undefined, { numeric: true }))
+          .map(([, value]) => structuredClone(value))
+      return { get, put, add: put, getAll }
     }) as unknown as WriteTable)
   const act = (intent: DocumentIntent) =>
     applyDocument(m, table, 'a', { library: lib.id, revision: lib.revision, intent })
@@ -106,7 +111,13 @@ async function ingestPublicPapers() {
   const start = await state.read()
   const id = (key: string) => start.editions.find((e) => editionId(e) === key)!.id
   for (const peer of ['B.notice.v2', 'B.pre.v3', 'B.journal'])
-    await state.act({ op: 'paperLink', item: id('B.pre.v1'), other: id(peer), decision: 'link' })
+    await state.act({
+      op: 'paperLink',
+      basis: '已核对两稿原件与研究对象',
+      item: id('B.pre.v1'),
+      other: id(peer),
+      decision: 'link',
+    })
   return { ...state, start, s: await state.read() }
 }
 function linkage(s: Shelf) {
@@ -192,7 +203,10 @@ if (process.env.AIS_P6_DIR) {
         await stepTask(ctx, run.id, run.revision)
         expect((await readReport(ctx, run.id)).target.library).toBe(l.id)
         expect(view(l.id).uses).toBe(1)
-        expect((await readAgentTurns(ctx, app(l.id), 'copy'))[0].sources.length).toBeGreaterThan(1)
+        const copy = (await readAgentTurns(ctx, app(l.id), 'copy'))[0]
+        expect(copy.sources.length).toBeGreaterThan(1)
+        expect(copy.answer).toBe(textOf(answer))
+        expect(copy.paper?.delivery).toEqual(answer.delivery)
       }
       const initial = await workspace(ctx)
       expect(initial.tasks).toHaveLength(2)
@@ -255,6 +269,15 @@ if (process.env.AIS_P6_DIR) {
       expect(rows()).toHaveLength(0)
       expect(app().uses).toBe(0)
       const first = await askPaper(ctx, { ...prompt, agent })
+      const { readRetrieval } = await import('../../src/application/readRetrieval')
+      for (const result of [debug, first]) {
+        const run = result.execution!
+        const trace = await readRetrieval(ctx, run.id, run.retrievalVersion)
+        if (!('detail' in trace)) throw Error(trace.state)
+        expect(trace.detail.nodes[7].output.map((x) => x.claim)).toEqual(
+          result.facts.map((f) => f.id),
+        )
+      }
       expect(reviewAnswer(shelf, first).heading).toBe('统计口径变化')
       const turn = app().turns[0]
       expect(
@@ -672,3 +695,120 @@ if (process.env.AIS_P6_DIR) {
     expect(judge(s, bench[2], altered).pass).toBe(false)
   }, 1200000)
 }
+
+if (process.env.AIS_P6_DIR)
+  it('P41 六份独立原件，反馈按观点送审，重复提交及撤权不影响原题集、流量和证据', async () => {
+    const { m, table: t, lib } = await ingestPublicPapers()
+    prepareDirectory(m)
+    const ctx = {
+      role: 'a' as const,
+      epoch: m.epoch,
+      session: m.sessions.a.revision,
+      generation: m.directory!.changes.a,
+    }
+    const spy = vi.spyOn(db, 'transact').mockImplementation(async (_mode, fn) => fn(m, t))
+    try {
+      const { operationView } = await import('../../src/application/operations')
+      const { matching, locationKey } = await import('../../src/domain/operations')
+      const { submitAnswerDraft } = await import('../../src/application/answerDrafts')
+      const { analysis, table } = await import('../../src/domain/analysis')
+      const { assets } = await import('../../src/domain/assets')
+      const id = 'p41-agent'
+      applyAgent(m, 'a', { op: 'paperAssistant', id, library: lib.id })
+      const agent = m.agents!.find((v) => v.id === id)!
+      const before = await workspace(ctx)
+      const initial = assets(m, 'a', '本地记录')
+      const a = await askPaper(ctx, {
+        question: '正式版说穿心莲组肺炎发生率显著更低吗？',
+        library: lib.id,
+        remote: false,
+        agent: { id, thread: 'test41', parent: '', channel: '站内', version: 1 },
+      })
+      const turn = agent.turns[0]
+      const rows = () => operationView(m, 'a').rows.filter((r) => r.app === id)
+      expect(rows()).toHaveLength(1)
+      expect(matching(rows(), 'P10', {})).toHaveLength(0)
+      const cfg = { app: id, turn: turn.id, answer: turn.answerId!, execution: a.execution!.id }
+      expect(rows()[0].answer).toEqual(textOf(a))
+      const report = analysis(m, lib, 'a')
+      const { readAnalysis } = await import('../../src/application/service')
+      vi.stubGlobal('IDBKeyRange', { bound: (prefix: unknown) => prefix })
+      try {
+        const stats = await readAnalysis(ctx, lib.id, 'chunks', {}, '')
+        expect(stats.rows).toHaveLength(3)
+        expect(stats.rows.every((row) => row[4] === 'v1' && Number(row[5]) > 0)).toBe(true)
+      } finally {
+        vi.unstubAllGlobals()
+      }
+      expect(table(report, 'organizations', {}).rows[0][0]).toBe('1')
+      expect(table(report, 'external', {}).rows).toHaveLength(0)
+      expect(assets(m, 'a', '本地记录').stock).toEqual(initial.stock)
+      const cmd = {
+        op: 'rate' as const,
+        id,
+        turn: turn.id,
+        positive: false,
+        categories: ['错引', '版本选择'],
+        note: '只用于反馈详情的说明',
+        revision: 0,
+      }
+      expect(() => applyAgent(m, 'a', { ...cmd, point: { claim: 'C1', evidence: 'E2' } })).toThrow(
+        /观点/,
+      )
+      const point = { claim: 'C2', evidence: 'E2' }
+      applyAgent(m, 'a', { ...cmd, point })
+      applyAgent(m, 'a', { ...cmd, point })
+      const row = rows()[0]
+      expect(row.feedback).toMatchObject({ point, revision: 1 })
+      expect(row.research?.paragraphs?.find((v) => v.id === 'C2')?.text).toContain('0.039')
+      expect(row.sources.find((v) => v.claim === 'E2')?.page).toBe(12)
+      expect(matching(rows(), 'P10', { app: id, reason: '错引' })).toHaveLength(1)
+      expect(matching(rows(), 'P10', { reason: '依据不足' })).toHaveLength(0)
+      m.paperInstall = { library: lib.id, slots: {} }
+      expect(matching(rows(), 'P09', {})).toHaveLength(0)
+      expect(matching(rows(), 'P10', { scope: '演示记录', reason: '错引' })).toHaveLength(1)
+      expect(matching(rows(), 'P11', { locate: locationKey(row) })[0].answerId).toBe(turn.answerId)
+      expect(analysis(m, lib, 'a').requests).toHaveLength(0)
+      expect(assets(m, 'a', '本地记录').cited).toEqual(initial.cited)
+      const x = { ...cfg, feedback: turn.feedback!.id, revision: 1, reason: '错引' }
+      await expect(submitAnswerDraft(ctx, { ...x, execution: 'another' })).rejects.toThrow()
+      await expect(submitAnswerDraft(ctx, { ...x, reason: '依据不足' })).rejects.toThrow()
+      const draft = await submitAnswerDraft(ctx, x)
+      expect(await submitAnswerDraft(ctx, x)).toMatchObject({ id: draft.id, created: false })
+      const book = await workspace(ctx)
+      expect(book.datasets).toEqual(before.datasets)
+      expect(book.tasks).toEqual(before.tasks)
+      expect(book.drafts).toHaveLength(1)
+      expect(book.drafts[0]).toMatchObject({
+        ...cfg,
+        point,
+        question: turn.question,
+        reason: '错引',
+      })
+      expect(book.drafts[0].evidence.map((e) => e.page)).toEqual([3, 12, 1])
+      expect(JSON.stringify(book.drafts)).not.toMatch(/0\.039|只用于反馈详情|expected/)
+      const review = {
+        app: id,
+        answer: turn.answerId!,
+        draftId: draft.id,
+        id: 'P41-Q',
+        action: '回答' as const,
+        claims: ['E1'],
+        expected: '',
+        forbid: '',
+        condition: '',
+        approved: false,
+      }
+      await expect(
+        publishSet(ctx, { name: 'P41', library: lib.id, rows: [], review }),
+      ).rejects.toThrow(/审核/)
+      expect((await workspace(ctx)).drafts).toHaveLength(1)
+      agent.versions[0].config.rag = false
+      expect((await workspace(ctx)).drafts).toHaveLength(0)
+      await expect(submitAnswerDraft(ctx, x)).rejects.toThrow()
+      expect(rows()).toHaveLength(0)
+      expect(await readAgentTurns(ctx, id, 'copy')).toEqual([])
+    } finally {
+      spy.mockRestore()
+    }
+  })

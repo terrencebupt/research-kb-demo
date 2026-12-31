@@ -27,6 +27,7 @@ import ConfirmBox from '../../ui/ConfirmBox.vue'
 import WritingConfig from './WritingConfig.vue'
 import TaskConfig from './TaskConfig.vue'
 import Chat from './Chat.vue'
+import PaperChat from '../knowledge/PaperChat.vue'
 import Params from './Params.vue'
 import Sources from './Sources.vue'
 import Links from './Links.vue'
@@ -64,6 +65,39 @@ const c = ref<Config>(),
   original = ref(''),
   rev = ref(0),
   generation = ref(0)
+const debugLibrary = ref('')
+const researchSources = computed(
+  () =>
+    s.data?.knowledge.libraries.filter(
+      (l) =>
+        l.research &&
+        c.value?.rag &&
+        bound(c.value).includes(l.id) &&
+        l.state === '使用中' &&
+        l.level >= 2,
+    ) ?? [],
+)
+const currentLibrary = computed(() =>
+  researchSources.value.find((l) => l.id === debugLibrary.value),
+)
+const invalidSource = computed(
+  () =>
+    c.value?.rag &&
+    bound(c.value).some(
+      (id) =>
+        !s.data?.knowledge.libraries.some(
+          (l) => l.id === id && l.state === '使用中' && (!l.research || l.level >= 2),
+        ),
+    ),
+)
+watch(
+  () => researchSources.value.map((l) => l.id).join(','),
+  (ids, prev) => {
+    debugLibrary.value =
+      !prev && !invalidSource.value && researchSources.value.length === 1 ? ids : ''
+  },
+  { immediate: true },
+)
 const dialog = ref(''),
   error = ref(''),
   fail = ref(false),
@@ -420,7 +454,12 @@ function back() {
               </button>
             </div>
           </template>
-          <Sources v-else-if="page === '知识配置'" v-model="c" :key="generation" />
+          <Sources
+            :published="app.researchLibraries"
+            v-else-if="page === '知识配置'"
+            v-model="c"
+            :key="generation"
+          />
           <Params v-else-if="page === '参数配置'" v-model="c" :prompts="app.edit!.prompts" />
           <template v-else-if="page === '界面配置'">
             <button class="action ag-push" @click="dialog = 'preview'">预览界面</button>
@@ -513,11 +552,45 @@ function back() {
           <div v-else-if="debug" class="ag-debug">
             <div class="stack">
               <Params v-model="c" :prompts="app.edit!.prompts" /><Sources
+                :published="app.researchLibraries"
                 v-model="c"
                 :key="generation"
               />
             </div>
-            <Chat :app="app" channel="调试" :debug="c" />
+            <section v-if="researchSources.length || invalidSource" class="paper-debug">
+              <label v-if="researchSources.length" class="fields"
+                >调试范围
+                <select class="field" aria-label="调试知识库" v-model="debugLibrary">
+                  <option value="" disabled>请重新选择知识库</option>
+                  <option v-for="l in researchSources" :key="l.id" :value="l.id">
+                    {{ l.name }} · 库修订 {{ l.revision }}
+                  </option>
+                  <option
+                    v-if="bound(c).length > researchSources.length && !invalidSource"
+                    value="@normal"
+                  >
+                    普通问答
+                  </option>
+                </select>
+              </label>
+              <PaperChat
+                v-if="currentLibrary && currentLibrary.level >= 5"
+                :key="currentLibrary.id"
+                :library="currentLibrary"
+              />
+              <Chat
+                v-else-if="debugLibrary === '@normal' && !invalidSource"
+                :app="app"
+                channel="调试"
+                :debug="c"
+              />
+              <p role="alert" v-else>
+                {{
+                  currentLibrary ? '没有该库的调试权限。' : '来源已变更或不可用，请重新选择知识库。'
+                }}
+              </p>
+            </section>
+            <Chat v-else :app="app" channel="调试" :debug="c" />
           </div>
           <Records v-else :key="page" :app="app" :feedback="page === '反馈历史'" />
           <label class="caption" v-if="editable"
@@ -623,3 +696,25 @@ function back() {
     应用不存在或无权编辑。<RouterLink class="text-action" to="/agent">返回智能体</RouterLink>
   </div>
 </template>
+<style scoped>
+.paper-debug {
+  min-width: 0;
+  min-height: 0;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  overflow: auto;
+}
+.paper-debug > label {
+  padding: 6px 12px;
+  min-height: 46px;
+}
+.paper-debug select {
+  flex: 1;
+  min-width: 0;
+}
+@media (max-width: 960px) {
+  .paper-debug {
+    height: 720px;
+  }
+}
+</style>

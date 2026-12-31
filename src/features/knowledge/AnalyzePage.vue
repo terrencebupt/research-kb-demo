@@ -8,6 +8,7 @@ import {
   type LibraryView,
 } from '../../domain/knowledge'
 import { saveAdvanced, useLibrary } from './library'
+import PaperOptions from './PaperOptions.vue'
 import ParseGuide from './ParseGuide.vue'
 import ChunkControls from './ChunkControls.vue'
 import ConfirmBox from '../../ui/ConfirmBox.vue'
@@ -19,6 +20,9 @@ const { s } = useLibrary(),
 const form = ref({ ...initialConfig(), ...props.library.config! })
 const original = ref({ ...form.value })
 const names = {
+  paperPages: '来源页码',
+  paperTables: '表头与行号定位',
+  paperKind: '自动填入稿别',
   embedding: 'Embedding 模型',
   strategy: '解析策略',
   model: '数据处理模型',
@@ -38,6 +42,9 @@ const changes = computed(() =>
       (k !== 'separator' || form.value.chunk === '分隔符'),
   ),
 )
+function display(key: string, value: unknown) {
+  return key.startsWith('paper') ? (value === false ? '关闭' : '开启') : (value ?? '默认')
+}
 const numeric = computed(() => chunks.slice(0, 2).includes(form.value.chunk))
 const dirty = computed(() => changes.value.length > 0)
 const { confirming, decide } = useDirtyGuard(dirty, () => {})
@@ -80,6 +87,7 @@ async function save() {
     </div>
     <section class="section stack">
       <h2>检索与解析</h2>
+      <PaperOptions v-if="library.research" :config="form" @change="form = $event" />
       <div class="two">
         <label class="label"
           >Embedding 模型<select class="field" v-model="form.embedding">
@@ -167,7 +175,7 @@ async function save() {
       @confirm="save"
       ><div class="stack">
         <p v-for="k in changes" :key="k">
-          {{ names[k] }}　{{ original[k] ?? '默认' }} → {{ form[k] ?? '默认' }}
+          {{ names[k] }}　{{ display(k, original[k]) }} → {{ display(k, form[k]) }}
         </p>
         <p>仅影响新提交，历史结果保留。更换维度后旧资料需手动重新处理才能参与当前调试。</p>
       </div></ConfirmBox

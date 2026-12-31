@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
+import { chunkTarget } from '../../domain/paperPosition'
+import { paperEdition } from '../../domain/paperIntake'
 import { Search, Plus, Merge } from 'lucide-vue-next'
 import type { LibraryView, ItemView } from '../../domain/knowledge'
 import { mergeParts, type Part, type Version } from '../../domain/documents'
@@ -78,7 +80,7 @@ function accept() {
   if (dialog.value === '合并切片') draft.value = merged.value
   else {
     if (dialog.value === '新增切片') copy.push({ page: copy.at(-1)?.page ?? 1, text })
-    else copy[index.value] = { ...copy[index.value], text }
+    else copy[index.value] = { page: copy[index.value].page, text }
     draft.value = copy
   }
   selected.value = []
@@ -146,6 +148,39 @@ async function publish() {
         ><span class="caption">第 {{ p.page }} 页　{{ Array.from(p.text).length }} 字</span>
         <button class="plain push" @click="show('摘要标签', p.i)">摘要标签</button>
         <button class="text-action" v-if="editable" @click="show('知识精调', p.i)">知识精调</button>
+      </div>
+      <div v-if="library.research && version.paperIndex" class="fields caption">
+        <span>{{ paperEdition(version.paperIndex) }} · 文件 v{{ version.n }}</span>
+        <template
+          v-if="
+            !draft &&
+            !item.republishRequired &&
+            item.published === version.n &&
+            p.position &&
+            chunkTarget(library.id, item.id, version, p, p.i)
+          "
+        >
+          <span :title="p.position.extraction"
+            >抽取批次 {{ p.position.extraction.slice(0, 8) }}</span
+          >
+          <span :title="p.position.fingerprint"
+            >指纹 {{ p.position.fingerprint.slice(0, 10) }}</span
+          >
+          <RouterLink class="text-action" :to="chunkTarget(library.id, item.id, version, p, p.i)!"
+            >定位原文 · 第 {{ p.page }} 页 · 偏移 {{ p.position.start }}–{{
+              p.position.end
+            }}</RouterLink
+          >
+        </template>
+        <span v-else
+          >{{
+            draft
+              ? '修订稿待发布'
+              : item.published !== version.n
+                ? '非当前发布修订'
+                : '缺少可靠原文偏移'
+          }}，无法定位</span
+        >
       </div>
       <p>{{ p.text }}</p>
     </section>

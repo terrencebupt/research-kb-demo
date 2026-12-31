@@ -2,7 +2,7 @@ import { canReadUsage, canViewTurn } from './citations'
 import type { Execution } from './paperExecution'
 import { beijing } from './documents'
 import { authorized } from './permissions'
-import fixture from '../../docs/reference/02f-samples.json'
+import fixture from '../../docs/reference/02f-samples.json' with { type: 'json' }
 import { access, agents } from './agents'
 import { stamp, type Meta, type Role } from './model'
 import { percent } from './governance'
@@ -47,7 +47,7 @@ export type Call = {
 }
 export function executionCall(e: Execution, app: string | null): Call | undefined {
   const c = e.request
-  if (!c || c.upstream !== '已响应') return
+  if (!c?.id || c.upstream !== '已响应') return
   return {
     id: c.id,
     message: e.answerId ?? e.id,
@@ -99,20 +99,7 @@ export function calls(m: Meta, r: Role, group: string, now = Date.now()) {
           if (c && c.message === turn.answerId) list.push({ ...c, link })
           continue
         }
-        if (!a.selected.length) continue
-        list.push({
-          id: turn.id,
-          link,
-          message: turn.answerId || turn.id,
-          app: app.id,
-          name: a.model,
-          code: a.model,
-          type: 'LLM',
-          at: beijing(turn.time),
-          status: '成功',
-          ms: a.elapsed,
-          tokens: a.tokens || undefined,
-        })
+        // Legacy selections without a confirmed request are not usage receipts.
       }
   }
   function convert(c: (typeof fixture.calls)[number] | typeof fixture.j04.call, at: string) {
@@ -251,12 +238,21 @@ export function modelReport(data: Usage, from: string, to: string, category: str
     unassigned: apps.find((a) => !a.id),
   }
 }
-export type Filters = { name: string; message: string; behavior: string; status: string }
+export type Filters = {
+  origin?: string
+  execution?: string
+  name: string
+  message: string
+  behavior: string
+  status: string
+}
 export function details(rows: Entry[], f: Filters, ascending = false) {
   return rows
     .filter(
       (r) =>
         r.name.toLowerCase().includes(f.name.trim().toLowerCase()) &&
+        (!f.origin || r.origin === f.origin) &&
+        (!f.execution || r.executionId === f.execution.trim()) &&
         (!f.message || r.message === f.message.trim()) &&
         (!f.behavior || f.behavior === r.behavior) &&
         (!f.status || f.status === r.status),
@@ -264,6 +260,7 @@ export function details(rows: Entry[], f: Filters, ascending = false) {
     .sort((a, b) => (ascending ? 1 : -1) * (a.at.localeCompare(b.at) || a.id.localeCompare(b.id)))
 }
 export function detailSheet(rows: Entry[], amount: boolean) {
+  const traced = rows.some((r) => r.executionId)
   return [
     [
       '调用 ID',
@@ -275,6 +272,7 @@ export function detailSheet(rows: Entry[], amount: boolean) {
       '请求时间',
       '状态',
       '耗时（ms）',
+      ...(traced ? ['执行来源', '执行编号'] : []),
     ],
     ...rows.map((c) => [
       c.id,
@@ -286,6 +284,7 @@ export function detailSheet(rows: Entry[], amount: boolean) {
       c.at.replace('T', ' '),
       c.status,
       String(c.ms ?? '—'),
+      ...(traced ? [c.origin ?? '—', c.executionId ?? '—'] : []),
     ]),
   ]
 }

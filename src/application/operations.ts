@@ -3,6 +3,7 @@ import { roles, stamp, type Meta, type Role } from '../domain/model'
 import { resolveFeedback, type Resolution } from '../domain/feedback'
 import { examples, exampleTurns } from '../domain/operationSamples'
 import { viewTurn, canListPaperTurn, canInspectAgent as authorized } from './agentAnswers'
+import { presetId } from '../domain/paperSources'
 import { usable } from './agentSources'
 
 export type OperationCommand = Resolution & {
@@ -92,6 +93,12 @@ export function operationView(m: Meta, r: Role, sample = '', now = Date.now()) {
       const code = String(Object.keys(roles).indexOf(t.user) + 1).padStart(3, '0')
       return [
         {
+          sourceKind: sample
+            ? '独立样例'
+            : t.paper &&
+                (t.paper.library === presetId || t.paper.library === m.paperInstall?.library)
+              ? '演示记录'
+              : '业务记录',
           app: a.id,
           appName: t.appName,
           version: t.version,
@@ -105,10 +112,16 @@ export function operationView(m: Meta, r: Role, sample = '', now = Date.now()) {
             ? {
                 library: paper.library,
                 revision: paper.revision,
+                paragraphs: paper.delivery?.paragraphs,
+                executionId: paper.execution?.id,
+                recorded: !!paper.record,
+                pending: [] as string[],
+
+                replay: paper.delivery?.method === '历史回放',
                 mode:
                   paper.model === '本地降级'
                     ? '本地降级'
-                    : paper.execution?.request?.upstream === '已响应' || paper.selected.length
+                    : paper.execution?.request?.upstream === '已响应'
                       ? '实时模型'
                       : '本地核验',
                 previous: previous?.paper
@@ -143,10 +156,11 @@ export function operationView(m: Meta, r: Role, sample = '', now = Date.now()) {
               ) ?? ''),
           answer: safe.answer,
           sources: safe.sources.map(
-            ({ title, scope, v, page, index, quote, path, anchorStart }) => {
-              const fact = paper?.facts.find(
-                (c) => c.source.path === path && c.source.index === index,
-              )
+            ({ title, scope, v, page, index, quote, path, anchorStart }, i) => {
+              const fact =
+                paper?.facts[i]?.source.path === path && paper?.facts[i]?.source.index === index
+                  ? paper.facts[i]
+                  : paper?.facts.find((c) => c.source.path === path && c.source.index === index)
               return {
                 title,
                 scope,
@@ -173,9 +187,7 @@ export function operationView(m: Meta, r: Role, sample = '', now = Date.now()) {
             ? t.answerId === 'Q1' && r === 'a'
               ? 'M1'
               : ''
-            : (safe.paper?.execution?.request?.upstream === '已响应' ||
-                  safe.paper?.selected.length) &&
-                access(a, r) >= 2
+            : safe.paper?.execution?.request?.upstream === '已响应' && access(a, r) >= 2
               ? t.answerId!
               : '',
         },

@@ -2,7 +2,7 @@
 import { assetPath } from '../infra/paths'
 import { computed, ref, watch, nextTick, onMounted, onBeforeUnmount } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { Bell, Search, ChevronsUpDown, ArrowLeft } from 'lucide-vue-next'
+import { Bell, Search, ChevronsUpDown, ArrowLeft, ChevronLeft, ChevronRight } from 'lucide-vue-next'
 import { usePersonal } from '../features/personal/usePersonal'
 import '../features/personal/personal.css'
 import { useSession } from '../application/session'
@@ -45,6 +45,13 @@ const sub = computed(() => layout.value === 'modules')
 const railKey = 'ais.sidebar.' + session.role
 const expanded = ref(route.path !== '/home' && sessionStorage.getItem(railKey) === 'open')
 const wide = computed(() => expanded.value || sub.value)
+const phone = window.matchMedia('(max-width: 800px)')
+const narrow = ref(phone.matches)
+const overlay = computed(
+  () => narrow.value && !sub.value && expanded.value && (!editor.value || !permitted.value),
+)
+const toggleButton = ref<HTMLButtonElement>()
+const navigation = ref<HTMLElement>()
 const primary = computed(() =>
   groups(
     main.filter((i) =>
@@ -180,16 +187,43 @@ function showTip(e: Event, label: string) {
   if (wide.value || document.querySelector('dialog[open]')) return
   const control = (e.target as HTMLElement).closest('a,button')
   if (!control || control.classList.contains('rail-toggle')) return
+  if (e.type === 'focusin' && navigation.value?.contains(control))
+    control.scrollIntoView({ block: 'nearest' })
   const box = control.getBoundingClientRect()
   if (box) tip.value = { label, x: box.right + 12, y: box.top + box.height / 2 }
 }
+function onMenuScroll() {
+  tip.value = undefined
+  if (wide.value) return
+  const focused = navigation.value?.querySelector<HTMLElement>('a:focus-visible')
+  if (!focused) return
+  const frame = navigation.value!.getBoundingClientRect()
+  const box = focused.getBoundingClientRect()
+  if (box.top >= frame.top && box.bottom <= frame.bottom)
+    tip.value = {
+      label: focused.getAttribute('aria-label') || '',
+      x: box.right + 12,
+      y: box.top + box.height / 2,
+    }
+}
+function closeOverlay() {
+  if (!overlay.value) return
+  expanded.value = false
+  tip.value = undefined
+  toggleButton.value?.focus({ preventScroll: true })
+}
 function toggle() {
   expanded.value = !expanded.value
-  sessionStorage.setItem(railKey, expanded.value ? 'open' : 'closed')
+  if (!narrow.value) sessionStorage.setItem(railKey, expanded.value ? 'open' : 'closed')
   tip.value = undefined
+  if (overlay.value)
+    nextTick(() =>
+      navigation.value?.querySelector<HTMLElement>('a.active, a[aria-current="page"]')?.focus(),
+    )
 }
-function home() {
-  if (route.path === '/home') panel.value?.scrollTo(0, 0)
+function selectMenu(path: string) {
+  if (path === '/home' && route.path === '/home') panel.value?.scrollTo(0, 0)
+  closeOverlay()
 }
 function shortcut(e: KeyboardEvent) {
   if (
@@ -202,9 +236,10 @@ function shortcut(e: KeyboardEvent) {
   )
     return
   e.preventDefault()
-  if (!document.querySelector('dialog[open]:not(.search)')) global.value?.open()
+  if (!document.querySelector('dialog[open]:not(.search)')) openSearch()
 }
 function openSearch() {
+  closeOverlay()
   tip.value = undefined
   global.value?.open()
 }
@@ -221,6 +256,7 @@ watch(
   () => route.fullPath,
   async () => {
     account.value = false
+    if (narrow.value && !sub.value) expanded.value = false
     tip.value = undefined
     entry = history.state.aisEntry
     if (sub.value) {
@@ -242,12 +278,24 @@ watch(
   { immediate: true },
 )
 function revealMenu() {
-  document.querySelector('.rail nav .active')?.scrollIntoView({ block: 'nearest' })
+  navigation.value?.querySelector('.active')?.scrollIntoView({ block: 'nearest' })
+}
+function resizeRail() {
+  if (narrow.value !== phone.matches) {
+    narrow.value = phone.matches
+    expanded.value = !narrow.value && sessionStorage.getItem(railKey) === 'open'
+  }
+  tip.value = undefined
+  nextTick(revealMenu)
 }
 watch(wide, revealMenu, { flush: 'post' })
-onMounted(() => window.addEventListener('keydown', shortcut))
+onMounted(() => {
+  window.addEventListener('keydown', shortcut)
+  window.addEventListener('resize', resizeRail)
+})
 onBeforeUnmount(() => {
   window.removeEventListener('keydown', shortcut)
+  window.removeEventListener('resize', resizeRail)
   off()
 })
 const drawer = ref(false)
@@ -267,10 +315,12 @@ watch(
 )
 </script>
 <template>
-  <div class="shell" :class="{ wide }" :data-layout="layout" @focusout="tip = undefined">
+  <div class="shell" :class="{ wide, overlay }" :data-layout="layout" @focusout="tip = undefined">
+    <div v-if="overlay" class="rail-shade" @click="closeOverlay" />
     <aside
       v-if="!editor || !permitted"
       class="rail"
+      @keydown.esc="closeOverlay"
       @focusin="showTip($event, ($event.target as HTMLElement).getAttribute('aria-label') || '')"
       @mouseleave="tip = undefined"
     >
@@ -283,7 +333,7 @@ watch(
               ? '知识管理平台'
               : session.data?.settings.brand.name
           "
-          @click="home"
+          @click="selectMenu('/home')"
           @mousemove="
             showTip(
               $event,
@@ -338,7 +388,7 @@ watch(
           ><kbd>{{ /Mac/.test(navigatorPlatform) ? '⌘' : 'Ctrl+' }}K</kbd></template
         >
       </button>
-      <nav aria-label="侧栏导航" @scroll="tip = undefined">
+      <nav ref="navigation" id="primary-nav" aria-label="侧栏导航" @scroll="onMenuScroll">
         <template v-if="sub">
           <div v-for="group in secondary" :key="group.label" class="nav-group">
             <h3>{{ t(group.label) }}</h3>
@@ -385,7 +435,7 @@ watch(
               class="rail-link"
               :class="{ active: menu === i.path }"
               :aria-current="menu === i.path ? 'page' : undefined"
-              @click="i.path === '/home' && home()"
+              @click="selectMenu(i.path)"
               @mousemove="showTip($event, t(i.label))"
               @mouseleave="tip = undefined"
               ><component :is="i.icon" /><span v-if="wide">{{ t(i.label) }}</span></RouterLink
@@ -412,12 +462,15 @@ watch(
       </div>
       <button
         v-if="!sub"
+        ref="toggleButton"
         class="rail-toggle"
+        aria-controls="primary-nav"
+        :title="t(wide ? '收起' : '展开')"
         :aria-label="t(wide ? '收起' : '展开')"
         :aria-expanded="wide"
         @click="toggle"
       >
-        <span />
+        <ChevronLeft v-if="wide" :size="16" /><ChevronRight v-else :size="16" />
       </button>
     </aside>
     <button
@@ -448,7 +501,7 @@ watch(
         d.title
       }}</RouterLink>
     </div>
-    <main ref="panel" class="shell-body" tabindex="-1">
+    <main ref="panel" class="shell-body" tabindex="-1" :inert="overlay">
       <div v-if="showTree && library" class="compact-tree fields">
         <button class="action" :aria-expanded="drawer" @click="drawer = !drawer">目录</button>
         <RouterLink class="cut" :to="'/knowledge/' + library.id + '/0/folder'">{{
@@ -609,7 +662,10 @@ kbd {
 }
 nav {
   min-height: 0;
-  overflow: auto;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scroll-padding-block: 4px;
   flex: 1;
   padding: 0 8px 8px;
   scrollbar-width: none;
@@ -686,19 +742,104 @@ small {
   top: calc(50% - 24px);
   height: 48px;
   width: 28px;
-  text-align: left;
-  padding-left: 8px;
+  display: grid;
+  align-items: center;
+  color: var(--muted);
 }
-.rail-toggle span {
-  display: block;
-  background: var(--zinc-400);
-  width: 2px;
-  height: 16px;
-  border-radius: 2px;
+.rail-toggle svg {
+  width: 18px;
+  height: 32px;
+  background: var(--aside);
+  border: 1px solid var(--line);
+  border-left: none;
+  border-radius: 0 8px 8px 0;
 }
-.rail-toggle:hover span {
-  background: var(--ink);
-  height: 24px;
+.rail-toggle:hover svg,
+.rail-toggle:focus-visible svg {
+  background: var(--subtle);
+  color: var(--accent);
+}
+.rail-link:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+/* Keep the first row aligned with the original header at laptop heights. */
+@media (min-height: 720px) and (max-height: 809px) {
+  .wide .nav-group {
+    gap: 1px;
+  }
+  .wide .nav-group + .nav-group {
+    margin-top: 12px;
+  }
+}
+@media (max-height: 719px) {
+  .search-box,
+  .wide .search-box {
+    margin-block: 4px 8px;
+  }
+  .nav-group {
+    gap: 1px;
+  }
+  .nav-group + .nav-group {
+    margin-top: 2px;
+  }
+  .wide .nav-group + .nav-group {
+    margin-top: 8px;
+  }
+  .wide h3 {
+    margin-bottom: 0;
+  }
+  nav {
+    padding-bottom: 4px;
+  }
+}
+@media (max-height: 639px) and (min-width: 801px) {
+  .wide nav .rail-link {
+    height: 29px;
+  }
+}
+@media (max-height: 719px) {
+  nav {
+    background:
+      linear-gradient(var(--aside), var(--aside)) center bottom / 100% 12px no-repeat local,
+      linear-gradient(transparent, #12233f12) center bottom / 100% 10px no-repeat scroll;
+  }
+}
+@media (max-height: 599px) {
+  .rail-head {
+    height: 80px;
+    gap: 4px;
+    padding-block: 5px;
+  }
+  .wide .rail-head {
+    height: 46px;
+  }
+}
+.overlay .rail {
+  position: fixed;
+  inset: 0 auto 0 0;
+  z-index: 14;
+  max-width: calc(100vw - 32px);
+  box-shadow: 6px 0 22px #12233f1f;
+}
+.overlay .rail-toggle {
+  left: 100%;
+}
+.rail-shade {
+  position: fixed;
+  inset: 0;
+  z-index: 13;
+  background: #12233f55;
+}
+.overlay::before {
+  content: '';
+  flex: 0 0 var(--rail);
+}
+.overlay .tree {
+  visibility: hidden;
+}
+.overlay .rail-link {
+  min-height: 36px;
 }
 .rail-tip {
   position: fixed;

@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { useRoute, useRouter } from 'vue-router'
+import { studyLabel } from '../../domain/paperQA'
 import { recordShelf } from '../../domain/paperTurnRecord'
 import ReplyProgress from './ReplyProgress.vue'
 import ExecutionTrace from '../knowledge/ExecutionTrace.vue'
@@ -33,11 +34,19 @@ import {
   Square,
   Settings2,
 } from 'lucide-vue-next'
-import { categories, expand, official, type Config, type Turn } from '../../domain/agents'
+import {
+  categories,
+  paperCategories,
+  expand,
+  official,
+  type Config,
+  type Turn,
+} from '../../domain/agents'
 import type { AgentView } from '../../application/agentAnswers'
 import { readAgentTurns } from '../../application/service'
 import { useSession } from '../../application/session'
 import SurfaceLayer from '../../ui/SurfaceLayer.vue'
+import { safeText } from '../../domain/retrievalTrace'
 import { send, editPath, clipboard } from './shared'
 const p = defineProps<{ app: AgentView; channel: Turn['channel']; debug?: Config }>()
 const s = useSession(),
@@ -135,6 +144,10 @@ const {
   followups,
   submitPaper,
 } = usePaperTurns(p, thread, turns, input, busy, remember, change, key)
+function stopReply() {
+  cancel()
+  nextTick(() => composer.value?.focus({ preventScroll: true }))
+}
 function prefill(question: string) {
   input.value = question
   recent.value = false
@@ -150,6 +163,7 @@ watch(
   { flush: 'sync' },
 )
 function change(k: string = crypto.randomUUID()) {
+  readerTurn.value = ''
   if (pending.value) cancel()
   if (paperMode.value && input.value && turns.value.length) drafts.set(thread.value, input.value)
   else drafts.delete(thread.value)
@@ -258,7 +272,7 @@ async function copyAnswer(t: Turn) {
       const links = row.paper?.facts.map(
         (f) => '[' + f.id + '] ' + new URL(appPath(f.source.path), location.href).href,
       )
-      return clipboard([row.answer, ...(links || [])].join('\n'))
+      return clipboard([safeText(row.answer), ...(links || [])].join('\n'))
     }
   } catch {
     // 读取失败时不能退回复制旧文本。
@@ -279,7 +293,14 @@ const selected = ref(''),
   reasons = ref<string[]>([]),
   failed = ref(false),
   error = ref('')
+const claim = ref(''),
+  evidence = ref('')
+const rated = computed(() => turns.value.find((t) => t.id === selected.value)?.paper)
+const parts = computed(() => rated.value?.delivery?.paragraphs ?? [])
+const anchors = computed(() => parts.value.find((p) => p.id === claim.value)?.citations ?? [])
 function negative(t: Turn) {
+  claim.value = t.feedback?.point?.claim || ''
+  evidence.value = t.feedback?.point?.evidence || ''
   selected.value = t.id
   revision.value = t.feedback?.revision ?? 0
   note.value = t.feedback?.note ?? ''
@@ -301,6 +322,10 @@ async function rate(turn: string, positive: boolean, rev: number) {
       revision: rev,
       note: note.value,
       categories: reasons.value,
+      point:
+        !positive && claim.value
+          ? { claim: claim.value, evidence: evidence.value || undefined }
+          : undefined,
     })
   )
     selected.value = ''
@@ -429,7 +454,7 @@ async function rate(turn: string, positive: boolean, rev: number) {
         <select
           v-if="!debug && app.researchLibraries.length"
           v-model="chosen"
-          :disabled="busy"
+          :disabled="busy && !pending"
           @change="chooseLibrary"
           class="kb-picker"
           aria-label="会话知识库"
@@ -441,8 +466,9 @@ async function rate(turn: string, positive: boolean, rev: number) {
             :key="lib.id"
             :value="lib.id"
           >
-            科研问答 · {{ lib.name }}
+            科研问答 · {{ lib.name }} · 库修订 {{ lib.revision }}
           </option>
+          <option v-if="chosen && !research" :value="chosen" disabled>请重新选择知识库</option>
           <option value="">普通问答</option></select
         ><small v-if="!paperMode" class="scope-name">本地模拟</small>
         <RouterLink class="text-action ag-push" v-if="app.edit && !debug" :to="editPath(id)"
@@ -514,6 +540,9 @@ async function rate(turn: string, positive: boolean, rev: number) {
             <img v-if="config.avatar" class="reply-icon" :src="config.avatar" alt="" />
             <span v-else class="reply-icon"><Bot :size="17" /></span>
             <b>{{ t.appName }}</b>
+            <small v-if="t.paper?.delivery" class="method-label">{{
+              t.paper.delivery.method === '本地规则' ? '本地核验' : t.paper.delivery.method
+            }}</small>
             <small v-if="debug || t.version !== app.version">{{
               debug ? '调试' : 'a' + t.version
             }}</small>
@@ -527,8 +556,9 @@ async function rate(turn: string, positive: boolean, rev: number) {
                 t.paper &&
                 shelf &&
                 t.paper.library === selectedLibrary &&
-                (t.paper.record || t.paper.revision === shelf.revision)
+                (t.paper.record || (t.paper.delivery && t.paper.revision === shelf.revision))
               "
+              :question="t.question"
               :answer="t.paper"
               :shelf="t.paper.record ? recordShelf(t.paper) : shelf"
               :can-evaluate="canEvaluate"
@@ -631,6 +661,21 @@ async function rate(turn: string, positive: boolean, rev: number) {
                   >问答详情</RouterLink
                 >
                 <RouterLink
+                  v-if="
+                    t.paper &&
+                    app.inspect &&
+                    t.feedback &&
+                    !t.feedback.positive &&
+                    canEnter(s.role, '/operation/feedback', s.data?.rights)
+                  "
+                  class="text-action"
+                  :to="{
+                    path: '/operation/feedback',
+                    query: { locate: t.feedback.id, detail: t.answerId },
+                  }"
+                  >反馈详情</RouterLink
+                >
+                <RouterLink
                   v-if="app.inspect && t.feedback && !t.feedback.positive"
                   class="text-action"
                   :to="{
@@ -689,7 +734,7 @@ async function rate(turn: string, positive: boolean, rev: number) {
           <div class="reply-heading">
             <span class="reply-icon"><Bot :size="17" /></span><b>{{ config.name }}</b>
           </div>
-          <ReplyProgress />
+          <ReplyProgress :remote="remote" />
         </div>
       </div>
       <footer v-if="!debug && chosen && !research" class="ag-compose">
@@ -739,7 +784,13 @@ async function rate(turn: string, positive: boolean, rev: number) {
               <select aria-label="研究范围" :disabled="busy" :value="work" @change="chooseWork">
                 <option value="">全部研究</option>
                 <option v-for="w in works" :key="w.id" :value="w.id">
-                  {{ preset ? (w.id.startsWith('A.') ? '四药联合治疗' : '穿心莲提取物') : w.title }}
+                  {{
+                    preset
+                      ? w.id.startsWith('A.')
+                        ? '四药联合治疗'
+                        : '穿心莲提取物'
+                      : studyLabel(w, works)
+                  }}
                 </option>
               </select>
               <select v-if="!isPages" aria-label="核验方式" v-model="remote" :disabled="busy">
@@ -758,7 +809,7 @@ async function rate(turn: string, positive: boolean, rev: number) {
               class="icon-btn ag-push"
               aria-label="停止核验"
               title="停止核验"
-              @click="cancel"
+              @click="stopReply"
             >
               <Square />
             </button>
@@ -790,9 +841,37 @@ async function rate(turn: string, positive: boolean, rev: number) {
     </section>
     <SurfaceLayer v-if="selected" title="反馈原因" @close="selected = ''">
       <div class="stack">
-        <label v-for="reason in categories" :key="reason"
+        <label v-for="reason in rated?.delivery ? paperCategories : categories" :key="reason"
           ><input type="checkbox" :value="reason" v-model="reasons" />{{ reason }}</label
         >
+        <template v-if="parts.length">
+          <label
+            >涉及观点<select
+              class="field"
+              style="width: 100%"
+              v-model="claim"
+              @change="evidence = ''"
+            >
+              <option value="">整体回答</option>
+              <option v-for="p in parts" :key="p.id" :value="p.id">
+                {{ p.id }} · {{ p.purpose }} · {{ p.text.slice(0, 28) }}
+              </option>
+            </select></label
+          >
+          <p v-if="claim" class="caption">{{ parts.find((p) => p.id === claim)?.text }}</p>
+          <label v-if="anchors.length"
+            >涉及引用<select class="field" style="width: 100%" v-model="evidence">
+              <option value="">未指定</option>
+              <option v-for="c in anchors" :key="c.id" :value="c.id">
+                {{ c.id }} · {{ c.role }} · 第
+                {{ rated?.facts.find((f) => f.id === c.id)?.source.page }} 页
+              </option>
+            </select></label
+          >
+          <small v-if="reasons.includes('错引')"
+            >请选择需要核查的观点和引用。反馈仅标记疑点。</small
+          >
+        </template>
         <textarea class="field" placeholder="补充说明" v-model="note" /><label
           ><input type="checkbox" v-model="failed" />模拟本次保存失败</label
         >

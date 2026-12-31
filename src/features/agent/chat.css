@@ -280,6 +280,12 @@
   gap: 9px;
   font-size: 14px;
 }
+.reply-heading .method-label {
+  flex-shrink: 0;
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--secondary);
+}
 .reply-heading b {
   font-weight: 600;
 }

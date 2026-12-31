@@ -3,7 +3,19 @@ import type { ReportRow, Trial } from './paperBench'
 import type { Source } from './agents'
 import type { Role } from './model'
 
+export type Gold = {
+  endpoint: string
+  optional: string
+  risk: '低' | '中' | '高'
+  editions: string[]
+  equivalents: { primary: number; source: Source }[]
+  author: Role
+  ticket: string
+  note: string
+  version: number
+}
 export type Review = {
+  gold?: Gold
   app: string
   answer: string
   previous?: import('./paperQA').PaperContext
@@ -44,11 +56,23 @@ export type Target = {
   library: string
   label: string
   revision: number
+  config?: {
+    recall: number
+    limit: number
+    weight: number
+    aggregate: boolean
+    rerank: boolean
+    rankModel: string
+    rounds: number
+    promptVersion?: number
+    near: number
+  }
   scope: string
   model: string
   kind: Dataset['kind']
 }
 export type Settings = {
+  retrievalOnly?: boolean
   caseIds?: string[]
   dataset: string
   target: Target
@@ -63,11 +87,13 @@ export type Output = {
   retrieved: string[]
   sources: Source[]
   trace: Execution
+  pendingPaper?: import('./paperQA').PaperAnswer
   paper?: ReportRow
   checksTrace?: Execution
 }
 export type Checks = Partial<Record<Dimension, boolean>>
 export type Attempt = {
+  scoreError?: string
   id: string
   started: number
   ended?: number
@@ -78,11 +104,21 @@ export type Attempt = {
   review?: { by: Role; note: string; at: number }
 }
 export type Row = {
+  retryGrade?: string
   id: string
   status: '待运行' | '运行中' | '通过' | '未通过' | '失败' | '待评审' | '已取消'
   attempts: Attempt[]
 }
 export type Run = Settings & {
+  frozen?: {
+    actor: Role
+    access: number
+    library: string
+    object: string
+    operation: string
+    standard: string
+    count: number
+  }
   exercise?: 'B01-E1'
   issueId?: string
   sealed?: boolean
@@ -147,7 +183,8 @@ export function readable(d: Pick<Dataset, 'rows'>, docs: { key: string }[]) {
       (!q.evidence || keys.has(q.evidence)) &&
       (!q.review ||
         (q.review.guards.every((k) => keys.has(k)) &&
-          q.review.anchors.every((x) => keys.has(refKey(x))))),
+          q.review.anchors.every((x) => keys.has(refKey(x))) &&
+          (q.review.gold?.equivalents ?? []).every((e) => keys.has(refKey(e.source))))),
   )
 }
 export function validateRules(d: Dataset, rules: Dimension[]) {
@@ -194,14 +231,18 @@ export function scoreCase(c: Case, out: Output, rules: Dimension[]): Checks {
       s.anchorStart === v.anchorStart &&
       s.path === v.path &&
       s.quote === v.quote
+    const groups = r.anchors.map((s, i) => [
+      s,
+      ...(r.gold?.equivalents ?? []).filter((e) => e.primary === i).map((e) => e.source),
+    ])
     if (rules.includes('检索'))
       checks.检索 = r.anchors.length
-        ? r.anchors.every((x) => out.retrieved.includes(refKey(x)))
+        ? groups.every((g) => g.some((x) => out.retrieved.includes(refKey(x))))
         : !out.retrieved.length
     if (rules.includes('引用'))
       checks.引用 =
-        r.anchors.every((x) => out.sources.some((v) => matches(x, v))) &&
-        out.sources.every((v) => r.anchors.some((x) => matches(x, v)))
+        groups.every((g) => g.some((x) => out.sources.some((v) => matches(x, v)))) &&
+        out.sources.every((v) => groups.some((g) => g.some((x) => matches(x, v))))
     if (rules.includes('回答'))
       checks.回答 =
         (r.action === '回答' ? out.sources.length > 0 : !out.sources.length) &&
@@ -224,15 +265,16 @@ export function accept(
   run: Run,
   row: Row,
   token: string,
-  result: Pick<Attempt, 'output' | 'checks' | 'error' | 'failure'>,
+  result: Pick<Attempt, 'output' | 'checks' | 'error' | 'failure' | 'scoreError'>,
 ) {
   const a = latest(row)
   if (run.state !== '运行中' || row.status !== '运行中' || !a || a.id !== token)
     throw Error('任务已变更，迟到结果已丢弃')
   Object.assign(a, result, { ended: Date.now() })
+  delete row.retryGrade
   row.status = !result.output
     ? '失败'
-    : run.rules.includes('人工评审')
+    : result.scoreError || run.rules.includes('人工评审')
       ? '待评审'
       : Object.values(result.checks).every(Boolean)
         ? '通过'
@@ -242,14 +284,36 @@ export function accept(
 }
 export type Action =
   | { op: '暂停' | '继续' | '取消' | '重试'; id?: string; approved?: boolean }
+  | { op: '重试评分'; id: string }
   | { op: '评审'; id: string; pass: boolean; note: string }
 export function control(run: Run, revision: number, x: Action, actor: Role) {
   if (run.sealed) throw Error('审批记录已锁定，请重开问题并创建新任务')
   if (run.revision !== revision || run.state === '已取消') throw Error('任务状态已变化，请刷新')
-  if (x.op === '评审') {
+  if (x.op === '重试评分') {
+    const row = run.rows.find((r) => r.id === x.id)
+    const last = row && latest(row)
+    if (
+      run.state !== '待评审' ||
+      !row ||
+      row.status !== '待评审' ||
+      !last?.scoreError ||
+      !last.output
+    )
+      throw Error('没有可重试的评分记录')
+    row.retryGrade = last.id
+    row.status = '待运行'
+    run.state = '运行中'
+  } else if (x.op === '评审') {
     const row = run.rows.find((r) => r.id === x.id)
     const a = row && latest(row)
-    if (!row || row.status !== '待评审' || !a?.output || !x.note.trim() || x.note.length > 500)
+    if (
+      !row ||
+      row.status !== '待评审' ||
+      !a?.output ||
+      a.scoreError ||
+      !x.note.trim() ||
+      x.note.length > 500
+    )
       throw Error('请选择待评审题目并填写评审意见')
     a.checks.人工评审 = x.pass
     a.review = { at: Date.now(), by: actor, note: x.note.trim() }

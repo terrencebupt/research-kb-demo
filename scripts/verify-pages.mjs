@@ -25,7 +25,7 @@ const inputs = [
   ...(await files('src')),
 ]
 for (const f of await files('docs/research'))
-  if (f.endsWith('.json') && !f.includes('/p17/')) inputs.push(f)
+  if (/^docs\/research\/[^/]+\.json$/.test(f)) inputs.push(f)
 const digest = createHash('sha256')
 for (const f of inputs.sort()) digest.update(f + '\0' + hash(await readFile(f)) + '\n')
 const root = 'dist-pages'

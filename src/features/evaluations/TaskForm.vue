@@ -47,6 +47,7 @@ const past = computed(() =>
       t.dataset === dataset.value &&
       ['已完成', '待评审'].includes(t.state) &&
       t.mode !== '模拟注入' &&
+      (mode.value !== '模拟注入' || !t.retrievalOnly) &&
       t.target.app === target.value?.app &&
       t.target.scope === target.value?.scope &&
       t.target.version === target.value?.version,
@@ -55,6 +56,25 @@ const past = computed(() =>
 const source = ref(''),
   inject = ref(''),
   rules = ref<Dimension[]>(['检索', '回答', '引用'])
+const lookup = ref(false)
+const object = computed(() =>
+  target.value?.app ? '已发布智能体' : lookup.value ? '通用库检索' : '知识库问答',
+)
+const retrievalOnly = computed(() =>
+  reuse.value
+    ? !!past.value.find((x) => x.id === source.value)?.retrievalOnly
+    : mode.value === '知识调试' && d.value.kind === '制度' && lookup.value,
+)
+watch(
+  [mode, dataset],
+  () => {
+    lookup.value = false
+  },
+  { flush: 'sync' },
+)
+watch(retrievalOnly, (only) => {
+  rules.value = only ? ['检索'] : ['检索', '回答', '引用']
+})
 const online = computed(() => !isPages && !reuse.value && d.value.kind === '科研')
 const remote = ref(false),
   approved = ref(false)
@@ -97,11 +117,16 @@ watch([rows, target], () => {
   approved.value = false
   if (!rows.value.some((r) => r.id === inject.value)) inject.value = ''
 })
+function setObject(label: string) {
+  mode.value = label === '已发布智能体' ? '重新执行' : '知识调试'
+  lookup.value = label === '通用库检索'
+}
 function start() {
   emit(
     'start',
     {
       dataset: dataset.value,
+      retrievalOnly: retrievalOnly.value,
       caseIds: rows.value.map((r) => r.id),
       target: target.value,
       mode: mode.value,
@@ -127,6 +152,20 @@ function start() {
         >
           {{ l.name }} · {{ l.docs.length }} 份
         </option>
+      </select></label
+    >
+    <label v-if="!reuse"
+      >评测对象<select
+        :value="object"
+        @change="setObject(($event.target as HTMLSelectElement).value)"
+      >
+        <option v-if="book.targets.some((t) => t.library === d.library && t.app)">
+          已发布智能体
+        </option>
+        <template v-if="book.targets.some((t) => t.library === d.library && !t.app)"
+          ><option>知识库问答</option>
+          <option v-if="d.kind === '制度'">通用库检索</option></template
+        >
       </select></label
     >
     <div class="line">
@@ -209,7 +248,9 @@ function start() {
     <div class="line">
       <strong>评分规则</strong
       ><label class="check" v-for="r in dimensions" :key="r"
-        ><input type="checkbox" v-model="rules" :value="r" />{{ r }}</label
+        ><input type="checkbox" :disabled="retrievalOnly" v-model="rules" :value="r" />{{
+          r
+        }}</label
       >
     </div>
     <p>
@@ -222,6 +263,22 @@ function start() {
       }}所有已选项均通过才记为通过。
     </p>
     <div class="callout stack">
+      <strong v-if="target"
+        >冻结范围 · {{ target.label }} · r{{ target.revision }} · {{ d.name }} v{{
+          d.version
+        }}</strong
+      >
+      <small v-if="target"
+        >{{ reuse ? (mode === '模拟注入' ? '模拟副本' : '重新判分') : '重新执行' }} ·
+        {{ rules.join('、') || '未选择规则' }} ·
+        {{
+          d.rows[0].review
+            ? '独立标准 v' + d.version
+            : d.kind === '制度'
+              ? '制度规则 v1'
+              : 'P6.1 固定回归'
+        }}</small
+      >
       <label v-if="online" class="check"
         ><input type="checkbox" v-model="remote" />使用服务端模型核验（严格模式）</label
       >
@@ -237,10 +294,14 @@ function start() {
       <p v-else>
         {{
           reuse
-            ? '读取原任务的回答副本，不重新生成。'
-            : d.kind === '科研'
-              ? '本地证据核验。'
-              : '本地规则问答。'
+            ? mode === '模拟注入'
+              ? '隔离模拟，仅更改副本，不修改原成绩。'
+              : '使用原交付副本重新判分。查看原报告可直接回放，不产生新成绩。'
+            : retrievalOnly
+              ? '只检索候选版本，不生成回答。'
+              : d.kind === '科研'
+                ? '本地证据核验。'
+                : '本地规则问答。'
         }}模型调用 0 次 · 费用 0 元
       </p>
     </div>

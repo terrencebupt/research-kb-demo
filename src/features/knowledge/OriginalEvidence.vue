@@ -92,7 +92,17 @@ onBeforeUnmount(() => abort.abort())
         rel="noreferrer"
         >来源与许可</a
       >
-      <a v-if="!library || pdf" :href="appPath(original)" target="_blank" rel="noreferrer"
+      <a
+        v-if="!library || pdf"
+        :href="
+          appPath(
+            library && edition.fingerprint
+              ? original + '&fingerprint=' + edition.fingerprint
+              : original,
+          )
+        "
+        target="_blank"
+        rel="noreferrer"
         >{{ library ? '库内核验原文' : '打开原始 PDF' }}<ArrowUpRight :size="14"
       /></a>
     </div>

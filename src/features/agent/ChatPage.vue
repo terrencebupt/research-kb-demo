@@ -79,7 +79,9 @@ const permitted = computed(
     原回答不可访问。<RouterLink to="/agent" class="text-action">返回智能体</RouterLink>
   </div>
   <div v-else-if="!validLibrary" class="ag-empty">
-    绑定已变更、科研库已停用或访问权限不足。<RouterLink to="/agent" class="text-action"
+    绑定已变更、科研库已停用或访问权限不足，请重新选择知识库。<RouterLink
+      to="/agent"
+      class="text-action"
       >返回智能体</RouterLink
     >
   </div>
@@ -87,7 +89,7 @@ const permitted = computed(
     v-else-if="app?.paperBinding && !app.researchLibraries.length && app.kind === '对话'"
     class="ag-empty"
   >
-    科研库已停用或授权范围发生变化。<RouterLink to="/agent" class="text-action"
+    科研库已停用或授权范围发生变化，请重新选择知识库。<RouterLink to="/agent" class="text-action"
       >返回智能体</RouterLink
     >
   </div>

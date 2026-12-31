@@ -1,49 +1,47 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
-import { useRoute } from 'vue-router'
 import { roles, type Role } from '../../domain/model'
 import type { Verdict } from '../../domain/paperConflicts'
 import type { Finding } from '../../application/paperConflicts'
 import type { LibraryView } from '../../domain/knowledge'
 import { useLibrary, documentAction } from '../knowledge/library'
 import PaperDifference from '../knowledge/PaperDifference.vue'
-import PaperQueue from './PaperQueue.vue'
 import { paperSummary } from '../../application/governance'
 import type { paperShelf } from '../../application/paperLinks'
 type Shelf = Awaited<ReturnType<typeof paperShelf>>
 const props = defineProps<{
+  issueId: string
   library: LibraryView
   findings: Finding[]
   revision: number
   archive: Shelf['archive']
   history: Shelf['history']
 }>()
-const { base, s } = useLibrary(),
-  route = useRoute()
+const { base, s } = useLibrary()
+const linked = ref<string[]>([])
+let request = 0
+watch(
+  () => [props.issueId, props.library.id, s.data?.context, s.data?.knowledge.accessRevision],
+  async () => {
+    const token = ++request
+    linked.value = []
+    if (!s.data || !['a', 'editor'].includes(s.role)) return
+    const ctx = s.data.context
+    try {
+      const { issueBoard } = await import('../../application/issues')
+      const board = await issueBoard(ctx, '', undefined, { library: props.library.id })
+      if (token === request)
+        linked.value = board.rows.filter((r) => r.governanceId === props.issueId).map((r) => r.id)
+    } catch {
+      /* Evaluation access is independent of knowledge review. */
+    }
+  },
+  { immediate: true },
+)
 const note = ref(''),
   person = ref<Role>(),
   failure = ref('')
-const pair = computed(() => route.query.item && route.query.other)
-const rows = computed(() =>
-  props.findings
-    .filter(
-      (f) =>
-        !pair.value ||
-        [route.query.item, route.query.other].every((id) => f.papers.some((e) => e.id === id)),
-    )
-    .map((f) => paperSummary(props.library.id, props.library.name, f)),
-)
-const detail = computed(() => route.query.issue !== undefined || !!route.query.focus)
-const selected = computed(() =>
-  props.findings.find((f) =>
-    route.query.issue !== undefined
-      ? f.issueId === route.query.issue
-      : f.papers[0].id === route.query.focus &&
-        f.papers[1]?.id === route.query.peer &&
-        f.endpoint === route.query.endpoint &&
-        f.left?.arm === route.query.arm,
-  ),
-)
+const selected = computed(() => props.findings.find((f) => f.issueId === props.issueId))
 const summary = computed(
   () => selected.value && paperSummary(props.library.id, props.library.name, selected.value),
 )
@@ -59,13 +57,9 @@ const associations = computed(() =>
   props.history.filter((h) => h.ids.every((id) => selected.value?.papers.some((e) => e.id === id))),
 )
 const archived = computed(() =>
-  props.archive.filter(
-    (event) =>
-      !detail.value ||
-      (!!event.issueId && event.issueId === (selected.value?.issueId ?? route.query.issue)),
-  ),
+  props.archive.filter((event) => !!event.issueId && event.issueId === props.issueId),
 )
-const list = computed(() => base.value + '/health/issues?view=papers')
+const list = computed(() => base.value + '/health/issues?type=论文复核')
 watch(
   () => selected.value?.stamp,
   () => {
@@ -107,22 +101,13 @@ async function act(x: Verdict) {
 }
 </script>
 <template>
-  <PaperQueue v-if="!detail" :rows="rows" :pending="route.query.state === 'pending'">
-    <RouterLink v-if="pair" class="text-action" :to="list">清除版本限定</RouterLink>
-    <RouterLink class="text-action push" :to="base + '/papers'">论文版本 →</RouterLink>
-  </PaperQueue>
-  <div v-else class="fields filters">
-    <RouterLink class="text-action" :to="list">← 治理记录</RouterLink>
-    <span class="caption">{{ library.name }}</span>
-    <span v-if="selected" class="caption">{{ selected.issueId }}</span>
-  </div>
-  <p v-if="detail && !selected" class="hint" role="alert">
-    当前问题已失效或无访问权限，请重新检查版本关系及稿件权限。
-  </p>
-  <section class="box stack" v-if="selected && summary">
+  <section class="stack" v-if="selected && summary">
     <div class="fields filters">
       <h2>{{ summary.study }} · {{ summary.title }}</h2>
-      <span class="pill">{{ selected.status }}</span>
+      <span class="pill">{{ summary.workflow }}</span>
+      <span class="caption"
+        >复核结论　<strong>{{ summary.conclusion }}</strong></span
+      >
       <span class="caption"
         >处理人　{{
           summary.assignee ? roles[summary.assignee] : summary.pending ? '未分派' : '—'
@@ -131,10 +116,21 @@ async function act(x: Verdict) {
       <RouterLink
         class="text-action push"
         :to="{
-          path: base + '/papers',
-          query: { item: selected.papers[0].id, other: selected.papers[1]?.id },
+          path: base + '/' + selected.papers[0].id + '/preview',
+          query: { relations: '1', v: selected.papers[0].n, other: selected.papers[1]?.id },
         }"
         >查看版本关系 →</RouterLink
+      >
+    </div>
+    <p class="caption">{{ selected.issueId }} · {{ summary.pair }}</p>
+    <div v-if="linked.length" class="fields filters">
+      <span class="caption">关联评测问题</span>
+      <RouterLink
+        v-for="id in linked"
+        :key="id"
+        class="text-action"
+        :to="{ path: '/operation/evaluations/issues', query: { library: library.id, id } }"
+        >{{ id.slice(0, 8) }} ↗</RouterLink
       >
     </div>
     <div class="hint" v-if="notice">
@@ -143,7 +139,15 @@ async function act(x: Verdict) {
         >核对撤回声明 →</RouterLink
       >
     </div>
-    <PaperDifference :finding="selected" :base="base" />
+    <PaperDifference review :finding="selected" :base="base" />
+    <p class="hint">
+      <strong>影响范围</strong>　{{
+        selected.restricted
+          ? '撤回限制始终有效，标记误报也不能恢复作为当前证据。'
+          : '复核仅影响后续问答的证据判断。'
+      }}
+      不改变文件准入、历史回答或评测得分。
+    </p>
     <div v-if="selected.orphan" class="hint">
       原处理人已失去相关稿件的编辑权限，请管理者重新分派。
     </div>
@@ -151,6 +155,11 @@ async function act(x: Verdict) {
       <h2>复核处理</h2>
       <p class="caption" v-if="selected.status === '待验收'">
         请核对下方提交记录。退回时请说明需补充的依据。
+      </p>
+      <p class="caption" v-if="selected.actions.includes('标记误报')">
+        {{
+          selected.actions.includes('确认问题') ? '确认问题后进入待分派。' : ''
+        }}确认差异、标记误报或裁定证据不足将关闭当前工单。
       </p>
       <textarea
         class="field"
@@ -185,7 +194,7 @@ async function act(x: Verdict) {
     </template>
 
     <section class="timeline">
-      <h2>处理时间线</h2>
+      <h2>处理历史</h2>
       <div>
         <strong>稿件关系 · {{ selected.source }}</strong
         >　{{ summary.pair }}
@@ -197,7 +206,7 @@ async function act(x: Verdict) {
               : event.decision === 'separate'
                 ? '解除关联'
                 : '恢复自动识别'
-          }}{{ event.current ? '' : '（旧依据）' }}
+          }}{{ event.current ? '' : '（旧依据）' }} · {{ event.basis || '依据未记录' }}
         </p>
       </div>
       <div>
@@ -212,11 +221,11 @@ async function act(x: Verdict) {
           → {{ roles[event.assignee] }}</span
         >
         <time>{{ event.at.replace('T', ' ') }}</time>
-        <p>{{ event.note }}</p>
+        <p>{{ event.workflow || '流程状态未记录' }} · {{ event.note }}</p>
       </div>
     </section>
   </section>
-  <details class="box" v-if="archived.length && !pair">
+  <details class="box" v-if="archived.length">
     <summary>历史复核记录 · {{ archived.length }} 条（旧依据，不参与当前判定）</summary>
     <p v-for="(event, i) in archived" :key="i">
       {{ event.issueId }}　{{ event.endpoint }}　{{ event.category }}　{{

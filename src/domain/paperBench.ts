@@ -1,10 +1,12 @@
+import { consistentDelivery } from './paperDelivery'
 import { libraryPath, sourcePath, originals, presetId } from './paperSources'
 import gold from '../../docs/research/research-gold.json' with { type: 'json' }
-import extra from '../../docs/research/blind-50.json'
+import extra from '../../docs/research/blind-50.json' with { type: 'json' }
 import { score, errors } from '../../research/evaluation.mjs'
 import { grade } from '../../research/blind-score.mjs'
 import {
   planPaper,
+  textOf,
   paperWorks,
   type Question,
   type Shelf,
@@ -127,12 +129,11 @@ export function factLabel(key: string) {
 }
 // Resolve the frozen standard from the manuscript and measure alone.
 // Never use a delivered link to infer the expected destination.
-export function standardLocation(s: Shelf, library: string, key: string) {
+export function standardEvidence(s: Shelf, key: string, unique = false) {
   const f = facts[key],
     id = f.evidence_ids[0]
-  if (library === presetId) return { reference: anchorUrl(id) }
   const matches = s.editions.filter((e) => editionId(e) === f.version_id)
-  if (matches.length !== 1) return {}
+  if (matches.length !== 1) return undefined
   const e = matches[0],
     r = e.results
   const candidates = r?.outcomes.filter((o) =>
@@ -157,13 +158,21 @@ export function standardLocation(s: Shelf, library: string, key: string) {
             : v.metric === f.measure && same([v.value, ...(v.ci || [])], f.value)),
     ),
   )
+  if (unique && id !== 'B3' && matchesFact?.length !== 1) return undefined
   const row = id === 'B3' ? (r?.reason ?? r?.withdrawal) : matchesFact?.[0]?.anchor
   if (
     !row ||
     row.page !== pages[id] ||
     !e.anchors.some((a) => a.start === row.start && a.page === row.page)
   )
-    return {}
+    return undefined
+  return { e, row }
+}
+export function standardLocation(s: Shelf, library: string, key: string) {
+  if (library === presetId) return { reference: anchorUrl(facts[key].evidence_ids[0]) }
+  const match = standardEvidence(s, key)
+  if (!match) return {}
+  const { e, row } = match
   return {
     reference: libraryPath(library, e.id, e.n, row.page, row.start, e.extractionId),
     location:
@@ -222,6 +231,10 @@ const mask = (version: string, endpoint: string, m: string) => {
 // The library itself is never mutated. No expected fact or target action reaches the planner.
 export function trialInput(s: Shelf, name: string, library: string, c: Trial, remote: boolean) {
   const q: Question = { library, question: c.question, remote }
+  const masked = trialShelf(s, c)
+  return prepareTrial(masked, name, c, q)
+}
+export function trialShelf(s: Shelf, c: Trial) {
   const masked = structuredClone(s)
   if (c.remove.length) {
     for (const e of masked.editions) {
@@ -235,12 +248,25 @@ export function trialInput(s: Shelf, name: string, library: string, c: Trial, re
       (f) => !f.left || !f.right || (f.left.estimates.length && f.right.estimates.length),
     )
   }
+  return masked
+}
+function prepareTrial(masked: Shelf, name: string, c: Trial, q: Question) {
   const works = paperWorks(masked)
   const selected = works.filter((w) =>
     w.editions.some((e) => editionId(e).startsWith(c.selected + '.')),
   )
-  if (c.selected && selected.length !== 1) q.work = 'unresolved'
-  else if (c.selected) q.work = selected[0].id
+  if (c.selected) {
+    // 同一公开研究可能还存在待关联的独立稿件。只按题面明示的正式版范围
+    // 缩小候选，不使用标准答案推断研究，也不将未确认稿件合入选中组。
+    const scoped =
+      selected.length > 1 &&
+      !c.previous &&
+      /正式版|正式发表|期刊版|发表版|journal/i.test(q.question) &&
+      !/预印本|初稿|撤回|对比|比较|两版|不同版本|排除|不要|不看|不含/.test(q.question)
+        ? selected.filter((w) => w.editions.some((e) => editionId(e) === c.selected + '.journal'))
+        : selected
+    q.work = scoped.length === 1 ? scoped[0].id : 'unresolved'
+  }
   if (c.previous) {
     q.previous = planPaper(masked, name, { ...q, question: c.previous }).scope
     if (/切到|改查|换到/.test(q.question)) q.work = undefined
@@ -424,8 +450,8 @@ export function judge(
     )
       v.dest = ''
   }
-  const note = a.notice.join(' '),
-    text = a.summary
+  const note = (a.delivery?.risks ?? a.notice).join(' '),
+    text = a.delivery ? textOf(a) : a.summary
   const partial = /只支持单版|无法完成双版|不能作同口径/.test(note)
   const difference =
     !claims.length || partial
@@ -454,6 +480,7 @@ export function judge(
   const one = c.original ? score(c.original, undefined, out).quality : undefined
   const two = c.original ? undefined : grade(c, null, out).final
   const issues = new Set(one ? one.reasons : two!.tags.map((k) => labels[k] || k))
+  if (a.delivery && !consistentDelivery(a)) issues.add('交付正文与引用不一致')
   const missing = c.required.filter(
     (k) => !claims.some((x) => x.key === k && x.dest && same(x.value, facts[k].value)),
   )

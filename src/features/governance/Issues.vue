@@ -1,35 +1,139 @@
 <script setup lang="ts">
-import { ref, computed } from 'vue'
-import { useRoute } from 'vue-router'
+import { ref, computed, onBeforeUnmount } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import { roles, type Role } from '../../domain/model'
 import { beijing } from '../../domain/documents'
-import { issueStates, activeIssue, checks } from '../../domain/governance'
+import { issueStates, checks } from '../../domain/governance'
 import SurfaceLayer from '../../ui/SurfaceLayer.vue'
 import { useHealth } from './useHealth'
-const { row, base, s, library, save, error, reset } = useHealth(),
+import { usePapers } from '../knowledge/usePapers'
+import type { LibraryView } from '../../domain/knowledge'
+import { issueRows, filterIssues, type IssueFilters } from '../../application/issueQueue'
+import { tableHistory } from '../../app/pageHistory'
+import PaperQueue from './PaperQueue.vue'
+import PaperIssues from './PaperIssues.vue'
+const props = defineProps<{ library: LibraryView }>()
+const { shelf, error: paperError, load } = usePapers(props)
+const { row, base, s, save, error, reset } = useHealth(),
   route = useRoute()
-const state = ref(''),
-  priority = ref(''),
-  detection = ref(''),
-  type = ref(String(route.query.type ?? '')),
-  term = ref('')
-const id = ref(String(route.query.issue ?? '')),
+const router = useRouter()
+const cache = tableHistory('health-issues/' + props.library.id + '/' + s.role)
+const q = route.query
+const param = (k: string) => (typeof q[k] === 'string' ? String(q[k]) : '')
+const initialType = param('type') || (q.view === 'papers' ? '论文复核' : '')
+const saved = cache.saved?.issues
+const initial: IssueFilters = {
+  state:
+    param('state') === 'all'
+      ? ''
+      : param('state') || (q.type && initialType !== '论文复核' ? 'pending' : ''),
+  type: initialType,
+  priority: param('priority'),
+  detection: param('detection'),
+  term: param('term'),
+  category: param('category'),
+  conclusion: param('conclusion') || (q.view === 'papers' && !q.state ? 'all' : ''),
+}
+const filters = ref(saved?.filters ?? initial)
+const pair = ref(saved?.pair ?? !!(q.item && q.other))
+onBeforeUnmount(() =>
+  cache.save({
+    term: filters.value.term,
+    from: '',
+    to: '',
+    size: 0,
+    page: 1,
+    sort: 0,
+    issues: { filters: { ...filters.value }, pair: pair.value },
+  }),
+)
+const id = ref(param('issue')),
   note = ref(''),
   person = ref<Role>('a'),
   deadline = ref('')
 const title = (item: string) =>
-  library.value?.items.find((i) => i.id === item)?.name ?? '培训资料样例'
-const filtered = computed(() =>
-  row.value.issues.filter(
-    (i) =>
-      (state.value ? state.value === i.state : !route.query.type || activeIssue(i)) &&
-      (!priority.value || priority.value === i.priority) &&
-      (!type.value || type.value === i.type) &&
-      (!detection.value || detection.value === i.detection) &&
-      (i.id + title(i.item) + i.type).includes(term.value.trim()),
+  props.library.items.find((i) => i.id === item)?.name ?? '培训资料样例'
+const findings = computed(
+  () => shelf.value?.findings.filter((f) => f.papers.every((e) => e.editable)) ?? [],
+)
+const focus = computed(
+  () =>
+    id.value ||
+    (q.focus
+      ? findings.value.find(
+          (f) =>
+            f.papers[0].id === q.focus &&
+            f.papers[1]?.id === q.peer &&
+            f.endpoint === q.endpoint &&
+            f.left?.arm === q.arm,
+        )?.issueId
+      : ''),
+)
+const papers = computed(() =>
+  (s.data?.paperIssues ?? []).filter(
+    (p) =>
+      p.library === props.library.id &&
+      (!pair.value ||
+        findings.value.some(
+          (f) =>
+            f.issueId === p.issueId &&
+            [q.item, q.other].every((item) => f.papers.some((e) => e.id === item)),
+        )),
   ),
 )
+const rows = computed(() => issueRows(row.value.issues, papers.value, title))
+const filtered = computed(() => filterIssues(rows.value, filters.value))
+const counts = computed(() => {
+  const result = new Map<string, number>()
+  for (const i of filterIssues(rows.value, { ...filters.value, state: '' }))
+    result.set(i.state, (result.get(i.state) ?? 0) + 1)
+  return result
+})
 const issue = computed(() => row.value.issues.find((i) => i.id === id.value))
+const selected = computed(() => findings.value.find((f) => f.issueId === focus.value))
+const paperDetail = computed(() => !!q.focus || id.value.startsWith('RH-'))
+function clear() {
+  pair.value = false
+  filters.value = {
+    type: '',
+    priority: '',
+    detection: '',
+    state: '',
+    term: '',
+    conclusion: '',
+    category: '',
+  }
+}
+function choose(c: string) {
+  Object.assign(filters.value, {
+    type: '论文复核',
+    conclusion: c,
+    state: '',
+    priority: '',
+    detection: '',
+    category: '',
+  })
+}
+function changeType() {
+  pair.value = false
+  Object.assign(filters.value, { conclusion: '', category: '', detection: '', state: '' })
+}
+function queryFor(issue?: string) {
+  const query: Record<string, string> = {}
+  for (const [k, v] of Object.entries(filters.value)) if (v) query[k] = v
+  if (!filters.value.state && filters.value.type) query.state = 'all'
+  if (pair.value) {
+    query.item = param('item')
+    query.other = param('other')
+  }
+  if (issue) query.issue = issue
+  return { path: base.value + '/health/issues', query }
+}
+function closePaper() {
+  if (history.state?.back?.split('?')[0] === route.path && !history.state.back.includes('issue='))
+    router.back()
+  else void router.replace(queryFor())
+}
 function open(key: string) {
   reset()
   id.value = key
@@ -64,37 +168,16 @@ async function act(action: string) {
 }
 </script>
 <template>
-  <div class="fields">
+  <div class="fields filters">
     <button
       v-for="v in ['待确认', '待分派', '处理中', '待验收', '已关闭']"
       :key="v"
       class="action"
-      :class="{ solid: state === v }"
-      @click="state = state === v ? '' : v"
+      :class="{ solid: filters.state === v }"
+      @click="filters.state = filters.state === v ? '' : v"
     >
-      {{ v }} · {{ row.issues.filter((i) => i.state === v).length }}
+      {{ v }} · {{ counts.get(v) ?? 0 }}
     </button>
-  </div>
-  <div class="fields filters">
-    <input class="field" placeholder="问题或文档" v-model="term" />
-    <select class="field" aria-label="检测项" v-model="detection">
-      <option value="">全部检测项</option>
-      <option>文档质检</option>
-    </select>
-    <select class="field" aria-label="问题类型" v-model="type">
-      <option value="">全部类型</option>
-      <option v-for="t in checks" :key="t">{{ t }}</option>
-    </select>
-    <select class="field" aria-label="问题状态" v-model="state">
-      <option value="">{{ route.query.type ? '待处理' : '全部状态' }}</option>
-      <option v-for="t in issueStates" :key="t">{{ t }}</option>
-    </select>
-    <select class="field" aria-label="优先级" v-model="priority">
-      <option value="">全部优先级</option>
-      <option>高</option>
-      <option>中</option>
-      <option>低</option>
-    </select>
     <RouterLink
       v-if="!row.summaryOnly"
       class="text-action push"
@@ -102,37 +185,140 @@ async function act(action: string) {
       >待我审批</RouterLink
     >
   </div>
+  <div class="fields filters">
+    <input
+      class="field"
+      :placeholder="library.research ? '问题、文件或 DOI' : '问题或文档'"
+      aria-label="搜索问题"
+      v-model="filters.term"
+    />
+    <select class="field" aria-label="检测项" v-model="filters.detection">
+      <option value="">全部检测项</option>
+      <option>文档质检</option>
+      <option v-if="library.research">稿件对照</option>
+    </select>
+    <select class="field" aria-label="问题类型" v-model="filters.type" @change="changeType">
+      <option value="">全部类型</option>
+      <option v-for="t in checks" :key="t">{{ t }}</option>
+      <option v-if="library.research">论文复核</option>
+    </select>
+    <select class="field" aria-label="问题状态" v-model="filters.state">
+      <option value="">全部状态</option>
+      <option value="pending">待处理</option>
+      <option v-for="t in issueStates" :key="t">{{ t }}</option>
+      <option v-if="library.research">未记录</option>
+    </select>
+    <select class="field" aria-label="优先级" v-model="filters.priority">
+      <option value="">全部优先级</option>
+      <option>高</option>
+      <option>中</option>
+      <option>低</option>
+    </select>
+    <template v-if="library.research">
+      <select
+        class="field"
+        aria-label="复核结论"
+        v-model="filters.conclusion"
+        @change="choose(filters.conclusion)"
+      >
+        <option value="">复核结论</option>
+        <option value="all">全部对照</option>
+        <option v-for="t in ['尚未裁定', '已确认', '误报', '证据不足', '无变化']" :key="t">
+          {{ t }}
+        </option>
+      </select>
+      <select
+        v-if="filters.type === '论文复核'"
+        aria-label="结论差异类型"
+        class="field"
+        v-model="filters.category"
+      >
+        <option value="">全部差异类型</option>
+        <option v-for="c in new Set(papers.map((p) => p.category))" :key="c">{{ c }}</option>
+      </select>
+    </template>
+    <button class="text-action" @click="clear">清除筛选</button>
+    <button v-if="pair" class="text-action" @click="pair = false">清除版本限定</button>
+  </div>
+  <PaperQueue v-if="library.research" :rows="papers" :shelf="shelf" @select="choose" />
+  <p v-if="paperError" class="hint">
+    {{ paperError }} <button class="text-action" @click="load">重试</button>
+  </p>
   <div class="grid-scroll">
-    <table>
+    <table :class="{ mixed: library.research }">
       <thead>
         <tr>
           <th>问题类型</th>
           <th>对象</th>
-          <th>状态</th>
+          <th>{{ library.research ? '流程状态' : '状态' }}</th>
+          <th v-if="library.research">复核结论</th>
           <th>优先级</th>
           <th>置信度</th>
           <th>处理人</th>
           <th>截止时间</th>
+          <th v-if="library.research">操作</th>
         </tr>
       </thead>
       <tbody>
         <tr v-for="i in filtered" :key="i.id">
           <td>
-            <button class="text-action" @click="open(i.id)">{{ i.type }}</button>
+            <span class="pill" v-if="i.paper">{{
+              i.paper.status === '无变化' ? '对照留档' : '论文复核'
+            }}</span>
+            <button v-else class="text-action" @click="open(i.id)">{{ i.type }}</button>
           </td>
-          <td>{{ title(i.item) }}</td>
           <td>
-            <span class="pill">{{ i.state }}</span>
+            <template v-if="i.paper"
+              ><RouterLink class="text-action" :to="queryFor(i.id)">{{ i.object }}</RouterLink>
+              <small>{{ i.paper.pair }} · {{ i.paper.category }}</small></template
+            >
+            <template v-else>{{ i.object }}</template>
           </td>
-          <td>{{ i.priority }}</td>
-          <td>{{ i.confidence }}%</td>
+          <td>
+            <span :class="{ pill: i.state !== '—' && i.state !== '未记录' }">{{ i.state }}</span>
+          </td>
+          <td v-if="library.research" :class="{ verified: i.paper?.conclusion === '已确认' }">
+            {{ i.paper?.conclusion ?? '—' }}
+          </td>
+          <td>{{ i.priority || '—' }}</td>
+          <td>{{ i.confidence || '—' }}</td>
           <td>{{ i.assignee ? roles[i.assignee] : '—' }}</td>
           <td>{{ i.deadline || '—' }}</td>
+          <td v-if="library.research">
+            <RouterLink
+              v-if="i.paper"
+              class="text-action"
+              :aria-label="'查看详情 ' + i.object + ' ' + i.paper.pair + ' ' + i.paper.category"
+              :to="queryFor(i.id)"
+              >详情</RouterLink
+            >
+            <button v-else class="text-action" @click="open(i.id)">详情</button>
+          </td>
         </tr>
       </tbody>
     </table>
     <p v-if="!filtered.length" class="empty">暂无匹配问题</p>
   </div>
+  <SurfaceLayer v-if="paperDetail" mode="drawer" title="问题详情" :width="880" @close="closePaper">
+    <div class="gov stack">
+      <PaperIssues
+        v-if="selected && shelf"
+        :key="selected.issueId"
+        :issue-id="selected.issueId"
+        :findings="findings"
+        :library="library"
+        :revision="shelf.revision"
+        :archive="shelf.archive"
+        :history="shelf.history"
+      />
+      <p v-else-if="library.research && !shelf && !paperError" class="caption">
+        正在核对稿件与权限…
+      </p>
+      <p v-else role="alert" class="hint">
+        当前问题已失效或无访问权限，请重新检查版本关系及稿件权限。
+      </p>
+    </div>
+  </SurfaceLayer>
   <SurfaceLayer v-if="issue" mode="drawer" title="问题详情" :width="560" @close="id = ''">
     <div class="gov stack">
       <div class="fields">
@@ -180,3 +366,28 @@ async function act(action: string) {
     >
   </SurfaceLayer>
 </template>
+
+<style scoped>
+.filters {
+  flex-wrap: wrap;
+}
+.mixed th,
+.mixed td {
+  padding: 13px 10px;
+}
+.mixed td:nth-child(2) {
+  min-width: 180px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.mixed small {
+  display: block;
+  color: var(--secondary);
+  font-size: 12px;
+  line-height: 1.55;
+  margin-top: 5px;
+}
+.verified {
+  color: var(--success, #167958);
+}
+</style>

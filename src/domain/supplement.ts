@@ -1,4 +1,5 @@
-import extra from '../../docs/research/supplement-v1.json'
+import { consistentDelivery } from './paperDelivery'
+import extra from '../../docs/research/supplement-v1.json' with { type: 'json' }
 import { bench, judge, editionId, type ReportRow } from './paperBench'
 import type { Shelf } from './paperQA'
 import { auditClaim } from './paperAudit'
@@ -54,10 +55,13 @@ export function supplement(s: Shelf, row: ReportRow) {
   )
   if (!matched || !f.text.includes(extra.arm) || a.facts.some((x) => auditClaim(s, a, x).error))
     return
+  // Re-score only the remaining mandatory claims under the frozen P6 policy.
+  // Validate the actual delivery first, and leave it intact on the original row.
+  if (a.delivery && !consistentDelivery(a)) return
   const base = judge(
     s,
     bench.find((c) => c.id === extra.case)!,
-    { ...a, facts: a.facts.filter((x) => x !== f) },
+    { ...a, delivery: undefined, facts: a.facts.filter((x) => x !== f) },
     a.library === presetId ? 'public' : 'library',
   )
   if (!base.pass) return

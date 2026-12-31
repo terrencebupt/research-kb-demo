@@ -46,7 +46,7 @@ const columns: Record<string, (r: Row) => string> = p.feedback
       问题: (r) => r.question,
       提问时间: (r) => displayTime(r.time),
       渠道来源: (r) => r.channel,
-      问答来源: (r) => (r.formal ? '正式' : '调试'),
+      问答来源: (r) => (r.formal ? (r.sourceKind === '演示记录' ? '演示' : '正式') : '调试'),
       用户名: (r) => r.name,
       用户工号: (r) => r.code,
       用户编号: (r) => r.number,
@@ -56,6 +56,12 @@ const columns: Record<string, (r: Row) => string> = p.feedback
       评价: vote,
       回答标识: (r) => r.answerId,
     }
+if (!p.sample) {
+  columns['记录范围'] = (r) => r.sourceKind
+  if (p.feedback)
+    columns['反馈落点'] = (r) =>
+      [r.feedback?.point?.claim, r.feedback?.point?.evidence].filter(Boolean).join(' · ') || '—'
+}
 const fixed = ['反馈详情', '反馈标识', '问题', '回答标识']
 const settings = ref(false),
   hidden = ref((localStorage.getItem(key) || '').split(',').filter(Boolean))
@@ -126,11 +132,16 @@ async function download() {
               },
               source: {
                 kind: 'report',
-                answers: p.rows.filter((r) => r.execution).map((r) => r.answerId),
+                answers: p.rows.filter((r) => r.execution || r.research).map((r) => r.answerId),
                 apps: [...new Set(p.rows.map((row) => row.app))],
               },
               module: '运营明细',
-              range: title + ' · ' + p.rows.length + ' 条',
+              range:
+                title +
+                (p.rows[0]?.sourceKind === '演示记录' ? ' · 演示记录' : '') +
+                ' · ' +
+                p.rows.length +
+                ' 条',
               fail: fail.value,
             },
       )
@@ -220,15 +231,36 @@ async function download() {
     </p>
     <Pager :total="rows.length" :size="10" :page="current" @change="change" />
   </section>
-  <Detail v-if="selected" :row="selected" :sample :feedback @close="change(current)" />
+  <Detail
+    v-if="selected"
+    :key="selected.answerId"
+    :row="selected"
+    :sample
+    :feedback
+    @close="change(current)"
+  />
   <SurfaceLayer v-if="exporting" :title="'导出' + title" @close="exporting = false">
     <div class="gov stack">
       <p>
-        {{ sample || '本地记录' }} ·
+        {{ sample || rows[0]?.sourceKind || '本地记录' }} ·
         {{ q.locate ? '按标识定位' : (q.from || '不限') + ' 至 ' + (q.to || '不限') }} · 全部匹配
         {{ rows.length }} 条
       </p>
-      <p>{{ [q.app, q.term, q.user, q.channel, q.type, q.status].filter(Boolean).join(' · ') }}</p>
+      <p>
+        {{
+          [
+            rows[0]?.appName && q.app ? rows[0].appName : q.app,
+            q.reason,
+            q.term,
+            q.user,
+            q.channel,
+            q.type,
+            q.status,
+          ]
+            .filter(Boolean)
+            .join(' · ')
+        }}
+      </p>
       <p class="caption">{{ fields.join('、') }}</p>
       <label v-if="!prepared && !previous"
         ><input type="checkbox" v-model="fail" /> 模拟本次生成失败</label

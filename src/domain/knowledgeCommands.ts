@@ -10,6 +10,7 @@ import {
   newItem,
   members,
   validateDraft,
+  withoutPaperOptions,
   tags,
   scopes,
   types,
@@ -110,6 +111,17 @@ function change(
       }
       item.parent = dest
     }
+    // Restoring storage never grants a new publication. This also covers parent restores.
+    if (item && lib.state !== '使用中') throw Error('请先恢复所属知识库')
+    for (const file of lib.items) {
+      if (
+        !file.versions?.some((v) => v.paperIndex) ||
+        (item && item !== file && !ancestors(lib, file.parent)?.includes(item))
+      )
+        continue
+      file.republishRequired = true
+      delete file.published
+    }
     target.state = '使用中'
     return '已恢复'
   }
@@ -183,12 +195,17 @@ function change(
       return '权限已保存'
     }
     case 'describe': {
-      const errors = validateDraft({ ...lib, ...x }, categories, options)
+      const config =
+        lib.config && x.research === false ? withoutPaperOptions(lib.config) : lib.config
+      const errors = validateDraft({ ...lib, ...x, config }, categories, options)
       if (Object.keys(errors).length) throw Error(Object.values(errors)[0])
       if (x.research !== undefined) {
         if (lib.personal && x.research) throw Error('个人库不支持科研论文模板')
         if (x.research) lib.research = true
-        else delete lib.research
+        else {
+          delete lib.research
+          if (config) lib.config = config
+        }
       }
       lib.name = x.name.trim()
       lib.intro = x.intro

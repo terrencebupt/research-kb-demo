@@ -4,6 +4,8 @@ import ExecutionTrace from '../knowledge/ExecutionTrace.vue'
 import { computed, shallowRef, ref, nextTick, watch } from 'vue'
 import { X, BookOpen, ClipboardCheck } from 'lucide-vue-next'
 import type { Shelf, Claim, PaperAnswer } from '../../domain/paperQA'
+import { previousOpening } from '../../domain/paperOpening'
+import PaperBody from './PaperBody.vue'
 import AnswerReview from './AnswerReview.vue'
 import OriginalEvidence from './OriginalEvidence.vue'
 import { statistic, versionName } from '../../domain/paperReview'
@@ -14,6 +16,7 @@ const props = defineProps<{
   canEvaluate: boolean
   active: boolean
   audit?: boolean
+  question?: string
 }>()
 const emit = defineEmits<{ evaluate: []; inspect: [] }>()
 const session = useSession()
@@ -28,6 +31,29 @@ const library = computed(() =>
 const editions = computed(() => props.shelf.editions)
 const source = shallowRef<Claim>()
 const reader = ref<HTMLElement>()
+// Lift only narrow-screen readers above the platform navigation. Retain the
+// original ancestor chain for Escape, scoped theme variables and focus return.
+watch(
+  reader,
+  (el, _, cleanup) => {
+    if (!el || !el.showPopover) return
+    const phone = window.matchMedia('(max-width: 610px)')
+    function layout() {
+      if (!el) return
+      if (phone.matches) {
+        el.popover = 'manual'
+        if (!el.matches(':popover-open')) el.showPopover()
+      } else if (el.hasAttribute('popover')) {
+        el.hidePopover()
+        el.removeAttribute('popover')
+      }
+    }
+    layout()
+    phone.addEventListener('change', layout)
+    cleanup(() => phone.removeEventListener('change', layout))
+  },
+  { flush: 'post' },
+)
 const citations = computed(() => props.answer.facts)
 const paper = computed(() => editions.value.find((e) => e.id === source.value?.source.item))
 const row = computed(() => paper.value?.anchors[source.value?.source.index ?? -1])
@@ -62,7 +88,40 @@ const inlineFacts = computed(() => {
     return [{ f, cited, text: concise ? statistic(f) : f.text }]
   })
 })
+const root = ref<HTMLElement>()
+const earlier = computed(() =>
+  !props.audit && props.question && session.data?.installation?.library === props.answer.library
+    ? previousOpening(props.question, props.answer)
+    : undefined,
+)
+const reference = computed(() =>
+  props.answer.delivery?.references.find((r) => r.id === source.value?.id),
+)
+const purposes = computed(() => [
+  ...new Set(
+    props.answer.delivery?.paragraphs
+      .filter((p) => p.citations.some((c) => c.id === source.value?.id))
+      .map((p) => p.purpose) ?? [],
+  ),
+])
 let trigger: HTMLElement | null = null
+let clicked: HTMLElement | null = null
+let position = 0
+function rememberTarget(e: MouseEvent) {
+  clicked = e.target instanceof Element ? e.target.closest('button') : null
+}
+function linkedClaim(id: string) {
+  return [...(root.value?.querySelectorAll<HTMLButtonElement>('[data-evidence]') ?? [])].find(
+    (b) => b.dataset.evidence === id,
+  )
+}
+function keepInView(node: HTMLElement | undefined | null) {
+  const scroll = root.value?.closest('.ag-messages')
+  if (!scroll || !node) return
+  const a = scroll.getBoundingClientRect(),
+    b = node.getBoundingClientRect()
+  if (b.y < a.y || b.bottom > a.bottom) scroll.scrollTop += b.y - a.y - a.height * 0.35
+}
 watch(
   () => props.active,
   (active) => {
@@ -70,29 +129,45 @@ watch(
   },
 )
 function inspect(c: Claim) {
-  if (!reader.value?.contains(document.activeElement)) {
-    trigger = document.activeElement instanceof HTMLElement ? document.activeElement : null
+  if (!reader.value?.contains(clicked ?? document.activeElement)) {
+    trigger =
+      clicked ?? (document.activeElement instanceof HTMLElement ? document.activeElement : null)
+    if (!source.value) position = root.value?.closest('.ag-messages')?.scrollTop ?? 0
   }
+  clicked = null
   emit('inspect')
   source.value = c
   nextTick(() => {
+    keepInView(linkedClaim(c.id))
     reader.value?.scrollTo(0, 0)
     reader.value?.focus({ preventScroll: true })
   })
 }
 
-function close() {
+function close(toClaim = false) {
   if (!source.value) return
+  const target = toClaim ? linkedClaim(source.value.id) : trigger
   source.value = undefined
-  nextTick(() => trigger?.focus({ preventScroll: true }))
+  nextTick(() => {
+    const scroll = root.value?.closest('.ag-messages')
+    if (scroll && !toClaim) scroll.scrollTop = position
+    if (toClaim) keepInView(target)
+    target?.focus({ preventScroll: true })
+  })
 }
 </script>
 <template>
-  <div class="paper-response" @keydown.esc="close">
+  <div
+    ref="root"
+    class="paper-response"
+    @click.capture="rememberTarget"
+    @keydown.esc.stop="close()"
+  >
     <p v-if="answer.model === '本地降级'" role="status" class="fallback">
       实时选证未完成，本次使用本地证据核验。可在核验过程中查看原因。
     </p>
-    <p class="summary">
+    <PaperBody :answer="answer" :selected="source?.id" inline @inspect="inspect" />
+    <p v-if="!answer.delivery" class="summary">
       <template v-for="(part, j) in parts(answer)" :key="j">
         <button
           v-if="typeof part !== 'string'"
@@ -114,7 +189,7 @@ function close() {
         </template>
       </template>
     </p>
-    <div v-if="inlineFacts.length" class="facts">
+    <div v-if="!answer.delivery && inlineFacts.length" class="facts">
       <div v-for="{ f, cited, text } in inlineFacts" :key="f.id">
         <span>{{ label(f) }}<span v-if="retracted(f)"> · 已撤回</span></span>
         <p>
@@ -125,12 +200,14 @@ function close() {
     </div>
     <AnswerReview :shelf="shelf" :answer="answer" inline @inspect="inspect">
       <template #references>
-        <div v-if="answer.facts.length" class="sources">
+        <div v-if="answer.facts.length" class="sources" role="group" aria-label="参考来源">
+          <small>参考来源</small>
           <button
             v-for="f in answer.facts"
             :key="f.id"
             class="fact"
-            :class="{ chosen: source === f }"
+            :class="{ chosen: source?.id === f.id }"
+            :aria-pressed="source?.id === f.id"
             :title="f.text"
             @click="inspect(f)"
           >
@@ -139,25 +216,51 @@ function close() {
         </div>
       </template>
       <template #tools>
+        <details v-if="earlier" class="old-opening">
+          <summary>对照原答</summary>
+          <div>
+            <b>改造前 · P32 首段</b>
+            <p>{{ earlier }}</p>
+            <b>本轮首段</b>
+            <p>{{ answer.delivery?.paragraphs[0]?.text }}</p>
+            <small>同一公开问题与原文落点。旧版仅供阅读对照，不参与本轮评分。</small>
+          </div>
+        </details>
         <RouterLink v-if="issue && !audit" class="text-action" :to="issue.path"
           >查看治理记录</RouterLink
         >
         <details v-if="!audit">
           <summary>核验过程</summary>
-          <p>{{ answer.model }} {{ answer.tokens ? ' · ' + answer.tokens + ' tokens' : '' }}</p>
-          <p v-for="line in answer.trace" :key="line">{{ line }}</p>
-          <ExecutionTrace v-if="answer.execution" :run="answer.execution" />
-          <p v-else>历史记录未采集结构化节点</p>
+          <template v-if="!library || !answer.delivery">
+            <p>{{ answer.model }} {{ answer.tokens ? ' · ' + answer.tokens + ' tokens' : '' }}</p>
+            <p v-if="answer.delivery">
+              {{ answer.delivery.method }} · 库修订 {{ answer.revision }}
+            </p>
+            <p v-if="answer.delivery">规则摘要 · {{ answer.summary }}</p>
+            <p v-for="line in answer.trace" :key="line">{{ line }}</p>
+            <ExecutionTrace v-if="answer.execution" :run="answer.execution" />
+            <p v-else>历史记录未采集结构化节点</p>
+          </template>
+          <template v-else>
+            <p>
+              {{ answer.delivery.method }} · 库修订 {{ answer.revision }} ·
+              {{ citations.length }} 条依据
+            </p>
+            <p v-if="answer.model === '本地降级'">
+              模型未返回可用的选证结果，回答依据已发布原文整理。
+            </p>
+            <p v-if="canEvaluate">如需排查具体环节，请从“评测回答”进入评测中心。</p>
+          </template>
         </details>
         <button v-if="canEvaluate" class="evaluate" @click="emit('evaluate')">
           <ClipboardCheck :size="14" /> 评测回答
         </button>
       </template>
     </AnswerReview>
-    <button v-if="source" class="shade" aria-label="收起面板" @click="close"></button>
+    <button v-if="source" class="shade" aria-label="收起面板" @click="close()"></button>
     <section
       role="complementary"
-      v-if="source && paper"
+      v-if="source"
       ref="reader"
       class="reader"
       tabindex="-1"
@@ -165,38 +268,58 @@ function close() {
     >
       <div class="top">
         <strong>出处核验 · {{ source.id }}</strong
-        ><button aria-label="关闭出处" class="icon-btn" @click="close"><X :size="17" /></button>
+        ><button aria-label="关闭出处" class="icon-btn" @click="close()"><X :size="17" /></button>
       </div>
-      <div v-if="citations.length > 1" class="targets">
-        <button v-for="f in citations" :key="f.id" :aria-pressed="source === f" @click="inspect(f)">
-          {{ f.id }} · {{ label(f) }} {{ f.metric === '撤回' ? '' : f.metric }}
-        </button>
-      </div>
-      <b class="tag">{{ label(source) }} · 第 {{ source.source.page }} 页</b>
-      <span class="locator">{{ row?.locator || row?.section || '原文摘录' }}</span>
-      <p v-if="retracted(source)" class="withdrawn">
-        此稿已撤回，数据仅供追溯。请核对正式版和作者声明。
-      </p>
-      <OriginalEvidence
-        :key="
-          [
-            answer.execution?.id,
-            source.source.item,
-            source.source.index,
-            source.id,
-            source.metric,
-          ].join('/')
-        "
-        :claim="source"
-        :answer-id="answer.execution?.answerId"
-        :edition="paper"
-        :library="library"
-        :revision="shelf.revision"
-      />
-      <h3>{{ paper.fields.title || paper.name }}</h3>
-      <p>{{ paper.fields.venue }} · {{ paper.date || paper.fields.year }}</p>
-      <p v-if="paper.fields.doi">DOI {{ paper.fields.doi }}</p>
-      <p class="claim">{{ source.text }}</p>
+      <p v-if="!paper" role="alert">本轮引用的原件记录缺失，已停止定位。请重新核验。</p>
+      <template v-else>
+        <div v-if="citations.length > 1" class="targets">
+          <button
+            v-for="f in citations"
+            :key="f.id"
+            :aria-pressed="source.id === f.id"
+            @click="inspect(f)"
+          >
+            {{ f.id }} · {{ label(f) }} {{ f.metric === '撤回' ? '' : f.metric }}
+          </button>
+        </div>
+        <b class="tag">{{ label(source) }} · 第 {{ source.source.page }} 页</b>
+        <span class="locator"
+          >{{ row?.locator || row?.section || '原文摘录' }} · 文件 v{{ source.source.v }}</span
+        >
+        <div v-if="reference" class="evidence-use">
+          <strong>{{ reference.role }}</strong><span>{{
+            reference.role === '撤回依据' ? '仅核对撤回及原因' : purposes.join('、')
+          }}</span>
+          <button class="text-action" @click="close(true)">定位正文</button>
+        </div>
+        <p class="file-name">
+          {{ source.source.title }} · 库修订 {{ answer.revision
+          }}<template v-if="row"> · 行起点 {{ row.start }}</template>
+        </p>
+        <p v-if="retracted(source)" class="withdrawn">
+          此稿已撤回，数据仅供追溯。请核对正式版和作者声明。
+        </p>
+        <OriginalEvidence
+          :key="
+            [
+              answer.execution?.id,
+              source.source.item,
+              source.source.index,
+              source.id,
+              source.metric,
+            ].join('/')
+          "
+          :claim="source"
+          :answer-id="answer.execution?.answerId"
+          :edition="paper"
+          :library="library"
+          :revision="shelf.revision"
+        />
+        <h3>{{ paper.fields.title || paper.name }}</h3>
+        <p>{{ paper.fields.venue }} · {{ paper.date || paper.fields.year }}</p>
+        <p v-if="paper.fields.doi">DOI {{ paper.fields.doi }}</p>
+        <p class="claim">{{ source.text }}</p></template
+      >
     </section>
   </div>
 </template>
@@ -409,11 +532,75 @@ summary:hover {
     width: 100%;
   }
 }
+.reader[popover] {
+  position: fixed;
+  inset: 0;
+  margin: 0;
+  width: 100%;
+  max-width: none;
+  height: 100dvh;
+  max-height: none;
+  border: 0;
+  padding: max(12px, env(safe-area-inset-top)) 14px max(12px, env(safe-area-inset-bottom));
+  color: inherit;
+}
 .reader .withdrawn {
   color: #9c4c13;
   background: #fff5e6;
   border-radius: 8px;
   padding: 10px 12px;
   margin-top: 12px;
+}
+.reader .top {
+  position: sticky;
+  top: -14px;
+  background: white;
+  z-index: 2;
+  padding: 10px 0;
+  border-bottom: var(--border);
+  margin-top: -10px;
+}
+.reader {
+  overscroll-behavior: contain;
+}
+.reader .file-name {
+  font-size: 12px;
+  color: #60708b;
+}
+.evidence-use {
+  display: flex;
+  gap: 7px;
+  align-items: center;
+  flex-wrap: wrap;
+  background: #f4f7fb;
+  border-radius: 8px;
+  font-size: 13px;
+  padding: 9px 11px;
+  margin: 9px 0;
+}
+.evidence-use button {
+  margin-left: auto;
+  font-size: 13px;
+}
+.sources small {
+  color: #657187;
+}
+.old-opening div {
+  line-height: 1.7;
+  padding: 12px;
+  background: #f7f9fc;
+  border-radius: 8px;
+  font-size: 14px;
+}
+.old-opening p {
+  margin: 4px 0 10px;
+}
+@container (max-width:610px) {
+  .reader .top {
+    top: -12px;
+  }
+  .sources small {
+    width: 100%;
+  }
 }
 </style>

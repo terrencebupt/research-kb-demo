@@ -1,6 +1,9 @@
 <script setup lang="ts">
+import { useSession } from '../../application/session'
+import { canOpenReceipts, receiptPath } from '../../domain/processing'
 import { useInstall } from './useInstall'
-const { job, install, failure, running, label } = useInstall()
+const session = useSession()
+const { job, library, install, failure, running, label } = useInstall()
 </script>
 <template>
   <div v-if="job && (failure || job.ready < job.files.length)" class="subtle stack import-state">
@@ -28,7 +31,10 @@ const { job, install, failure, running, label } = useInstall()
       <button v-if="p.error" class="text-action" :disabled="!!running" @click="install(p.id)">
         重试导入
       </button>
-      <RouterLink v-else class="text-action" :to="'/flow?library=' + job.library"
+      <RouterLink
+        v-else-if="library && canOpenReceipts(library, session.data)"
+        class="text-action"
+        :to="receiptPath(library.id)"
         >查看处理任务</RouterLink
       >
     </div>

@@ -1,4 +1,5 @@
-import fixture from '../../docs/reference/02f-samples.json'
+import fixture from '../../docs/reference/02f-samples.json' with { type: 'json' }
+import { canViewTurn } from './citations'
 import { official } from './agents'
 import { beijing, published } from './documents'
 import { available, effective, itemPath, kbView, libraryLevel } from './knowledge'
@@ -89,7 +90,14 @@ function real(m: Meta, r: Role, now: number): Scope {
   for (const a of m.agents ?? [])
     if (a.kind === '对话')
       for (const t of a.turns) {
-        if (t.state !== '已完成' || !t.answerId || !official(t)) continue
+        if (
+          t.state !== '已完成' ||
+          !t.answerId ||
+          !official(t) ||
+          (t.paper &&
+            (t.paper.library === m.paperInstall?.library || a.preset || !canViewTurn(m, r, t, a)))
+        )
+          continue
         for (const s of t.sources)
           citations.push({ id: t.answerId, key: s.library + '/' + s.item, at: beijing(t.time) })
       }

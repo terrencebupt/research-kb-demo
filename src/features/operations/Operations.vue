@@ -6,6 +6,7 @@ import { useSession } from '../../application/session'
 import { readOperations } from '../../application/service'
 import type { OperationView } from '../../application/operations'
 import { displayTime, days, matching, metrics, split, type Query } from '../../domain/operations'
+import { paperCategories } from '../../domain/agents'
 import { examples } from '../../domain/operationSamples'
 import { stamp } from '../../domain/model'
 import Overview from './Overview.vue'
@@ -26,6 +27,7 @@ const sample = params.sample || ''
 const now = sample ? Date.parse(stamp) : Date.now()
 const defaults = days(now, page === 'P11' ? 60 : 30)
 const q: Query = { ...(!params.locate ? defaults : {}), ...params }
+if (!sample && !q.locate) q.scope = q.scope === '演示记录' ? '演示记录' : '业务记录'
 const advanced = ref(false),
   error = ref(''),
   failure = ref(''),
@@ -97,17 +99,18 @@ function search() {
     return
   }
   const fields: Query = { sample, from, to }
+  if (feedback && q.origin === 'analysis') fields.origin = 'analysis'
   if (analysis && q.cats) fields.cats = q.cats
-  for (const key of ['term', 'user', 'app', 'channel', 'type', 'status'])
+  for (const key of ['term', 'user', 'app', 'channel', 'type', 'status', 'scope', 'reason'])
     if (draft.value[key]) fields[key] = draft.value[key].trim()
   update(fields)
 }
 function reset() {
-  update({ sample, ...(feedback ? { from: '', to: '' } : defaults) })
+  update({ sample, scope: q.scope, ...(feedback ? { from: '', to: '' } : defaults) })
 }
 function toggle() {
   advanced.value = !advanced.value
-  draft.value = { ...q, term: draft.value.term }
+  draft.value = { ...q, term: draft.value.term, app: draft.value.app, reason: draft.value.reason }
   error.value = ''
 }
 function check(key: string, v: string) {
@@ -128,7 +131,13 @@ function change(e: Event) {
       <h1>{{ route.meta.title }}</h1>
       <span class="caption"
         >{{
-          feedback ? '按首次评价时间' : analysis ? '按正式提问时间' : '按提问时间 · 含调试请求'
+          feedback
+            ? q.origin === 'analysis'
+              ? '按原提问时间'
+              : '按首次评价时间'
+            : analysis
+              ? '按提问时间'
+              : '按提问时间 · 含调试请求'
         }}
         · 北京时间</span
       >
@@ -181,23 +190,36 @@ function change(e: Event) {
             placeholder="用户名"
             aria-label="用户名"
           />
-          <template v-if="!feedback">
-            <select aria-label="应用" class="field" v-model="draft.app">
-              <option :value="undefined">全部应用</option>
-              <option v-for="a in data.apps" :key="a.id" :value="a.id">{{ a.name }}</option>
+          <select
+            v-if="!sample"
+            class="field"
+            aria-label="记录范围"
+            :value="q.scope"
+            @change="update({ scope: ($event.target as HTMLSelectElement).value, ...defaults })"
+          >
+            <option>业务记录</option>
+            <option>演示记录</option>
+          </select>
+          <select v-if="feedback" class="field" aria-label="反馈原因" v-model="draft.reason">
+            <option :value="undefined">全部原因</option>
+            <option v-if="q.reason?.includes(',')" :value="q.reason">{{ q.reason }}</option>
+            <option v-for="reason in paperCategories" :key="reason">{{ reason }}</option>
+          </select>
+          <select aria-label="应用" class="field" v-model="draft.app">
+            <option :value="undefined">全部应用</option>
+            <option v-for="a in data.apps" :key="a.id" :value="a.id">{{ a.name }}</option>
+          </select>
+          <template v-if="!analysis && !feedback">
+            <select aria-label="渠道来源" class="field" v-model="draft.channel">
+              <option :value="undefined">全部渠道</option>
+              <option v-for="v in ['站内', 'SDK', '预览', '调试']" :key="v">{{ v }}</option>
             </select>
-            <template v-if="!analysis">
-              <select aria-label="渠道来源" class="field" v-model="draft.channel">
-                <option :value="undefined">全部渠道</option>
-                <option v-for="v in ['站内', 'SDK', '预览', '调试']" :key="v">{{ v }}</option>
-              </select>
-              <select aria-label="评价状态" class="field" v-model="draft.type">
-                <option :value="undefined">全部评价</option>
-                <option v-for="v in ['点赞', '点踩', '未评价', '调试记录']" :key="v">
-                  {{ v }}
-                </option>
-              </select>
-            </template>
+            <select aria-label="评价状态" class="field" v-model="draft.type">
+              <option :value="undefined">全部评价</option>
+              <option v-for="v in ['点赞', '点踩', '未评价', '调试记录']" :key="v">
+                {{ v }}
+              </option>
+            </select>
           </template>
           <template v-if="!feedback || advanced">
             <input aria-label="开始日期" class="field" type="date" v-model="draft.from" />至<input
@@ -240,11 +262,16 @@ function change(e: Event) {
         >
         <p v-if="error" role="alert" class="problem">{{ error }}</p>
       </form>
+      <p v-if="q.scope === '演示记录'" class="caption">
+        仅统计示范库与历史摘录的会话，未计入业务问答和满意度。
+      </p>
       <div class="cards op-cards" :class="{ seven: analysis }">
         <div v-for="[label, value, hint] in cards" :key="label" class="box">
           <p>{{ label }}</p>
           <div class="metric">{{ value }}</div>
-          <small class="caption">{{ hint }}</small>
+          <small class="caption">{{
+            hint === '正式回答' && q.scope === '演示记录' ? '演示回答' : hint
+          }}</small>
         </div>
       </div>
       <Overview v-if="analysis" :rows :q :data :sample />

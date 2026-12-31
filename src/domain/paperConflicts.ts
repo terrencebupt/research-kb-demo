@@ -21,8 +21,20 @@ export type Difference = {
   endpoint: string
 }
 export type Verdict =
-  '确认差异' | '标记误报' | '证据不足' | '重新打开' | '分派' | '提交复核' | '退回'
+  '确认问题' | '确认差异' | '标记误报' | '证据不足' | '重新打开' | '分派' | '提交复核' | '退回'
+// Only newly written decisions carry an explicit workflow outcome.
+export const reviewStage = {
+  确认问题: '待分派',
+  分派: '处理中',
+  提交复核: '待验收',
+  退回: '处理中',
+  确认差异: '已关闭',
+  标记误报: '已关闭',
+  证据不足: '已关闭',
+  重新打开: '待确认',
+} as const satisfies Record<Verdict, string>
 export type ReviewEntry = {
+  workflow?: (typeof reviewStage)[Verdict]
   issueId?: string
   revisions?: number[]
   endpoint?: string
@@ -37,6 +49,7 @@ export type ReviewEntry = {
   assignee?: Role
 }
 export const statuses: Record<Verdict, string> = {
+  确认问题: '待分派',
   确认差异: '已确认',
   标记误报: '已忽略',
   证据不足: '证据不足',
@@ -45,7 +58,7 @@ export const statuses: Record<Verdict, string> = {
   提交复核: '待验收',
   退回: '处理中',
 }
-export const pendingStatus = (s: string) => ['待确认', '处理中', '待验收'].includes(s)
+export const pendingStatus = (s: string) => ['待确认', '待分派', '处理中', '待验收'].includes(s)
 const key = (s: string) => s.toLowerCase().replace(/[\s-]+/g, '')
 const treatment = (s: string) =>
   key(s)
@@ -224,7 +237,8 @@ export function actionsFor(
   if (!pendingStatus(state)) return manager ? ['重新打开'] : []
   const actions: Verdict[] = []
   if (manager) {
-    if (state !== '处理中') {
+    if (state === '待确认') actions.push('确认问题')
+    if (state !== '处理中' && state !== '待分派') {
       if (category !== '证据不足' && category !== '结果一致') actions.push('确认差异')
       actions.push('标记误报', '证据不足')
     }

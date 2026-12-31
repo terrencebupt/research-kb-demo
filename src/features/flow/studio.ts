@@ -105,7 +105,7 @@ export const icons = {
 }
 export const person = (role: Role) =>
   ({ a: '甲', editor: '丙', b: '乙' })[role as 'a' | 'editor' | 'b'] ?? '成员'
-export const runPath = '/knowledge-production/processing/runs'
+export { runPath } from '../../domain/processing'
 export function useStudio() {
   const s = useSession()
   const studio = computed(() => s.data!.studio)

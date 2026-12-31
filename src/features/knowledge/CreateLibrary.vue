@@ -1,9 +1,18 @@
 <script setup lang="ts">
+import PaperOptions from './PaperOptions.vue'
 import ResearchToggle from './ResearchToggle.vue'
-import { computed, ref, nextTick } from 'vue'
+import { computed, ref, nextTick, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ArrowLeft, BookOpen, Database, Table2, CheckCircle2, Info } from 'lucide-vue-next'
-import { draft, validateDraft, types, scopes, chunks, charCount } from '../../domain/knowledge'
+import {
+  draft,
+  validateDraft,
+  withoutPaperOptions,
+  types,
+  scopes,
+  chunks,
+  charCount,
+} from '../../domain/knowledge'
 import { useSession } from '../../application/session'
 import { useDirtyGuard } from '../../ui/useDirtyGuard'
 import ParseGuide from './ParseGuide.vue'
@@ -17,10 +26,15 @@ const d = ref(draft()),
   config = computed(() => d.value.config!)
 config.value.strategy = s.data!.catalog.defaultStrategy
 const quick = useRoute().query.template === 'research'
-if (quick) {
-  d.value.research = true
-  d.value.name = '论文版本核验'
-}
+if (quick) d.value.research = true
+watch(
+  () => d.value.research,
+  (enabled) => {
+    if (enabled) return
+    d.value.config = withoutPaperOptions(config.value)
+  },
+  { flush: 'sync' },
+)
 const baseline = JSON.stringify(d.value)
 const id = crypto.randomUUID(),
   done = ref(false),
@@ -65,7 +79,7 @@ async function submit() {
     return
   }
   done.value = true
-  await router.replace('/knowledge/' + id + (quick && d.value.research ? '/papers' : '/home'))
+  await router.replace('/knowledge/' + id + (d.value.research ? '/0/folder' : '/home'))
 }
 </script>
 <template>
@@ -103,7 +117,7 @@ async function submit() {
               }}</small>
             </button>
           </div>
-          <ResearchToggle v-if="d.type === types[0]" v-model="d.research" />
+          <ResearchToggle creating v-if="d.type === types[0]" v-model="d.research" />
           <div class="two">
             <label class="label"
               ><span class="line"
@@ -197,6 +211,7 @@ async function submit() {
               >
             </div>
             <ParseGuide />
+            <PaperOptions v-if="d.research" :config="config" @change="d.config = $event" />
             <h3>数据处理</h3>
             <label class="label"
               >模型<select id="kb-model" class="field" v-model="config.model">

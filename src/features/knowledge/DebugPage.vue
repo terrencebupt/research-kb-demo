@@ -25,6 +25,21 @@ const editor = ref<HTMLTextAreaElement>(),
   params = ref(true),
   tab = ref(useRoute().query.mode === 'papers' && props.library.research ? '科研问答' : '检索调试'),
   qa = computed(() => tab.value === '问答调试')
+function paperUsage(id: string, n: number) {
+  const meta = props.library.items
+    .find((i) => i.id === id)
+    ?.versions?.find((v) => v.n === n)?.paperIndex
+  if (!meta) return ''
+  return (
+    (meta.edition || meta.kind) +
+    ' · ' +
+    (meta.kind === '撤回声明'
+      ? '仅解释撤回'
+      : meta.kind === '预印本'
+        ? '历史核验，引用前请复核状态'
+        : '以原文终点和统计口径为限')
+  )
+}
 const catalog = computed(() => s.data!.catalog)
 const defaults = () => ({
   limit: 20,
@@ -246,7 +261,14 @@ const results = computed(() =>
         >批量评测</RouterLink
       >
     </header>
-    <PaperChat v-if="tab === '科研问答' && library.research" :library="library" />
+    <template v-if="tab === '科研问答' && library.research">
+      <PaperChat
+        v-if="library.state === '使用中' && library.level >= 5"
+        :library="library"
+        :key="library.id"
+      />
+      <p role="alert" v-else>本库已停用或无调试权限，请重新选择知识库。</p>
+    </template>
     <div v-else class="work">
       <aside v-show="params">
         <div class="line">
@@ -457,6 +479,9 @@ const results = computed(() =>
           >
           <span class="caption">命中 {{ result.rows.length }} 条</span>
           <section v-for="r in result.rows" :key="r.id + '-' + r.ordinal" class="section stack">
+            <small v-if="library.research && paperUsage(r.id, r.version)">{{
+              paperUsage(r.id, r.version)
+            }}</small>
             <div class="fields">
               <strong v-if="library.type === '数据库直连'">模型 · {{ r.title }}　开放字段</strong>
               <RouterLink

@@ -13,7 +13,6 @@ import { dashboard, display, grades, percent, observe } from '../../domain/gover
 import { roles } from '../../domain/model'
 import { useSession } from '../../application/session'
 import SurfaceLayer from '../../ui/SurfaceLayer.vue'
-import PaperQueue from './PaperQueue.vue'
 import Pager from './Pager.vue'
 import Trend from './Trend.vue'
 import './governance.css'
@@ -181,14 +180,17 @@ const contribution = drawer === '治理贡献',
 const page = computed(() => Math.max(1, Math.min(Number(q.page) || 1, Math.ceil(total.value / 10))))
 const url = (id: string, issues = false) => ({
   path: '/knowledge/' + id + '/health' + (issues ? '/issues' : ''),
-  query:
-    issues &&
-    (type === '论文复核' ||
-      (!type &&
-        openPapers.value.some((r) => r.library === id) &&
-        !data.value.rows.find((r) => r.id === id)?.active.length))
-      ? { view: 'papers', state: 'pending' }
-      : { type },
+  query: issues
+    ? {
+        type:
+          type ||
+          (!data.value.rows.find((r) => r.id === id)?.active.length &&
+          openPapers.value.some((r) => r.library === id)
+            ? '论文复核'
+            : undefined),
+        state: 'pending',
+      }
+    : { type },
 })
 const top = computed(() => [
   data.value.scored.slice(0, 5),
@@ -244,7 +246,6 @@ const top = computed(() => [
         <strong class="metric">{{ c.value }}</strong><span class="caption">{{ c.sub }}</span>
       </button>
     </div>
-    <PaperQueue v-if="papers.length" class="box" :rows="papers" global />
     <div class="overview">
       <section class="box stack">
         <div class="fields">

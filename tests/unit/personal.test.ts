@@ -161,7 +161,7 @@ it('R1 报表生成异常保留字段顺序，跨标签重试关联同一结果�
     throw Error('演示生成异常')
   }
   const first = generateSheet(m, 'a', request, fail)
-  expect(first.error).toBe('演示生成异常')
+  expect(first.error).toBe('生成失败，请重试')
   expect(() => claimFile(m, 'a', first.id)).toThrow()
   expect(personalView(m, 'a').files[0]).not.toHaveProperty('retrySheet')
   const build = vi.fn((name: string, rows: string[][]) => new File([JSON.stringify(rows)], name))
@@ -213,4 +213,34 @@ it('R1 批量文件只允许按成功子项领取，撤权后无法恢复原批�
   x.state = '使用中'
   expect(() => claimFile(m, 'a', id, 'X')).toThrow()
   expect(personal(m, 'a').files[0].parts![0].file).toBeUndefined()
+})
+
+it('P48 导出失败信息和再次生成的明细不泄漏敏感数据', async () => {
+  const m = setup()
+  const value = 'demo.user@example.invalid 13900000000 token=test48'
+  const job = generateSheet(
+    m,
+    'a',
+    {
+      source: { kind: 'report' },
+      module: '运营分析',
+      range: '1条',
+      sheet: { title: '报表', criteria: value, rows: [['问题'], [value]] },
+    },
+    () => {
+      throw Error(value)
+    },
+  )
+  expect(JSON.stringify([job, personalView(m, 'a').files])).not.toMatch(
+    /demo\.user|13900000000|test48/,
+  )
+  const completed = generateSheet(
+    m,
+    'a',
+    { previous: job.id },
+    (title, rows) => new File([JSON.stringify(rows)], title),
+  )
+  const body = await claimFile(m, 'a', completed.id).body.text()
+  expect(body).toContain('已脱敏')
+  expect(body).not.toMatch(/demo\.user|13900000000|test48/)
 })

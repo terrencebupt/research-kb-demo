@@ -23,7 +23,14 @@ export function matching(rows: Row[], page: string, q: Query) {
       if ((page === 'P10' && !r.feedback) || (page === 'P09' && !r.formal)) return false
       if (q.locate)
         return page === 'P10' ? r.feedback?.id === q.locate : locationKey(r) === q.locate
-      const d = date(stampOf(r, page))
+      if (
+        r.sourceKind !== '独立样例' &&
+        (q.scope || q.term !== r.answerId) &&
+        r.sourceKind !== (q.scope || '业务记录')
+      )
+        return false
+      if (q.reason && !r.feedback?.categories.some((c) => split(q.reason).includes(c))) return false
+      const d = date(page === 'P10' && q.origin === 'analysis' ? r.time : stampOf(r, page))
       return (
         (!q.from || d >= q.from) &&
         (!q.to || d <= q.to) &&
@@ -127,6 +134,13 @@ export function issues(rows: Row[], cats: string[], word = '') {
 }
 export function keywords(rows: Row[]) {
   return [
+    '预印本',
+    '正式版',
+    '肺炎',
+    '死亡率',
+    'CRP',
+    '引用',
+    '撤回',
     '归档',
     '出差',
     '住宿',

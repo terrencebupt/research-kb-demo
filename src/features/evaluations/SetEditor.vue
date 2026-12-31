@@ -2,7 +2,12 @@
 import { ref, computed } from 'vue'
 import { Plus, Trash2 } from 'lucide-vue-next'
 import { bench, standardDescription, factLabel, standardAnchor } from '../../domain/paperBench'
-import { type Book, publishSet, type ReviewInput } from '../../application/evaluations'
+import {
+  type Book,
+  publishSet,
+  submitStandard,
+  type ReviewInput,
+} from '../../application/evaluations'
 import {
   type Case,
   type Dataset,
@@ -15,11 +20,12 @@ import { useSession } from '../../application/session'
 
 const p = defineProps<{
   book: Book
+  correction?: NonNullable<Book['standards']>[number]
   previous?: Dataset
   initial: string
-  sample?: { app: string; answer: string }
+  sample?: { app: string; answer: string; draftId?: string }
 }>()
-const emit = defineEmits<{ published: [Dataset] }>()
+const emit = defineEmits<{ published: [Dataset]; submitted: [string] }>()
 const s = useSession()
 const blank = () => ({ id: '', question: '', expected: '', evidence: '' })
 const ordinary = computed(() => p.book.libraries.filter((l) => !l.research))
@@ -37,6 +43,7 @@ const turn = computed(
       ),
 )
 const review = ref<ReviewInput>({
+  draftId: p.sample?.draftId,
   app: origin?.app || '',
   answer: origin?.answer || '',
   id: prior?.id || 'QA-01',
@@ -50,9 +57,34 @@ const review = ref<ReviewInput>({
         prior?.review?.anchors.some((a) => a.path === f.source.path && a.quote === f.source.quote),
       )
       .map((f) => f.id) || [],
-  approved: false,
+  endpoint: prior?.review?.gold?.endpoint || '',
+  optional: prior?.review?.gold?.optional || '',
+  risk: prior?.review?.gold?.risk || '中',
+  equivalents: {},
+  ...p.correction?.own?.input,
 })
-const name = ref(p.previous?.name || '')
+const priorQuestion = computed(
+  () =>
+    s.data?.agents
+      .find((a) => a.id === origin?.app)
+      ?.turns.find(
+        (x) => x.id === turn.value?.paper?.execution?.parent && x.thread === turn.value?.thread,
+      )?.question,
+)
+const equivalents = ref<Record<string, string>>({ ...review.value.equivalents })
+const facts = computed(() => turn.value?.paper?.facts ?? [])
+if (!p.correction)
+  for (const e of prior?.review?.gold?.equivalents ?? []) {
+    const alt = facts.value.find(
+      (f) => f.source.path === e.source.path && f.source.quote === e.source.quote,
+    )
+    const source = prior!.review!.anchors[e.primary]
+    const main = facts.value.find(
+      (f) => f.source.path === source.path && f.source.quote === source.quote,
+    )
+    if (alt && main) equivalents.value[alt.id] = main.id
+  }
+const name = ref(p.correction?.name || p.previous?.name || '')
 const library = ref(
   p.previous?.library || p.initial || ordinary.value[0]?.id || p.book.libraries[0]?.id || '',
 )
@@ -106,12 +138,28 @@ async function publish() {
   if (saving.value) return
   saving.value = true
   try {
+    if (origin) {
+      const pairs = Object.fromEntries(
+        Object.entries(equivalents.value).filter(
+          ([k, v]) => review.value.claims.includes(v) && !review.value.claims.includes(k),
+        ),
+      )
+      const ticket = await submitStandard(s.data!.context, {
+        name: name.value,
+        library: library.value,
+        previous: p.previous && datasetKey(p.previous),
+        rows: [],
+        review: { ...review.value, equivalents: pairs },
+      })
+      emit('submitted', ticket)
+      return
+    }
     const d = await publishSet(s.data!.context, {
       name: name.value,
       library: library.value,
       previous: p.previous && datasetKey(p.previous),
       pack: paper.value && !origin ? pack.value : undefined,
-      review: origin ? review.value : undefined,
+
       rows: rows.value,
     })
     emit('published', d)
@@ -146,7 +194,24 @@ async function publish() {
       <h3>原答入集 · 待审核草稿</h3>
       <p v-if="!turn?.paper" role="alert">原回答不可用，无法继续发布。</p>
       <template v-else>
-        <p>{{ turn.question }}</p>
+        <p v-if="correction" class="callout">退回意见 · {{ correction.decision?.note }}</p>
+        <small>上文 · {{ priorQuestion || '无' }}</small>
+        <strong>{{ turn.question }}</strong>
+        <div class="pair">
+          <label
+            >目标终点<input
+              v-model="review.endpoint"
+              maxlength="160"
+              placeholder="例如 肺炎发生率与组间差异"
+          /></label>
+          <label
+            >风险级别<select v-model="review.risk">
+              <option>低</option>
+              <option>中</option>
+              <option>高</option>
+            </select></label
+          >
+        </div>
         <div class="pair">
           <label>独立题号<input v-model.trim="review.id" maxlength="60" /></label>
           <label
@@ -164,6 +229,12 @@ async function publish() {
             placeholder="逐项核对的关键词，用 | 分隔"
         /></label>
         <label
+          >可选事实<input
+            maxlength="500"
+            placeholder="用于人工核验，不作为必答关键词"
+            v-model="review.optional"
+        /></label>
+        <label
           >禁答内容<input
             v-model="review.forbid"
             maxlength="500"
@@ -176,15 +247,26 @@ async function publish() {
             placeholder="说明何时不能给出结论"
         /></label>
         <template v-if="review.action === '回答'">
-          <strong>逐项确认标准证据</strong>
+          <strong>可接受稿件与必需证据</strong>
           <label class="check" v-for="f in turn.paper.facts" :key="f.id">
             <input v-model="review.claims" type="checkbox" :value="f.id" />{{ f.id }} ·
             {{ f.label }} · 第 {{ f.source.page }} 页 · {{ f.text }}</label
           >
+          <template v-if="review.claims.length">
+            <label
+              v-for="f in facts.filter((f) => !review.claims.includes(f.id))"
+              :key="f.id + 'equiv'"
+              >{{ f.id }} 等价证据
+              <select v-model="equivalents[f.id]">
+                <option value="">不接受替代</option>
+                <option v-for="id in review.claims" :key="id" :value="id">可替代 {{ id }}</option>
+              </select>
+            </label>
+          </template>
           <p v-if="!turn.paper.facts.length">原答没有引用，请选择拒答或澄清，或补齐材料后重问。</p>
         </template>
-        <label class="check"
-          ><input v-model="review.approved" type="checkbox" />已核对原文和应答标准，确认发布</label
+        <small
+          >提交后，另一名有权限的库编辑可查看题干、上文、标准和所选证据片段。原答仅供核对，不会写入标准。</small
         >
         <small>按关键词和指定证据评分。拒答与澄清均要求无引用，并匹配对应必答内容。</small>
       </template>
@@ -278,10 +360,10 @@ async function publish() {
     <div class="line">
       <button
         class="action primary"
-        :disabled="saving || (!!origin && (!turn?.paper || !review.approved))"
+        :disabled="saving || (!!origin && !turn?.paper)"
         @click="publish"
       >
-        发布题集
+        {{ origin ? '提交独立复核' : '发布题集' }}
       </button>
     </div>
   </section>

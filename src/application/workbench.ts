@@ -23,7 +23,7 @@ export function paperTasks(m: Meta, role: Role, rows: PaperSummary[]): Task[] {
     const management = r.orphan || r.status !== '处理中'
     const assignee = management ? (manager ? role : l.owner) : r.assignee!
     if (!manager && r.assignee !== role && r.actor !== role && !r.done.includes(role)) return []
-    const stage = r.orphan ? '待改派' : r.status === '待确认' ? '待分派' : r.status
+    const stage = r.orphan ? '待改派' : r.workflow
     return [
       {
         id: r.issueId,
@@ -35,7 +35,7 @@ export function paperTasks(m: Meta, role: Role, rows: PaperSummary[]): Task[] {
         status: r.pending ? ('待处理' as const) : ('已完成' as const),
         at: r.updated.replace('T', ' '),
         title: stage + ' · ' + r.title + ' · ' + r.pair,
-        detail: r.libraryName + ' · ' + r.study + ' · ' + r.category,
+        detail: [r.libraryName, r.study, r.category, r.conclusion].join(' · '),
       },
     ]
   })

@@ -162,6 +162,14 @@ describe('论文提取与原文位置', () => {
       second = await prepare(new File(['x'], 'other.pdf'), undefined, true)
     expect(first.paper?.fingerprint).toHaveLength(64)
     expect(first.paper?.fingerprint).toBe(second.paper?.fingerprint)
+    vi.mocked(openPdf).mockClear()
+    await expect(
+      prepare(file, undefined, true, (hash) => {
+        expect(hash).toBe(first.paper!.fingerprint)
+        throw Error('同批论文内容重复')
+      }),
+    ).rejects.toThrow(/重复/)
+    expect(openPdf).not.toHaveBeenCalled()
     expect(first.parts[0].page).toBe(1)
     expect((await prepare(file)).paper).toBeUndefined()
   })
@@ -224,6 +232,47 @@ function fixture() {
   return { m, lib, act, upload, get, shelf, table }
 }
 describe('论文入库、权限与文件修订', () => {
+  it('P35 同一批次仅重试解析失败的文件，保留成功稿件、原批次和历史尝试', async () => {
+    const { m, lib, act, table } = fixture()
+    const files = ['one.pdf', 'two.pdf'].map((name, i) => ({
+      file: new File(['paper' + i], name),
+      name,
+      path: [],
+      note: '',
+      text: 'HR 0.53',
+      parts: [{ page: 1, text: 'HR 0.53' }],
+      paper: record('fingerprint' + i),
+      start: '',
+      end: '',
+      fault: i === 1 ? ('解析' as const) : undefined,
+    }))
+    await act({ op: 'upload', parent: '0', files })
+    const settle = async () => {
+      for (let n = 1; n <= 7; n++) await processDue(m, table, Date.now() + n * 2000)
+    }
+    await settle()
+    const [one, two] = files.map((f) => lib.items.find((i) => i.name === f.name)!)
+    const [ok, bad] = [one, two].map((i) => i.versions!.at(-1)!)
+    expect(ok.stage).toBe('处理完成')
+    expect(bad.stage).toBe('处理失败')
+    expect(bad.publishedAt).toBeUndefined()
+    expect(ok.batch).toBeTruthy()
+    expect(bad.batch).toBe(ok.batch)
+    const snapshot = structuredClone(one)
+    const first = bad.attempts[0].id
+    await act({ op: 'retry', item: two.id, run: first })
+    await settle()
+    expect(bad.stage).toBe('处理完成')
+    expect(one).toEqual(snapshot)
+    expect(bad.batch).toBe(ok.batch)
+    expect(bad.attempts).toHaveLength(2)
+    expect(bad.attempts[0].id).toBe(first)
+    expect(bad.attempts[1].id).not.toBe(first)
+    expect(bad.publishedAt).toBeTruthy()
+    expect((await table('receipts').get([m.epoch, 'kb', lib.id, two.id, bad.n])).attempt).toBe(
+      bad.attempts[1].id,
+    )
+  })
   it('拒绝重复内容，更新文件后不串用历史证据', async () => {
     const { upload, get, act } = fixture()
     const i = await upload('paper.pdf', 'first')
@@ -369,7 +418,13 @@ describe('研究、发表稿与文件修订', () => {
     const one = await upload('one.pdf', 'x'),
       two = await upload('two.pdf', 'y'),
       three = await upload('three.pdf', 'z')
-    const op = { op: 'paperLink' as const, item: one.id, other: two.id, decision: 'link' as const }
+    const op = {
+      op: 'paperLink' as const,
+      basis: '已核对两稿原件与研究对象',
+      item: one.id,
+      other: two.id,
+      decision: 'link' as const,
+    }
     const read = async () => {
       const x = await shelf()
       return groupStudies(x.editions, x.history)
@@ -392,7 +447,13 @@ describe('研究、发表稿与文件修订', () => {
     const { m, table, lib, upload, act, shelf } = fixture()
     const one = await upload('one.pdf', 'x'),
       two = await upload('two.pdf', 'y')
-    const op = { op: 'paperLink' as const, item: one.id, other: two.id, decision: 'link' as const }
+    const op = {
+      op: 'paperLink' as const,
+      basis: '已核对两稿原件与研究对象',
+      item: one.id,
+      other: two.id,
+      decision: 'link' as const,
+    }
     const rev = lib.revision
     await act(op)
     await expect(
@@ -418,7 +479,13 @@ describe('研究、发表稿与文件修订', () => {
     const { lib, upload, act, shelf } = fixture()
     const one = await upload('one.pdf', 'x'),
       two = await upload('two.pdf', 'y')
-    const op = { op: 'paperLink' as const, item: one.id, other: two.id, decision: 'link' as const }
+    const op = {
+      op: 'paperLink' as const,
+      basis: '已核对两稿原件与研究对象',
+      item: one.id,
+      other: two.id,
+      decision: 'link' as const,
+    }
     await expect(act({ ...op, other: one.id })).rejects.toThrow()
     await expect(act({ ...op, other: 'outside' })).rejects.toThrow()
     await act(op)
@@ -579,7 +646,13 @@ if (process.env.AIS_PREPRINT_PDF && process.env.AIS_RESEARCH_PDF) {
     expect(app().turns[0].paper?.decision?.status).toBe('待确认')
     expect(app().turns[0].sources).toHaveLength(4)
     expect((await prepareQuestion(m, table, 'a', input)).notice.join()).toContain('已确认')
-    const op = { op: 'paperLink' as const, item: a.id, other: b.id, decision: 'separate' as const }
+    const op = {
+      op: 'paperLink' as const,
+      basis: '已核对两稿原件与研究对象',
+      item: a.id,
+      other: b.id,
+      decision: 'separate' as const,
+    }
     await act(op)
     expect((await read()).works).toHaveLength(2)
     expect((await shelf()).findings).toEqual([])
@@ -599,7 +672,13 @@ describe('论文冲突复核事务', () => {
     const i = await upload('a.pdf', 'x'),
       j = await upload('b.pdf', 'y')
     expect((await shelf()).findings).toEqual([])
-    await act({ op: 'paperLink', item: i.id, other: j.id, decision: 'link' })
+    await act({
+      op: 'paperLink',
+      basis: '已核对两稿原件与研究对象',
+      item: i.id,
+      other: j.id,
+      decision: 'link',
+    })
     const row = async () => (await shelf()).findings[0]
     const f = await row()
     expect(f.category).toBe('证据不足')
@@ -676,7 +755,13 @@ if (process.env.AIS_SECONDARY_DIR) {
     expect(b.results?.reason?.excerpt).toContain('error of statistical analysis')
     expect(c.results?.withdrawal).toBeUndefined()
     for (const peer of [b, c])
-      await act({ op: 'paperLink', item: a.id, other: peer.id, decision: 'link' })
+      await act({
+        op: 'paperLink',
+        basis: '已核对两稿原件与研究对象',
+        item: a.id,
+        other: peer.id,
+        decision: 'link',
+      })
     const issues = (await shelf()).findings
     const x = await shelf()
     const ask = (question: string) =>

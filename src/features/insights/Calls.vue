@@ -42,7 +42,9 @@ defineEmits<{ open: [c: Entry]; sort: [] }>()
           <td>{{ c.name }}</td>
           <td>{{ c.behavior }}</td>
           <td>{{ c.tokens ?? '—' }}</td>
-          <td v-if="amount">{{ currency(c.cents) }}</td>
+          <td v-if="amount">
+            {{ c.executionId && c.cents === undefined ? '费用未知' : currency(c.cents) }}
+          </td>
           <td>{{ c.at.replace('T', ' ') }}</td>
           <td>
             <span :class="['pill', { problem: ['失败', '超时'].includes(c.status) }]">{{

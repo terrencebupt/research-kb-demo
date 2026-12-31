@@ -4,10 +4,15 @@ import { attempt } from '../../domain/documents'
 import type { LibraryView, ItemView } from '../../domain/knowledge'
 import ConfirmBox from '../../ui/ConfirmBox.vue'
 import { useSession } from '../../application/session'
-import { runPath } from '../flow/studio'
+import { runPath, receiptPath, canOpenReceipts, linkedJob } from '../../domain/processing'
 import { documentAction } from './library'
 const session = useSession()
-const props = defineProps<{ library: LibraryView; item: ItemView; detail?: boolean }>()
+const props = defineProps<{
+  library: LibraryView
+  item: ItemView
+  detail?: boolean
+  receipt?: boolean
+}>()
 const v = computed(() => props.item.versions?.at(-1)),
   confirm = ref('')
 function act(op: 'retry' | 'cancel') {
@@ -18,13 +23,32 @@ function act(op: 'retry' | 'cancel') {
 </script>
 <template>
   <div class="fields">
-    <span :class="{ 'field-error': v?.reason }">{{ item.process }}</span>
+    <RouterLink
+      v-if="
+        !receipt &&
+        v?.batch &&
+        v.source &&
+        item.kind === 'file' &&
+        item.access >= 4 &&
+        canOpenReceipts(library, session.data)
+      "
+      class="text-action"
+      :class="{ 'field-error': v.reason }"
+      title="查看本次文档回执"
+      :to="receiptPath(library.id, item.id, v.n, v.batch)"
+      >{{ item.process }}</RouterLink
+    >
+    <span v-else :class="{ 'field-error': v?.reason }">{{ item.process }}</span>
     <template v-if="v && item.access >= 4">
       <small class="caption" v-if="detail"
         >v{{ v.n }} · 第 {{ v.attempts.length }} 次 · {{ v.admission }}</small
       >
       <RouterLink
-        v-if="v.flowJob && session.data?.studio.jobs.some((j) => j.id === v?.flowJob)"
+        v-if="
+          !receipt &&
+          v.flowJob &&
+          linkedJob(session.data?.studio.jobs ?? [], library.id, item.id, v)
+        "
         :to="runPath + '?job=' + v.flowJob"
         class="text-action"
         >加工记录</RouterLink

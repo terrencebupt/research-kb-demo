@@ -1,3 +1,7 @@
+import { localDelivery } from '../domain/generationTrace'
+import { captureOf } from '../domain/retrievalTrace'
+import { GeneralRetrieval } from '../domain/generalRetrieval'
+import { writeRetrieval } from './writeRetrieval'
 import { canReadPreset } from '../domain/evaluationAccess'
 import { presetId } from '../domain/paperSources'
 import { canViewTurn, turnSources, unavailableAnswer } from '../domain/citations'
@@ -198,12 +202,19 @@ export async function answer(
   t: Turn,
   c: Config,
   result: Pick<Turn, 'candidates' | 'context' | 'sources' | 'conflict' | 'retrieved'>,
+  retrievalOnly = false,
+  traceKey: object = result,
 ) {
+  const log = new GeneralRetrieval(traceKey, t, c, bound(c))
+  const stop = (reason: string) => {
+    log.skip(reason)
+    return reason
+  }
   result.retrieved = false
-  if (!c.rag) return '检索已关闭，本地模拟没有可用的独立回答。'
-  if (c.kms !== '' || c.qms !== '') return '暂无该参数组合的演示结果'
+  if (!c.rag) return stop('检索已关闭，本地模拟没有可用的独立回答。')
+  if (c.kms !== '' || c.qms !== '') return stop('暂无该参数组合的演示结果')
   const q = normalize(t.question)
-  if (!q) return noMatch
+  if (!q) return stop(noMatch)
   const intent = travelIntent(t.question)
   const { follow, reverse } = intent
   const missing = '请先补充你已经提交的材料。'
@@ -211,7 +222,7 @@ export async function answer(
   const binder = t.debug ? t.user : a.owner
   let basis: Source | undefined
   const supplied = new Set<string>()
-  if (follow && intent.fact?.mode === 'invalidate') return missing
+  if (follow && intent.fact?.mode === 'invalidate') return stop(missing)
   if (follow && intent.fact?.mode !== 'replace') {
     for (const prior of recentTurns(a, t, c.rounds)) {
       const { fact } = travelIntent(prior.question)
@@ -248,7 +259,7 @@ export async function answer(
       }
       if (!basis) supplied.clear()
     }
-    if (!basis) return missing
+    if (!basis) return stop(missing)
   }
   // 当轮的完整清单独立于旧窗口，补交则需要上面已复查的同一制度依据。
   if (follow && intent.fact) {
@@ -257,6 +268,13 @@ export async function answer(
   const preparation = q === '出行前要做哪些准备'
   const meeting = q === '如何预约会议室'
   const archive = follow || intent.archive
+  log.plan(q, {
+    追问: follow,
+    归档: archive,
+    继承: !!basis,
+    上轮依据: basis?.item,
+    回溯轮数: c.rounds,
+  })
   result.retrieved = true
   const hits: Source[] = []
   let hasDocuments = false
@@ -277,6 +295,7 @@ export async function answer(
         !['file', 'qa'].includes(i.kind)
       )
         continue
+      log.eligible(l.id, i.id, v.n)
       hasDocuments = true
       const prepareAnswer = preparation && i.kind === 'qa' && normalize(v.title) === '如何申请出差'
       const meetingAnswer = meeting && i.sample === 'D04' && !v.attempts.length
@@ -330,7 +349,8 @@ export async function answer(
       }
     }
   }
-  if (!hasDocuments && t.debug) return '当前范围暂无可用资料，请核对知识配置与文档生效状态。'
+  log.recall(hits)
+  if (!hasDocuments && t.debug) return stop('当前范围暂无可用资料，请核对知识配置与文档生效状态。')
   const sorted = hits.sort(
     (x, y) => y.score - x.score || x.item.localeCompare(y.item) || x.index - y.index,
   )
@@ -342,6 +362,10 @@ export async function answer(
     return true
   })
   result.candidates = distinct.slice(0, c.recall)
+  if (retrievalOnly) {
+    log.rank(distinct, result.candidates, result.candidates, true)
+    return ''
+  }
   // 聚合时先取每份文档的最高分片段。重排时优先保留能直接支撑回答的原文。
   const ranked = result.candidates.slice()
   if (c.aggregate) {
@@ -358,7 +382,9 @@ export async function answer(
   }
   if (c.rerank)
     ranked.sort((x, y) => y.score - x.score || Number(!!x.summary) - Number(!!y.summary))
+  log.rank(distinct, result.candidates, ranked, false)
   result.context = ranked.slice(0, c.limit)
+  log.context(ranked, result.context)
   const used = result.context.filter((s) => s.score === 1)
   if (!used.length)
     return follow
@@ -495,6 +521,7 @@ export async function finishAttempt(m: Meta, table: WriteTable, key: AnswerAttem
   }
   try {
     const config = t.debug ?? a.versions[t.version - 1].config
+    const began = Date.now()
     const text = await answer(m, table, a, t, config, draft)
     const latest = locate(m, key)
     if (!latest) return false
@@ -515,8 +542,8 @@ export async function finishAttempt(m: Meta, table: WriteTable, key: AnswerAttem
       id: crypto.randomUUID(),
       answerId,
       origin: official(t) ? '正式' : '调试',
-      started: t.time,
-      elapsed: Math.max(0, Date.now() - t.time),
+      started: began,
+      elapsed: Math.max(0, Date.now() - began),
       revision: t.version,
       state: '完成',
       nodes: [
@@ -530,6 +557,16 @@ export async function finishAttempt(m: Meta, table: WriteTable, key: AnswerAttem
         { name: '最终输出', state: '完成', detail: '本地回答' },
       ],
     }
+    localDelivery(captureOf(draft)!, text, draft.sources, false)
+    await writeRetrieval(
+      m,
+      table,
+      t.user,
+      localExecution,
+      { type: 'turn', app: a.id },
+      draft,
+      t.attempt,
+    )
     Object.assign(latest.t, {
       due: 0,
       answer: text,

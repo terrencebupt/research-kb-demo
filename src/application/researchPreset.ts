@@ -39,6 +39,7 @@ export function askPreset(
     { ...input, question, library: presetId, remote: false },
     record,
   )
+  if (a.delivery) a.delivery.method = '历史回放'
   for (const f of a.facts) {
     const x = f.source
     const row = s.editions.find((e) => e.id === x.item)?.anchors[x.index]

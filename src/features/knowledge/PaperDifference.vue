@@ -5,11 +5,18 @@ import type { Finding } from '../../application/paperConflicts'
 import { describe, significant, type Estimate } from '../../domain/paperClaims'
 import type { Edition } from '../../domain/paperLinks'
 import type { Anchor } from '../../domain/paper'
-const props = defineProps<{ finding: Finding; base: string }>()
+const props = defineProps<{ finding: Finding; base: string; review?: boolean }>()
 function url(e: Edition, a?: Anchor) {
   const path = props.base + '/' + e.id + '/preview?v=' + e.n
   return a
-    ? path + '&page=' + a.page + '&anchor=' + a.start + '&extraction=' + e.extractionId
+    ? path +
+        '&page=' +
+        a.page +
+        '&anchor=' +
+        a.start +
+        '&extraction=' +
+        e.extractionId +
+        (e.fingerprint ? '&fingerprint=' + e.fingerprint : '')
     : path
 }
 function label(e: Estimate) {
@@ -39,7 +46,7 @@ const endpoint = computed(() =>
         }"
         >{{ finding.category }}</span
       >
-      <span class="caption push">{{ finding.status }}</span>
+      <span v-if="!review" class="caption push">{{ finding.status }}</span>
     </div>
     <p>{{ finding.reason }}</p>
     <div class="columns" :class="{ single: columns.length === 1 }">
@@ -50,6 +57,14 @@ const endpoint = computed(() =>
         </div>
         <p v-if="e.results?.withdrawal" class="danger">此稿含撤回标记，仅供追溯</p>
         <template v-if="outcome">
+          <p v-if="review" class="caption">
+            观察时间窗　{{
+              outcome.timeWindow ||
+              (outcome.endpoint.match(/^(\d+)[- ]day/i)?.[1]
+                ? outcome.endpoint.split(/[- ]/)[0] + ' 天'
+                : '未记录')
+            }}<br />事件数 / 组内人数
+          </p>
           <p class="caption">
             <span v-if="e.results?.population">分析人群 {{ e.results.population }} 人 · </span>
             {{ outcome.arm }}（{{ outcome.counts[0] }}） 对照 {{ outcome.control }}（{{
@@ -73,6 +88,7 @@ const endpoint = computed(() =>
           </div>
         </template>
         <template v-else-if="rows?.length">
+          <p v-if="review" class="caption">仅核对表头与分母，不能据此推断结论反转。</p>
           <p class="caption">定位到的表头 · {{ rows[0].estimates[0].anchor.section }}</p>
           <div v-for="row in rows" :key="row.endpoint + row.arm" class="estimate">
             <strong>{{ row.endpoint }}</strong>

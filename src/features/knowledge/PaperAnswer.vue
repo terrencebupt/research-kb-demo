@@ -3,6 +3,7 @@ import ExecutionTrace from '../knowledge/ExecutionTrace.vue'
 import { computed } from 'vue'
 import { BookOpen, GitCompare } from 'lucide-vue-next'
 import { useSession } from '../../application/session'
+import PaperBody from './PaperBody.vue'
 import AnswerReview from './AnswerReview.vue'
 import type { PaperAnswer, Shelf } from '../../domain/paperQA'
 const p = defineProps<{ answer: PaperAnswer; shelf?: Shelf }>()
@@ -17,18 +18,23 @@ const review = computed(
 <template>
   <div class="evidence-answer">
     <small v-if="answer.title" class="paper-title" :title="answer.title">{{ answer.title }}</small>
-    <strong>{{ answer.summary }}</strong>
+    <PaperBody :answer="answer" /><strong v-if="!answer.delivery">{{ answer.summary }}</strong>
     <AnswerReview
       v-if="shelf && answer.revision === shelf.revision"
       :shelf="shelf"
       :answer="answer"
     />
-    <template v-else
+    <template v-else-if="!answer.delivery"
       ><div class="caution" v-for="n in answer.notice" :key="n">{{ n }}</div></template
     >
     <article v-for="f in answer.facts" :key="f.id">
       <div class="head">
-        <b>{{ f.id }} · {{ f.label }}</b
+        <b>{{ f.id }} · {{ f.label }}</b>
+        <small v-if="answer.delivery"
+          >{{ answer.delivery.references.find((r) => r.id === f.id)?.role }} ·
+          {{ answer.delivery.references.find((r) => r.id === f.id)?.version }} · 文件 v{{
+            f.source.v
+          }}</small
         ><RouterLink :to="f.source.path" target="_blank" rel="noopener"
           ><BookOpen :size="14" />第 {{ f.source.page }} 页 · 核验原文</RouterLink
         >
@@ -41,8 +47,8 @@ const review = computed(
     </article>
     <div class="foot">
       <small
-        >{{ answer.model }} · {{ answer.elapsed }} ms
-        {{ answer.tokens ? '· ' + answer.tokens + ' tokens' : '' }}</small
+        >{{ answer.delivery?.method || answer.model }} · 库修订 {{ answer.revision }} ·
+        {{ answer.elapsed }} ms {{ answer.tokens ? '· ' + answer.tokens + ' tokens' : '' }}</small
       >
       <RouterLink
         v-if="items.length"

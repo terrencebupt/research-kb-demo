@@ -1,3 +1,6 @@
+import { startRules, rawRules } from './generationTrace'
+import { PaperRetrieval } from './paperRetrieval'
+import { composeDelivery, bodyOf, type Delivery } from './paperDelivery'
 import { groupStudies, timeline, type Edition } from './paperLinks'
 import { describe, significant, type Outcome, type Estimate } from './paperClaims'
 import type { Anchor } from './paper'
@@ -5,7 +8,12 @@ import type { Source } from './agents'
 import type { paperShelf } from '../application/paperLinks'
 
 export type Shelf = Awaited<ReturnType<typeof paperShelf>>
-export type PaperContext = { work: string; endpoint: string; metric: string }
+export type PaperContext = {
+  work: string
+  endpoint: string
+  metric: string
+  edition?: { item: string; v: number; extraction: string }
+}
 export type Question = {
   question: string
   library: string
@@ -24,6 +32,7 @@ export type Claim = {
   source: Source
 }
 export type PaperAnswer = {
+  delivery?: Delivery
   record?: import('./paperTurnRecord').AnswerRecord
   decision?: {
     issueId: string
@@ -35,6 +44,8 @@ export type PaperAnswer = {
   basis?: {
     range: string
     inherited: boolean
+    endpointSwitch?: boolean
+    locate?: boolean
     correction?: boolean
     numeric?: boolean
     partial?: boolean
@@ -90,6 +101,12 @@ export function paperWorks(s: Shelf) {
     return { ...w, title: primary.fields.title || primary.name }
   })
 }
+type Work = ReturnType<typeof paperWorks>[number]
+export function studyLabel(work: Work, works: Work[]) {
+  if (!works.some((v) => v.id !== work.id && v.title === work.title)) return work.title
+  const e = work.editions.find(journal) ?? work.editions[0]
+  return [e.registration || e.fields.doi || e.name, work.title].join(' · ')
+}
 export function paperPrompts(s: Shelf, work?: string) {
   const list = paperWorks(s)
     .filter((w) => !work || w.id === work)
@@ -141,17 +158,46 @@ export function planPaper(
     elapsed: 0,
     selected: [],
   }
+  const log = new PaperRetrieval(result, input, s)
   function stop(message: string) {
+    log.finish(message)
     record?.(
       '选证',
       result.basis?.range || '当前范围',
       result.facts.map((f) => f.id + ' · ' + f.label + ' · ' + f.metric).join(' / ') || message,
     )
+    const targets = new Set(result.facts.filter((f) => f.endpoint).map((f) => f.source.item))
+    if (result.scope && targets.size === 1) {
+      const item = s.editions.find((e) => targets.has(e.id))
+      if (item) result.scope.edition = { item: item.id, v: item.n, extraction: item.extractionId }
+    }
     result.summary = message
+    const started = startRules(log, '科研规则 v1.1')
+    result.delivery = composeDelivery(result, s, q)
+    log.shelf = s
+    rawRules(
+      log,
+      started,
+      textOf(result),
+      result.facts.map((f) => f.id),
+      result,
+    )
     return result
   }
   const works = paperWorks(s)
   result.trace.push('可用研究 ' + works.length + ' 项，发表稿 ' + s.editions.length + ' 份')
+  const switchCRP =
+    /^(?:那么?|换成|改看|再看|看看|还有)?\s*(?:crp|c反应蛋白)\s*(?:呢|怎样|怎么样|结果呢|有变化吗)?[?？]?$/.test(
+      q,
+    )
+  const lookup =
+    /^(?:那|它的|这个(?:指标|数字|结果)的?|请给出|请问|帮我查下|看下|查看|给我)?\s*(?:原文|出处|来源|引用|在哪一页|第几页|出自哪一页|哪一页)(?:在哪(?:里|一页)?|呢|是什么|是哪里|是第几页|在第几页|位置|页码)?[?？]?$/.test(
+      q,
+    )
+  if (lookup && !input.previous && works.length)
+    return stop('请明确研究和要核验的指标，或先提问再查看出处。')
+  if (!input.work && !input.previous && switchCRP && works.length)
+    return stop('请明确研究或选择论文，再核对 CRP 的时间和阈值。')
   if (!works.length) return stop('当前可用资料中没有已发布的论文证据。请先发布论文或切换知识库。')
   if (
     !input.previous &&
@@ -200,9 +246,17 @@ export function planPaper(
       value += 2
     return value + (q.match(/[a-z]{6,}/g) || []).filter((t) => title.includes(t)).length
   }
+  log.plan(q, {
+    主题: topic,
+    指标意图: explicit,
+    追问: follow,
+    时间窗: q.match(/(\d+)\s*(?:天|日|[- ]day)/)?.[0],
+    撤回查询: status,
+  })
   const ranked = works
     .map((w) => ({ w, n: Math.max(...w.editions.map(score)) }))
     .sort((a, b) => b.n - a.n)
+  log.rank(ranked)
   record?.(
     '召回',
     input.question.slice(0, 100),
@@ -214,6 +268,8 @@ export function planPaper(
   if (selected && clear && best.n >= 5 && best.w.id !== selected.id)
     return stop('问题指向另一项研究，请切换研究或使用自动识别。')
   // A metric or withdrawal keyword alone should not silently switch the paper in a follow-up.
+  if ((switchCRP || lookup) && input.previous && (!prev || (selected && selected !== prev)))
+    return stop('上轮研究已变化，请重新选择研究后再核验。')
   const continuation =
     follow &&
     prev &&
@@ -222,18 +278,36 @@ export function planPaper(
     !/穿心莲|andrographis|10\.\d{4}|nct\d+|切到|改查|换到/.test(q)
   const work =
     selected ??
-    (continuation
+    ((switchCRP || lookup) && prev
       ? prev
-      : clear
-        ? best.w
-        : follow && prev
-          ? prev
-          : works.length === 1
-            ? works[0]
-            : undefined)
+      : continuation
+        ? prev
+        : clear
+          ? best.w
+          : follow && prev
+            ? prev
+            : works.length === 1
+              ? works[0]
+              : undefined)
   if (!work) return stop('请明确研究、指标或论文题名，也可在上方选择一项研究。')
+  if (
+    /穿心莲|andrographis/.test(q) &&
+    !work.editions.some(
+      (e) =>
+        /andrographis|穿心莲/i.test(e.fields.title) ||
+        rows(e).some((o) => /^ap[- ]extract$/i.test(o.arm)),
+    )
+  )
+    return stop('当前研究没有可核验的穿心莲资料，请确认研究或补充对应版本。')
+  if (
+    /^(?:那|那么)?\s*crp\s*呢[?？]?$/.test(q) &&
+    input.previous &&
+    input.previous.work !== work.id
+  )
+    return stop('请明确研究，不能把其他研究的 CRP 结果用于上一轮。')
   const same = work.id === input.previous?.work
   const all = work.editions
+  log.expand(work)
   const publishedDocs = all
     .filter((e) => historical(e) || journal(e))
     .sort((a, b) => Number(journal(b)) - Number(journal(a)) || timeline(b, a))
@@ -245,10 +319,22 @@ export function planPaper(
   const pub =
     /正式|期刊|发表|出版|终稿|刊出|刊发|journal|eclinicalmedicine|published|publication/.test(q)
   const drafts = publishedDocs.filter(historical)
-  const docs =
-    publishedDocs.some(journal) && drafts.length > 1
+  const remembered = lookup && same ? input.previous?.edition : undefined
+  const pinned =
+    remembered &&
+    publishedDocs.find(
+      (e) =>
+        e.id === remembered.item &&
+        e.n === remembered.v &&
+        e.extractionId === remembered.extraction,
+    )
+  if (remembered && !pinned) return stop('上轮原件或修订已不可用，请重新选择研究并核验。')
+  const docs = pinned
+    ? [pinned]
+    : publishedDocs.some(journal) && drafts.length > 1
       ? publishedDocs.filter((e) => journal(e) || e === (revised ? drafts[0] : drafts.at(-1)))
       : publishedDocs
+  log.align(all, docs, notices, { 锁定上轮原件: !!pinned, 初稿: first, 修订稿: revised })
   const broad =
     /两版|双版|各版|两个版本|两份|两次报告|发表前后|two reports|versions|两者各|对比|对照两|变化|变了吗|有何不同|为什么不同/.test(
       q,
@@ -267,12 +353,21 @@ export function planPaper(
     docs.some(journal) &&
     docs.some(withdrawn)
   const onlyPub = pub && !pre && !compare && !currentConflict
-  const inherited = follow && same && !topic && !numeric.length ? input.previous : undefined
+  const inherited =
+    (follow || lookup) && same && !topic && !numeric.length ? input.previous : undefined
   const metric = explicit || (compare ? '' : inherited?.metric) || ''
   const endpoint = topic || inherited?.endpoint || ''
   result.scope = { work: work.id, endpoint, metric }
   const scope = onlyPre ? '预印本' : onlyPub ? '正式版' : compare ? '跨版比较' : '当前可用证据'
-  result.basis = { range: status ? '撤回状态' : scope, inherited: !!inherited }
+  result.basis = {
+    range: pinned ? publication(pinned) : status ? '撤回状态' : scope,
+    inherited: !!inherited,
+    ...(lookup && pinned ? { locate: true } : {}),
+  }
+  if (switchCRP && same && input.previous?.endpoint && subject(input.previous.endpoint) !== 'crp') {
+    result.basis.endpointSwitch = true
+    result.trace.push('沿用上轮研究，单独核对 CRP 终点')
+  }
   result.trace.push(
     scope + ' · ' + (metric || '主要结果') + (inherited ? ' · 沿用上轮研究与指标' : ''),
   )
@@ -317,6 +412,7 @@ export function planPaper(
         '&extraction=' +
         e.extractionId,
     }
+    log.accept(e, a, measure, id, outcome)
     result.facts.push({
       id,
       label: publication(e),
@@ -368,20 +464,22 @@ export function planPaper(
     (f) => f.papers.length === 2 && f.papers.every((e) => docs.includes(e)) && f.left && f.right,
   )
   const day = q.match(/(\d+)\s*(?:天|日|[- ]day)/)?.[1]
-  const matches = (o: Outcome) => {
-    if (endpoint === '7-day mortality' && !day && o.endpoint !== endpoint) return false
+  const mismatch = (o: Outcome) => {
+    if (endpoint === '7-day mortality' && !day && o.endpoint !== endpoint)
+      return '不在上轮指定的 7 天时间窗内'
     if (day && !new RegExp('(?:^' + day + '-day|day ' + day + '\\b)', 'i').test(o.endpoint))
-      return false
-    if (topic && subject(o.endpoint) !== topic) return false
+      return '与指定时间窗不符'
+    if (topic && subject(o.endpoint) !== topic) return '与本轮所问研究终点不符'
     if (
       !topic &&
       inherited?.endpoint &&
       ![subject(o.endpoint), o.endpoint].includes(inherited.endpoint as Topic)
     )
-      return false
-    if (/四药|四联/.test(q) && o.arm.split('+').length < 3) return false
-    return true
+      return '与上轮继承的研究终点不符'
+    if (/四药|四联/.test(q) && o.arm.split('+').length < 3) return '与指定治疗组不符'
+    return ''
   }
+  const matches = (o: Outcome) => !mismatch(o)
   const splitEndpoints = numeric.length > 0 && /串行|纠错|肺炎.*crp|crp.*肺炎/.test(q)
   if (
     splitEndpoints ||
@@ -460,6 +558,13 @@ export function planPaper(
         ? journal(e)
         : true,
   )
+  for (const e of docs)
+    for (const o of rows(e)) {
+      if (!picked.some((x) => x.e === e && x.o === o))
+        log.reject(e, o, mismatch(o) || '不在本轮跨稿对齐的证据组中')
+      else if (!chosen.some((x) => x.e === e && x.o === o)) log.reject(e, o, '与指定数值不符')
+      else if (!narrowed.some((x) => x.e === e && x.o === o)) log.reject(e, o, '与指定稿别不符')
+    }
   const correction =
     numericMatch && chosen.length > 0 && !narrowed.some(({ o }) => o.estimates.some(numbers))
   result.basis.correction = correction
@@ -535,6 +640,8 @@ export function planPaper(
     result.trace.push('治理结果 · ' + target.status + '，按指定指标筛选')
   if (
     combined &&
+    !ignored &&
+    !incomplete &&
     paired &&
     list.length === 2 &&
     list[0].o.counts.join() === list[1].o.counts.join()
@@ -553,6 +660,16 @@ export function planPaper(
       : '本次无跨版治理决定',
     result.decision ? '完成' : '跳过',
   )
+  log.govern({
+    裁定编号: target?.issueId,
+    状态: target?.status,
+    类型: target?.category,
+    采用: !!result.decision,
+    跨版: paired,
+    限制首项: !!((ignored || incomplete) && !compare && !numericMatch),
+  })
+  for (const { e, o } of usable)
+    if (!list.some((x) => x.e === e && x.o === o)) log.reject(e, o, '治理限制，仅保留首项')
   for (const { e, o } of list) {
     const label = outcomeName(o.endpoint)
     result.scope.endpoint = o.endpoint
@@ -564,6 +681,20 @@ export function planPaper(
             ? metric === 'count' || v.metric.endsWith(metric)
             : v.metric !== 'aRR' || (!compare && !combined && !expandNumber)),
     )
+    for (const v of o.estimates)
+      if (!values.includes(v) || metric === 'count')
+        log.excludeMetric(
+          e,
+          o,
+          v,
+          metric === 'count'
+            ? '按要求仅提取组别计数'
+            : numericMatch && !expandNumber && !correctPair
+              ? '与指定数值不符'
+              : metric
+                ? '与指定统计指标不符'
+                : '本轮比较未要求该调整指标',
+        )
     if (!values.length) continue
     if (metric === 'count' || combined) {
       const control = e.anchors.find(
@@ -605,7 +736,10 @@ export function planPaper(
     if (metric !== 'count')
       for (const v of values) {
         const test = significant(v)
-        if (test === undefined) continue
+        if (test === undefined) {
+          log.excludeMetric(e, o, v, '统计量超出有效范围或区间不可核验')
+          continue
+        }
         const text =
           label +
           '，' +
@@ -777,6 +911,7 @@ export function planPaper(
   )
 }
 export function textOf(a: PaperAnswer) {
+  if (a.delivery) return bodyOf(a.delivery)
   return [
     a.summary,
     ...a.notice,

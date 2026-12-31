@@ -65,6 +65,7 @@ export type Run = {
   until: number
 }
 export type Meta = {
+  paperHolds?: { id: string; library: string; app: string; work?: string }[]
   paperInstall?: import('../application/paperInstall').Install
   paperCases?: import('../application/paperTracking').CaseBook[]
   paperBatches?: import('../application/paperBench').Batch[]

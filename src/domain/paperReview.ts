@@ -125,6 +125,8 @@ export function reviewAnswer(shelf: Shelf, a: PaperAnswer) {
             ? 'risk'
             : 'neutral'
   const why: string[] = []
+  if (a.basis?.endpointSwitch)
+    why.push('沿用上轮研究，切换到 CRP 终点。分别核对时间、阈值和各稿的对应行。')
   if (a.basis?.inherited) why.push('沿用上轮研究与终点，再根据本次问题选择版本或指标。')
   if (a.basis?.numeric) why.push('按问题中的数值查找原始统计行，再核对版本和指标。')
   if (a.basis?.range && a.basis.range !== '当前可用证据')

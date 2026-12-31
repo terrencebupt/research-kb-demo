@@ -1,3 +1,6 @@
+import { auditDelivery, tick } from './generationTrace'
+import { textOf } from './paperQA'
+import { safeText, transfer } from './retrievalTrace'
 import type { PaperAnswer, Question } from './paperQA'
 
 export type Origin = '正式' | '调试' | '评测'
@@ -11,6 +14,8 @@ export type Step = {
   detail: string
 }
 export type Execution = {
+  retrievalVersion?: 1
+  presentationMs?: number
   id: string
   answerId?: string
   parent?: string
@@ -50,17 +55,17 @@ export function recorder(run: Execution): RecordStep {
     const now = performance.now()
     run.nodes.push({
       name,
-      input,
-      detail,
+      input: safeText(input),
+      detail: safeText(detail),
       state,
       ms: Math.round((now - last) * 100) / 100,
-      ...(state === '失败' ? { reason: detail } : {}),
+      ...(state === '失败' ? { reason: safeText(detail) } : {}),
     })
     last = now
   }
 }
 export function beginExecution(a: PaperAnswer, origin: Origin, parent?: string): Execution {
-  return {
+  const run: Execution = {
     id: crypto.randomUUID(),
     origin,
     parent,
@@ -78,7 +83,11 @@ export function beginExecution(a: PaperAnswer, origin: Origin, parent?: string):
       fingerprint: source.fingerprint,
     })),
     nodes: [
-      ...a.trace.map((detail) => ({ name: '本地规则', state: '完成' as const, detail })),
+      ...a.trace.map((detail) => ({
+        name: '本地规则',
+        state: '完成' as const,
+        detail: safeText(detail),
+      })),
       {
         name: '证据筛选',
         state: '完成',
@@ -86,8 +95,11 @@ export function beginExecution(a: PaperAnswer, origin: Origin, parent?: string):
       },
     ],
   }
+  transfer(a, run)
+  return run
 }
 export function finishExecution(e: Execution, a: PaperAnswer, x: Question) {
+  const validationStart = tick()
   if (!e.request)
     e.nodes.push({
       name: '模型核验',
@@ -112,6 +124,7 @@ export function finishExecution(e: Execution, a: PaperAnswer, x: Question) {
   e.final = a.facts.map((f) => f.id)
   finish('最终输出', a.basis?.range || '当前范围', e.final.join('、') || '无证据回答')
   e.elapsed = Date.now() - e.started
+  auditDelivery(e, a, textOf(a), validationStart)
   a.execution = e
   return a
 }

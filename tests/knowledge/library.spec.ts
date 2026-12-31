@@ -18,7 +18,7 @@ const shot = async (p: Page, name: string) => {
 const goto = async (p: Page, path = '') => {
   await p.goto('/knowledge' + path)
   await expect(p.locator('main')).toBeVisible()
-  if (path === '' && (await p.getByRole('link', { name: '从空库上传' }).isVisible())) {
+  if (path === '' && (await p.getByRole('link', { name: '创建知识库', exact: true }).isVisible())) {
     await expect(p.getByRole('link', { name: '公开论文示范库', exact: true })).toBeVisible()
     await expect(p.locator('.import-state')).toHaveCount(0, { timeout: 30000 })
   }

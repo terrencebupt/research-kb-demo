@@ -57,7 +57,7 @@ export function citationAccess(m: Meta, r: Role, s: Citation) {
   }
   const l = m.knowledge.libraries.find((l) => l.id === s.library)
   const i = l?.items.find((i) => i.id === s.item)
-  if (!l || !i || !available(l, i)) return
+  if (!l || !i || i.republishRequired || !available(l, i)) return
   if (s.paperApp) {
     const app = m.agents?.find((a) => a.id === s.paperApp && !a.deleted)
     const live = app?.versions.at(-1)?.config

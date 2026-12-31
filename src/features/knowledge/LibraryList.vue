@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watch, onBeforeUnmount } from 'vue'
+import { computed, ref, watch, onBeforeUnmount, defineAsyncComponent, nextTick } from 'vue'
 import {
   Plus,
   Search,
@@ -36,7 +36,10 @@ import Lifecycle from './Lifecycle.vue'
 const router = useRouter(),
   s = useSession(),
   k = computed(() => s.data!.knowledge)
-const { job, label, ask } = useInstall()
+const { job, label } = useInstall()
+const ResearchCases = defineAsyncComponent(() => import('./ResearchCases.vue'))
+const focusPublic = ref(!!history.state.focusPublic)
+const sampleCard = ref<HTMLElement>()
 const scopes = ['全部知识库', '我的知识库', '已归档知识库', '回收站']
 const icons = [LibraryBig, UserRound, Archive, Trash2]
 const scope = ref(0),
@@ -56,6 +59,13 @@ const selected = ref<string[]>([]),
 const action = ref<{ lib: LibraryView; op: 'archive' | 'restore' | 'delete' }>()
 const { removing, toggleFollow, unfollow, failure, dismiss } = useFollowing()
 const { copy, fallback } = useCopy()
+const tagsFor = (l: LibraryView) => [...new Set([...(l.research ? ['科研论文'] : []), ...l.tags])]
+const tagOptions = computed(() => {
+  const tags = s.data!.catalog.tags.filter((t) => t.enabled)
+  if (k.value.libraries.some((l) => l.research) && !tags.some((t) => t.value === '科研论文'))
+    return [...tags, { name: '科研论文', value: '科研论文' }]
+  return tags
+})
 const cards = computed(() =>
   k.value.libraries
     .filter(
@@ -66,7 +76,7 @@ const cards = computed(() =>
         (scope.value !== 1 || l.owner === s.role) &&
         (!category.value || category.value === l.category) &&
         (!type.value || l.type === type.value) &&
-        (!selected.value.length || l.tags.some((t) => selected.value.includes(t))) &&
+        (!selected.value.length || tagsFor(l).some((t) => selected.value.includes(t))) &&
         (l.name + (l.research ? ' ' + l.intro : ''))
           .toLowerCase()
           .includes(term.value.toLowerCase()),
@@ -78,6 +88,18 @@ const cards = computed(() =>
             ? a.name.localeCompare(b.name, 'zh-CN')
             : a.created.localeCompare(b.created)) || a.id.localeCompare(b.id),
     ),
+)
+watch(
+  () => cards.value.findIndex((l) => l.id === job.value?.library),
+  async (index) => {
+    if (!focusPublic.value || index < 0) return
+    page.value = Math.floor(index / 24) + 1
+    focusPublic.value = false
+    history.replaceState({ ...history.state, focusPublic: false }, '')
+    await nextTick()
+    sampleCard.value?.querySelector<HTMLElement>('a.title')?.focus()
+  },
+  { immediate: true },
 )
 const samples = computed(() => Array.from(new Map(s.data!.docs.map((d) => [d.libraryId, d.scope]))))
 watch([scope, category, type, sort, direction, term, selected], () => (page.value = 1), {
@@ -256,38 +278,29 @@ watch(
           <button class="action push" @click="openTags">
             <Tags />标签{{ selected.length ? ' (' + selected.length + ')' : '' }}
           </button>
-          <RouterLink
-            class="action"
-            v-if="s.data?.evaluation.preset !== 'none'"
-            :to="job?.library ? ask : '/knowledge/assistant'"
-            aria-label="科研助手"
-            :title="job?.library ? '使用库内已发布文档' : '历史案例 · 只读摘录'"
-          >
-            科研助手<span class="caption">{{ job?.library ? '库内问答' : '历史摘录 · 只读' }}</span>
-          </RouterLink>
-          <RouterLink
-            v-if="s.data?.evaluation.presetEvidence"
-            class="action"
-            to="/knowledge/research"
-            ><BookOpen />科研案例</RouterLink
-          >
-          <RouterLink v-if="s.role === 'a'" class="action" to="/knowledge/create?template=research"
-            >从空库上传</RouterLink
-          >
           <RouterLink v-if="s.role === 'a'" class="action primary" to="/knowledge/create"
             ><Plus />创建知识库</RouterLink
           >
         </div>
         <InstallProgress v-if="!scope && !term" />
         <div class="grid">
-          <div class="card" v-for="l in cards.slice((page - 1) * 24, page * 24)" :key="l.id">
+          <div
+            class="card"
+            v-for="l in cards.slice((page - 1) * 24, page * 24)"
+            :key="l.id"
+            :ref="
+              (el) => {
+                if (l.id === job?.library) sampleCard = el as HTMLElement
+              }
+            "
+          >
             <div class="fields head">
               <span class="badge" :class="'tone' + types.indexOf(l.type)"
                 ><component :is="[BookOpen, Database, Table2][types.indexOf(l.type)]" :size="20"
               /></span>
               <RouterLink
                 v-if="l.state === '使用中'"
-                :to="'/knowledge/' + l.id + (l.research ? '/0/folder' : '/home')"
+                :to="'/knowledge/' + l.id + '/home'"
                 class="title cut"
                 :title="l.name"
                 >{{ l.name }}</RouterLink><strong v-else class="title cut">{{ l.name }}</strong>
@@ -302,6 +315,16 @@ watch(
               <MoreMenu :label="l.name">
                 <button v-if="l.state === '使用中'" @click="toggleFollow(l)">
                   {{ l.followed ? '取消关注' : '关注' }}
+                </button>
+                <button
+                  v-if="
+                    l.id === job?.library &&
+                    l.state === '使用中' &&
+                    s.data?.evaluation.presetEvidence
+                  "
+                  @click="dialog = '历史案例回放'"
+                >
+                  历史案例回放
                 </button>
                 <button @click="copy(l.id)"><Copy :size="15" />复制 ID</button>
                 <template v-if="l.level >= 5">
@@ -321,7 +344,7 @@ watch(
             </div>
             <div class="fields">
               <span v-if="l.followed" class="followed">已关注</span
-              ><span class="tag-small">{{ l.research ? '科研论文' : l.type }}</span
+              ><span class="tag-small">{{ l.type }}</span
               ><span class="caption cut">{{
                 l.id === job?.library ? label : (l.config?.embedding ?? '本地数据源')
               }}</span>
@@ -334,7 +357,7 @@ watch(
               <span class="caption cut">{{
                 l.task
                   ? '同步中'
-                  : l.tags
+                  : tagsFor(l)
                       .map((t) => s.data!.catalog.tags.find((x) => x.value === t)?.name ?? t)
                       .join(' · ') ||
                     l.category ||
@@ -351,12 +374,27 @@ watch(
         <Pager v-model="page" :total="cards.length" :size="24" />
       </section>
     </div>
+    <SurfaceLayer
+      v-if="
+        dialog === '历史案例回放' &&
+        job?.library &&
+        s.data?.evaluation.presetEvidence &&
+        cards.some((l) => l.id === job?.library && l.state === '使用中')
+      "
+      title="历史案例回放"
+      :width="1150"
+      @close="dialog = ''"
+    >
+      <ResearchCases
+        ><template #navigation
+          ><p class="caption">仅回放历史公开样例，不读取当前库文档，不计入当前评测。</p></template
+        ></ResearchCases
+      >
+    </SurfaceLayer>
     <SurfaceLayer v-if="dialog === '标签'" title="标签" @close="dialog = ''"
       ><div class="stack">
         <input class="field" data-first placeholder="查找标签" v-model="filter" /><label
-          v-for="t in s.data!.catalog.tags.filter(
-            (t) => t.enabled && (t.name + t.value).includes(filter.trim()),
-          )"
+          v-for="t in tagOptions.filter((t) => (t.name + t.value).includes(filter.trim()))"
           :key="t.value"
           ><input type="checkbox" v-model="draft" :value="t.value" /> {{ t.name }}</label
         >
@@ -367,7 +405,7 @@ watch(
         ><button class="action solid" @click="applyTags">查询</button></template
       >
     </SurfaceLayer>
-    <SurfaceLayer v-else-if="dialog" :title="dialog" @close="dialog = ''">
+    <SurfaceLayer v-else-if="dialog === '新增一级分类'" :title="dialog" @close="dialog = ''">
       <form class="stack" @submit.prevent="add">
         <input
           class="field"

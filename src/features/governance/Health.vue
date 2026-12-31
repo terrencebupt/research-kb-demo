@@ -9,22 +9,13 @@ import SurfaceLayer from '../../ui/SurfaceLayer.vue'
 import { useHealth } from './useHealth'
 import Trend from './Trend.vue'
 import Issues from './Issues.vue'
-import PaperIssues from './PaperIssues.vue'
-import { usePapers } from '../knowledge/usePapers'
-import { pendingStatus } from '../../domain/paperConflicts'
 import Admission from './Admission.vue'
 import Inspection from './Inspection.vue'
 import ReportLayout from './ReportLayout.vue'
 import './governance.css'
 const props = defineProps<{ library: LibraryView }>()
-const { shelf, error: paperError, load } = usePapers(props)
-const paperRows = computed(
-  () => shelf.value?.findings.filter((f) => f.papers.every((e) => e.editable)) || [],
-)
-const papersPending = computed(() =>
-  shelf.value
-    ? paperRows.value.filter((f) => pendingStatus(f.status)).length
-    : (s.data?.paperIssues.filter((r) => r.library === props.library.id && r.pending).length ?? 0),
+const papersPending = computed(
+  () => s.data?.paperIssues.filter((p) => p.library === props.library.id && p.pending).length ?? 0,
 )
 const { row, base, s, error, save, reset } = useHealth(),
   route = useRoute()
@@ -56,7 +47,7 @@ async function submit() {
       <RouterLink
         :to="{
           path: base + '/health/issues',
-          query: route.query.view === 'papers' ? { view: 'papers' } : { type: route.query.type },
+          query: { type: route.query.type, state: route.query.type ? 'pending' : undefined },
         }"
         >待处理任务 ({{ pending }})</RouterLink
       >
@@ -73,48 +64,13 @@ async function submit() {
       >
     </div>
 
-    <p v-if="route.query.type" class="hint">来自全局问题分布 · {{ route.query.type }}</p>
-    <template v-if="route.path.endsWith('/issues')">
-      <nav v-if="library.research" class="tabs" aria-label="任务范围">
-        <RouterLink
-          :to="base + '/health/issues'"
-          :class="{ chosen: route.query.view !== 'papers' }"
-          exact-active-class="current"
-          >常规任务（{{ pending - papersPending }}）</RouterLink
-        >
-        <RouterLink
-          :to="base + '/health/issues?view=papers'"
-          :class="{ chosen: route.query.view === 'papers' }"
-          exact-active-class="current"
-          >论文冲突治理（{{ papersPending }}）</RouterLink
-        >
-      </nav>
-      <template v-if="library.research && route.query.view === 'papers'">
-        <div v-if="paperError" class="hint">
-          {{ paperError }} <button class="text-action" @click="load">刷新</button>
-        </div>
-        <PaperIssues
-          v-else-if="shelf"
-          :library="library"
-          :findings="paperRows"
-          :revision="shelf.revision"
-          :archive="shelf.archive"
-          :history="shelf.history"
-        />
-        <p v-else class="caption">正在核验版本关系…</p>
-      </template>
-      <Issues v-else />
-    </template>
+    <p v-if="route.query.type && route.path.endsWith('/health')" class="hint">
+      来自全局问题分布 · {{ route.query.type }}
+    </p>
+    <Issues v-if="route.path.endsWith('/issues')" :library="library" />
     <Admission v-else-if="route.path.endsWith('/admission')" />
     <Inspection v-else-if="route.path.endsWith('/inspection')" />
     <template v-else>
-      <div v-if="library.research" class="box fields">
-        <h2>论文冲突治理</h2>
-        <span class="pill">{{ papersPending }} 项待处理</span>
-        <RouterLink class="text-action push" :to="base + '/health/issues?view=papers'"
-          >核验结论差异 →</RouterLink
-        >
-      </div>
       <div class="box stack">
         <div class="fields">
           <HeartPulse color="#335bd5" :size="20" />
@@ -135,8 +91,24 @@ async function submit() {
           ><span class="caption"
             >计算时间　{{ current.at.replace('T', ' ') || '—' }} · 本地评分样例</span
           >
-          <RouterLink class="text-action push" :to="base + '/health/issues'"
+          <RouterLink class="text-action push" :to="base + '/health/issues?state=pending'"
             >{{ pending }} 项待处理问题 →</RouterLink
+          >
+        </div>
+        <div v-if="library.research" class="fields filters">
+          <span class="caption">待处理问题类型</span>
+          <RouterLink
+            v-for="kind in new Set(row.issues.filter(activeIssue).map((i) => i.type))"
+            :key="kind"
+            class="text-action"
+            :to="{ path: base + '/health/issues', query: { type: kind, state: 'pending' } }"
+            >{{ kind }} ·
+            {{ row.issues.filter((i) => activeIssue(i) && i.type === kind).length }}</RouterLink
+          >
+          <RouterLink
+            class="text-action"
+            :to="{ path: base + '/health/issues', query: { type: '论文复核', state: 'pending' } }"
+            >论文复核 · {{ papersPending }}</RouterLink
           >
         </div>
         <div class="hint" v-if="row.pending || row.dirty">

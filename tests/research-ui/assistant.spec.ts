@@ -46,9 +46,13 @@ test('首次打开可查两项研究，示范库不改变已有库、文件和�
   await field.press('Enter')
   await expect(page.locator('main')).toContainText('0.53')
   await page.goto('/knowledge')
-  await expect(page.getByRole('link', { name: /^科研助手/ }).first()).toBeVisible()
+  await expect(
+    page.locator('.resources .toolbar').getByRole('link', { name: /科研助手|科研案例|从空库上传/ }),
+  ).toHaveCount(0)
+  await expect(page.getByRole('link', { name: '公开论文示范库', exact: true })).toBeVisible()
   await expect(page.locator('.import-state')).toHaveCount(0, { timeout: 25000 })
-  await page.getByRole('link', { name: '科研案例', exact: true }).click()
+  await page.getByRole('button', { name: '更多操作 公开论文示范库' }).click()
+  await page.getByRole('button', { name: '历史案例回放' }).click()
   await expect(page.getByText('错引测试', { exact: true })).toBeVisible()
   const after = await inventory(page)
   expect(after.libraries).toEqual(expect.arrayContaining(before.libraries))

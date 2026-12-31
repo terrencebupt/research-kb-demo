@@ -55,7 +55,9 @@ const list = computed(() =>
     .filter(
       (a) =>
         (!f.type || a.kind === f.type) &&
-        a.info.name.toLowerCase().includes(f.term.toLowerCase()) &&
+        (a.info.name + (a.paperBinding ? ' 科研论文助手' : ''))
+          .toLowerCase()
+          .includes(f.term.toLowerCase()) &&
         (!f.tags.length || a.info.tags.some((t) => f.tags.includes(t))),
     )
     .sort(
@@ -204,7 +206,13 @@ async function create(kind: Kind) {
               ><SquarePen
             /></RouterLink>
           </div>
-          <p>{{ a.info.description || '暂未填写描述' }}</p>
+          <p v-if="a.kind === '对话' && a.paperBinding && !a.preset">
+            科研论文助手 ·
+            {{
+              a.researchLibraries.length ? '核对稿别、研究结论和原文' : '绑定失效，请重新选择知识库'
+            }}
+          </p>
+          <p v-else>{{ a.info.description || '暂未填写描述' }}</p>
           <div class="fields">
             <span class="ag-tag">{{ a.kind }}</span><span
               v-for="tag in a.info.tags"

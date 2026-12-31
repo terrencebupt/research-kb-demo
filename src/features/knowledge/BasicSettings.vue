@@ -1,9 +1,15 @@
 <script setup lang="ts">
+import PaperOptions from './PaperOptions.vue'
 import ResearchToggle from './ResearchToggle.vue'
 import { ref, computed } from 'vue'
 import { useRouter } from 'vue-router'
 import { useSession } from '../../application/session'
-import { validateDraft, charCount, type LibraryView } from '../../domain/knowledge'
+import {
+  validateDraft,
+  withoutPaperOptions,
+  charCount,
+  type LibraryView,
+} from '../../domain/knowledge'
 import { useDirtyGuard } from '../../ui/useDirtyGuard'
 import ConfirmBox from '../../ui/ConfirmBox.vue'
 import { supports } from '../../domain/managedFields'
@@ -83,7 +89,18 @@ async function updateFields(remove = false) {
 function submit() {
   issue.value =
     Object.values(
-      validateDraft({ ...props.library, ...form.value }, categories.value, s.data!.catalog),
+      validateDraft(
+        {
+          ...props.library,
+          ...form.value,
+          config:
+            props.library.config && !form.value.research
+              ? withoutPaperOptions(props.library.config)
+              : props.library.config,
+        },
+        categories.value,
+        s.data!.catalog,
+      ),
     )[0] ?? ''
   if (!issue.value) confirm.value = true
 }
@@ -117,6 +134,7 @@ async function write() {
         v-if="library.type === '通用知识库' && !library.personal"
         v-model="form.research"
       />
+      <PaperOptions v-if="form.research && library.config" :config="library.config" readonly />
       <div class="two">
         <label class="label">知识库名称<input class="field" v-model="form.name" required /></label>
         <label class="label"

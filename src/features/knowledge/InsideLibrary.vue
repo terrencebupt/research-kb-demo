@@ -6,7 +6,9 @@ import LibraryHome from './LibraryHome.vue'
 import FolderPage from './FolderPage.vue'
 import BasicSettings from './BasicSettings.vue'
 import AccessEditor from './AccessEditor.vue'
-const PaperShelf = defineAsyncComponent(() => import('./PaperShelf.vue'))
+import { useRouter } from 'vue-router'
+import { available } from '../../domain/knowledge'
+const router = useRouter()
 const Health = defineAsyncComponent(() => import('../governance/Health.vue'))
 const Analysis = defineAsyncComponent(() => import('../governance/Analysis.vue'))
 const TablePage = defineAsyncComponent(() => import('./TablePage.vue'))
@@ -22,6 +24,33 @@ const Debug = defineAsyncComponent(() => import('./DebugPage.vue'))
 const { library: lib, item, s } = useLibrary()
 const route = useRoute()
 onMounted(() => {
+  // Old links retain their exact target. Never select another visible paper on a miss.
+  if (lib.value?.research && route.path.endsWith('/papers')) {
+    const { item, other, v, ...location } = route.query
+    const root = '/knowledge/' + lib.value.id
+    if (item === undefined && !Object.keys(route.query).length)
+      void router.replace(root + '/0/folder')
+    else {
+      const doc = lib.value.items.find(
+        (i) => i.id === item && available(lib.value!, i) && i.kind === 'file',
+      )
+      const ver = doc?.versions?.find((x) => x.n === (v === undefined ? doc.published : Number(v)))
+      if (
+        doc &&
+        ver?.paperIndex &&
+        (other === undefined || typeof other === 'string') &&
+        (v === undefined || typeof v === 'string') &&
+        Object.keys(location).every((k) =>
+          ['anchor', 'extraction', 'page', 'fingerprint'].includes(k),
+        )
+      )
+        void router.replace({
+          path: root + '/' + doc.id + '/preview',
+          query: { ...location, v: ver.n, relations: '1', other },
+        })
+    }
+    return
+  }
   if (lib.value && /\/(db-home|home)$/.test(route.path))
     void s.visit(lib.value.id, '', route.query.assetSample === '1')
 })
@@ -36,7 +65,9 @@ onMounted(() => {
   </div>
   <template v-if="!lib"><Article v-if="route.params.item" /><Directory v-else /></template>
   <div v-else class="kb">
-    <PaperShelf v-if="lib.research && route.path.endsWith('/papers')" :library="lib" />
+    <div v-if="lib.research && route.path.endsWith('/papers')" class="inner" role="status">
+      所选稿件或文件修订不可访问，请核对链接和权限。
+    </div>
     <Health v-else-if="route.path.includes('/health')" :library="lib" />
     <Analysis v-else-if="route.path.includes('/analysis/')" :library="lib" />
     <ConnectionPage

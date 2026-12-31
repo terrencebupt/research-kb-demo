@@ -14,6 +14,7 @@ export type LinkIntent = {
   item: string
   other: string
   decision: Decision
+  basis: string
 }
 async function load(
   m: Meta,
@@ -95,6 +96,10 @@ export async function paperShelf(
     if (h.library !== library || !h.ids.every((id) => stamps.has(id))) continue
     history.push({
       event: h.event,
+      basis:
+        !qaOwner && h.ids.every((id) => editions.some((e) => e.id === id && e.editable))
+          ? h.basis
+          : undefined,
       ids: h.ids,
       revisions: h.revisions,
       decision: h.decision,
@@ -164,12 +169,15 @@ export async function decidePaperLink(
   const { editions, stamps } = await load(m, t, who, library, ids)
   if (editions.length !== 2 || !editions.every((e) => e.editable))
     throw Error('需对两份有效发表稿具有编辑权限')
+  const basis = typeof x.basis === 'string' ? x.basis.trim() : ''
+  if (!basis || basis.length > 300) throw Error('请填写关联依据，最多 300 字')
   const revision = (id: string) => editions.find((e) => e.id === id)!.n
   ;(m.paperDecisions ??= []).unshift({
     library,
     event: crypto.randomUUID(),
     ids,
     decision: x.decision,
+    basis,
     editor,
     at,
     revisions: [revision(x.item), revision(x.other)],

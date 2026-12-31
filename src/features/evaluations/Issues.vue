@@ -1,9 +1,13 @@
 <script setup lang="ts">
+import { safeText } from '../../domain/retrievalTrace'
 import { computed, ref, shallowRef, watch, onBeforeUnmount } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ArrowLeft, RefreshCw } from 'lucide-vue-next'
 import { useSession } from '../../application/session'
 import { issueBoard, registerIssue, actIssue } from '../../application/issues'
+import IssueTrials from './IssueTrials.vue'
+import IssuePlan from './IssuePlan.vue'
+import { isSample, type Plan } from '../../domain/issueReview'
 import { stepTask } from '../../application/evaluations'
 import {
   responsibilities,
@@ -43,6 +47,13 @@ const source = computed<Origin | undefined>(() =>
 const data = shallowRef<Awaited<ReturnType<typeof issueBoard>>>()
 const d = computed(() => data.value?.detail),
   i = computed(() => d.value?.issue)
+const plan = ref<Plan>()
+const dirty = computed(() => JSON.stringify(i.value?.plan) !== JSON.stringify(plan.value))
+const governance = computed(() =>
+  s.data?.paperIssues?.find(
+    (x) => x.library === i.value?.original.library && x.issueId === i.value.governanceId,
+  ),
+)
 const error = ref(''),
   busy = ref(false),
   question = ref(''),
@@ -71,8 +82,9 @@ const back = computed(() => {
     return i.value!.creator === s.role
       ? {
           path: reportPath(o.run),
+          state: { reviewSample: isSample(o.row) ? o.row : null },
           query: {
-            case: o.row,
+            case: isSample(o.row) ? undefined : o.row,
             library: route.query.library,
             app: route.query.app,
             ...reportFilters(route.query),
@@ -90,9 +102,22 @@ const back = computed(() => {
 })
 let seq = 0
 onBeforeUnmount(() => seq++)
-async function load() {
+async function refresh() {
+  const id = i.value?.id,
+    n = note.value,
+    p = plan.value,
+    keepPlan = dirty.value
+  const fields = [question.value, expected.value, evidence.value]
+  await load(true)
+  if (id && i.value?.id === id) {
+    note.value = n
+    if (keepPlan) plan.value = p
+    if (!i.value.reviewed) [question.value, expected.value, evidence.value] = fields
+  }
+}
+async function load(retain = false) {
   const n = ++seq
-  data.value = undefined
+  if (!retain) data.value = undefined
   question.value = expected.value = evidence.value = note.value = base.value = error.value = ''
   if (!s.data) return
   try {
@@ -133,6 +158,7 @@ async function load() {
       throw Error(invalidLocation)
     data.value = { ...value, rows: value.rows.filter((row) => row.state !== '不可用') }
     const v = value.detail
+    plan.value = v?.issue.plan || value.preview?.suggestion
     if (!v) return
     owner.value = v.issue.owner
     responsibility.value = v.issue.responsibility
@@ -142,7 +168,10 @@ async function load() {
     evidence.value = v.issue.draft?.evidence || ''
     base.value = v.options[0]?.id || ''
   } catch (e) {
-    if (seq === n) error.value = (e as Error).message
+    if (seq === n) {
+      error.value = (e as Error).message
+      data.value = undefined
+    }
   }
 }
 watch(
@@ -150,11 +179,13 @@ watch(
     JSON.stringify([
       route.fullPath,
       s.data?.context,
+      s.data?.authRevision,
+      s.data?.traceAccess,
       s.data?.knowledge.accessRevision,
       s.data?.knowledge.libraries.map((x) => [x.id, x.level, x.revision, x.state]),
       s.data?.agents.map((a) => [a.id, a.level, a.version]),
     ]),
-  load,
+  () => load(),
   { immediate: true },
 )
 async function submit(cmd?: Command) {
@@ -163,7 +194,7 @@ async function submit(cmd?: Command) {
   const n = seq
   try {
     if (!cmd) {
-      const id = await registerIssue(s.data.context, source.value!)
+      const id = await registerIssue(s.data.context, source.value!, plan.value)
       if (seq === n) await router.replace(link(id, true))
     } else {
       const ctx = s.data.context,
@@ -174,7 +205,7 @@ async function submit(cmd?: Command) {
         const next = (await issueBoard(ctx, issue.id)).detail?.issue.retest
         if (next && next.by === ctx.role) await stepTask(ctx, next.run, 1)
       }
-      if (seq === n) await load()
+      if (seq === n) await load(true)
     }
   } catch (e) {
     if (seq === n) {
@@ -194,8 +225,9 @@ async function submit(cmd?: Command) {
           data && source?.kind === '评测'
             ? {
                 path: reportPath(source.run),
+                state: { reviewSample: isSample(source.row) ? source.row : null },
                 query: {
-                  case: source.row,
+                  case: isSample(source.row) ? undefined : source.row,
                   library: route.query.library,
                   app: route.query.app,
                   ...reportFilters(route.query),
@@ -211,7 +243,7 @@ async function submit(cmd?: Command) {
       /></RouterLink>
       <h1>问题跟踪</h1>
       <span>共 {{ data?.rows.length || 0 }} 条</span>
-      <button class="action" @click="load"><RefreshCw />刷新</button>
+      <button class="action" @click="refresh"><RefreshCw />刷新</button>
     </header>
     <p v-if="error" role="alert">{{ error }} <RouterLink :to="path">查看列表</RouterLink></p>
     <div v-if="data" class="grid">
@@ -232,9 +264,17 @@ async function submit(cmd?: Command) {
       <section class="stack" :aria-busy="busy">
         <article v-if="data.preview" class="panel stack">
           <h2>登记{{ source?.kind }}问题</h2>
-          <b>{{ data.preview.question }}</b>
+          <b>{{ safeText(data.preview.question ?? '') }}</b>
           <p>{{ data.preview.detail }}</p>
-          <small v-if="source?.kind === '评测'">保留原任务和本次失败记录，另建复测任务。</small>
+          <template v-if="plan && data.preview.suggestion">
+            <b>隔离演练 · {{ arg('row').split('/').at(-1) }} · {{ data.preview.module }}</b>
+            <IssuePlan :plan="plan" @change="plan = $event" />
+            <p>建议核查 · {{ data.preview.next }}</p>
+            <small>保留原执行，演练单单独跟踪，不改变正式成绩。</small>
+          </template>
+          <small v-else-if="source?.kind === '评测'"
+            >保留原任务和本次失败记录，另建复测任务。</small
+          >
           <small v-else>仅关联原记录。提问经过脱敏和复核后才能入集。</small>
           <button class="action primary" :disabled="busy" @click="submit()">登记问题</button>
         </article>
@@ -249,11 +289,19 @@ async function submit(cmd?: Command) {
               >{{ edition(i.original) }} · {{ i.source.kind === '评测' ? i.source.row + ' · ' : ''
               }}{{ i.source.ref }}</small
             >
-            <b>{{ d.info.question }}</b>
+            <b>{{ safeText(d.info.question ?? '') }}</b>
+            <RouterLink v-if="governance" :to="governance.path"
+              >知识复核 · {{ governance.issueId }} ↗</RouterLink
+            >
             <details>
               <summary>首轮记录</summary>
               <p>{{ d.info.detail }}</p>
             </details>
+            <p v-if="!d.audited" role="alert">审计与回执不一致。请核对处理记录，禁止重复关单。</p>
+            <small v-else-if="i.receipt">回执已核对 · {{ i.receipt }}</small>
+            <p v-if="i.source.kind === '反馈'">
+              原轮次 {{ i.source.turn }} · 原回答 {{ d.info.answer }}
+            </p>
             <div class="line">
               责任环节
               <select
@@ -281,6 +329,71 @@ async function submit(cmd?: Command) {
                 分派
               </button>
             </div>
+          </article>
+          <article v-if="plan" class="panel stack">
+            <h2>归因与验收条件</h2>
+            <IssuePlan
+              :plan="plan"
+              :locked="!!i.outcome || i.owner !== s.role || !d.audited"
+              @change="plan = $event"
+            />
+            <p v-if="i.highRisk" class="bad">
+              {{
+                i.contained
+                  ? '已隔离风险，继续检查相关回归'
+                  : '高风险 · 请先收窄回答，核对同库、同模板和同规则的影响。'
+              }}
+            </p>
+            <template
+              v-if="
+                d.audited &&
+                (i.drill || dirty || (i.highRisk && !i.contained)) &&
+                ((!i.outcome && i.owner === s.role) || (i.outcome && i.drill))
+              "
+            >
+              <textarea
+                aria-label="处理意见"
+                placeholder="填写本次操作依据或验收意见，勿含个人信息"
+                v-model="note"
+                :disabled="busy"
+              />
+              <button
+                v-if="i.outcome"
+                class="action"
+                :disabled="busy || !note.trim()"
+                @click="submit({ op: '重开', note })"
+              >
+                重开问题
+              </button>
+              <button
+                v-else-if="dirty"
+                class="action"
+                :disabled="busy || !note.trim()"
+                @click="submit({ op: '修订归因', plan, note })"
+              >
+                保存归因与条件
+              </button>
+              <button
+                v-else-if="i.highRisk && !i.contained"
+                class="action"
+                :disabled="busy || !note.trim()"
+                @click="submit({ op: '隔离风险', note })"
+              >
+                {{ i.drill ? '隔离演练风险' : '限制受影响研究的回答' }}
+              </button>
+            </template>
+            <p v-if="dirty">请先保存修订，重新核对验收条件。</p>
+          </article>
+          <article v-if="i.drill" class="panel stack">
+            <IssueTrials
+              :key="i.id"
+              :drill="i.drill"
+              :closed="!!i.outcome"
+              :locked="dirty || !d.audited || i.owner !== s.role"
+              :note="note"
+              :busy="busy"
+              @submit="submit"
+            />
           </article>
           <article
             v-if="
@@ -407,12 +520,15 @@ async function submit(cmd?: Command) {
               >并排查看回答、证据和执行节点 ↗</RouterLink
             >
           </article>
-          <article class="panel stack">
+          <article
+            v-if="!i.drill && d.audited && !dirty && (!i.highRisk || i.contained || i.outcome)"
+            class="panel stack"
+          >
             <div class="line">
               <h2>修订与验证</h2>
               <small>当前 {{ edition(d.current) }}</small>
             </div>
-            <p v-if="i.reviewed">已复核入集 · {{ i.draft?.question }}</p>
+            <p v-if="i.reviewed">已复核入集 · {{ safeText(i.draft?.question ?? '') }}</p>
             <p v-if="d.info.initial">
               基线 {{ d.info.initial.run.slice(0, 8) }} · B01 原题通过 · 正式评分保留
             </p>
@@ -442,6 +558,9 @@ async function submit(cmd?: Command) {
                   v-if="d.results.single === '已暂停' || d.results.full === '已暂停'"
                   >打开暂停的任务，点击“继续”。</template
                 >
+              </p>
+              <p class="bad" v-if="d.results.risks.length">
+                新增高风险 · {{ d.results.risks.join('、') }}，处置记录不能替代重新验证。
               </p>
               <b>新增退化 · {{ d.results.lost.length }} 题</b>
               <div v-for="row in d.results.lost" :key="row.attempt" class="line">

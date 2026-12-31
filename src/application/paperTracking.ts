@@ -122,3 +122,47 @@ export function ticketAnswer(m: Meta, ctx: Context, t: Ticket, library = presetI
 export function replayTicket(ctx: Context, t: Ticket, library?: string) {
   return transact('readonly', async (m) => ticketAnswer(m, ctx, t, library))
 }
+
+import { detailKey, type StoredRetrieval } from './writeRetrieval'
+import { canReplay } from '../domain/diagnosisLab'
+import { originalDrill } from '../domain/issueReview'
+import type { Role } from '../domain/model'
+import type { Run } from '../domain/evaluations'
+
+// Call only after the issue board has checked the assignee, target, and frozen dataset.
+export async function drillSource(
+  m: Meta,
+  t: ReadTable | WriteTable,
+  creator: Role,
+  task: Run,
+  ref: string,
+  sample: string,
+) {
+  const saved: StoredRetrieval | undefined = await t('meta').get(detailKey(m, creator, ref))
+  const row = task.rows.find((r) => r.id === 'B01')
+  const a = row?.attempts.at(-1)
+  if (
+    !saved ||
+    saved.actor !== creator ||
+    saved.owner.type !== 'task' ||
+    saved.owner.task !== task.id ||
+    saved.owner.row !== 'B01' ||
+    saved.access !== m.knowledge.accessRevision ||
+    task.source ||
+    task.state !== '已完成' ||
+    row?.status !== '通过' ||
+    a?.id !== ref ||
+    a.output?.trace.id !== ref ||
+    a.output.trace.retrievalVersion !== 1 ||
+    saved.snapshot.run !== ref ||
+    !canReplay(saved.snapshot) ||
+    saved.libraries.some(
+      (x) =>
+        x.id !== task.target.library ||
+        (x.id !== presetId &&
+          m.knowledge.libraries.find((l) => l.id === x.id)?.revision !== x.revision),
+    )
+  )
+    throw Error('原记录或授权已变化，请重新核对原执行')
+  return { source: saved.snapshot, ...originalDrill(saved.snapshot, sample) }
+}

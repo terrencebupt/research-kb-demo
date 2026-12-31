@@ -254,7 +254,13 @@ const signature = (d: Assets) =>
                       {{ d.name }}
                     </button>
                   </td>
-                  <td>{{ d.library }}</td>
+                  <td>
+                    <RouterLink
+                      v-if="d.path && group === '本地记录'"
+                      class="text-action"
+                      :to="'/knowledge/' + d.lib + '/0/folder'"
+                      >{{ d.library }}</RouterLink><template v-else>{{ d.library }}</template>
+                  </td>
                   <td>{{ d.views }}</td>
                   <td>{{ d.likes }}</td>
                   <td>{{ d.stars }}</td>

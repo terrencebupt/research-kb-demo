@@ -200,18 +200,25 @@ export function stale(l: Library, i: Item) {
     (i.table?.embedding ?? v.config?.embedding ?? models[0]) !== l.config.embedding
   )
 }
-export function splitText(body: string, config?: Config, page = 1) {
+export function splitText(body: string, config?: Config, page = 1, offsets = false) {
   const parts: Part[] = []
   const length = config?.length || 500,
     step = Math.max(1, length - (config?.overlap || 0))
   const separator = config?.chunk === '分隔符' ? config.separator?.replaceAll('\\n', '\n') : ''
+  let base = 0
   for (const text of separator ? body.split(separator) : [body]) {
     for (let n = 0; n < text.length; n += step) {
       const section = text.slice(n, n + length).trim()
-      if (section) parts.push({ page, text: section })
+      if (section)
+        parts.push({
+          page,
+          text: section,
+          ...(offsets ? { offset: base + n + text.slice(n, n + length).indexOf(section) } : {}),
+        })
       if (n + length >= text.length) break
       if (parts.length > 10000) throw Error('切片过多，请调整长度或重叠')
     }
+    base += text.length + (separator?.length ?? 0)
   }
   return parts
 }

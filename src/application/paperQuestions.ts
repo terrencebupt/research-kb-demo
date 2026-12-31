@@ -1,3 +1,5 @@
+import { safeText } from '../domain/retrievalTrace'
+import { auditResponse, requestAudit, tick } from '../domain/generationTrace'
 import {
   beginExecution,
   finishExecution,
@@ -104,12 +106,12 @@ export function checkTransfer(m: Meta, x: Ask, answer: PaperAnswer) {
 }
 export function modelInput(question: string, a: PaperAnswer) {
   return {
-    question,
+    question: safeText(question),
     evidence: a.facts.map(({ id, label, text, source }) => ({
       id,
-      version: label,
-      fact: text,
-      quote: source.quote,
+      version: safeText(label),
+      fact: safeText(text),
+      quote: safeText(source.quote),
     })),
   }
 }
@@ -159,12 +161,17 @@ export async function consult(
     return finishExecution(e, answer, x)
   }
   if (isPages) throw Error('在线体验仅支持浏览器本地核验')
+  const prepare = tick()
   const request: NonNullable<Execution['request']> = {
     id: crypto.randomUUID(),
     ms: 0,
     upstream: '未知',
   }
   e.request = request
+  const payload = JSON.stringify(modelInput(x.question, a))
+  requestAudit(e, x.question, a, prepare)
+  const auditStart = tick()
+  let recorded = false
   const start = performance.now()
   try {
     let res: Response
@@ -173,7 +180,7 @@ export async function consult(
         method: 'POST',
         signal,
         headers: { 'Content-Type': 'application/json', 'X-Paper-Client': '1' },
-        body: JSON.stringify(modelInput(x.question, a)),
+        body: payload,
       })
     } catch (err) {
       if ((err as Error)?.name === 'TimeoutError')
@@ -218,10 +225,20 @@ export async function consult(
       new Set(order).size !== order.length
     )
       throw new ModelError('INVALID_EVIDENCE', '模型返回的出处无效，已拦截')
+    if (answer.delivery) answer.delivery.method = '模型审核证据，规则成文'
     answer.selected = order
     answer.model = request.model
     answer.tokens = request.tokens ?? 0
     const key = body.focus
+    auditResponse(
+      e,
+      auditStart,
+      typeof key === 'string' && Object.hasOwn(focus, key) ? key : undefined,
+      ['stop', 'length', 'content_filter', 'tool_calls'].includes(body.finish)
+        ? body.finish
+        : undefined,
+    )
+    recorded = true
     e.nodes.push({ name: '模型核验', state: '完成', detail: answer.model })
     const rank = (id: string) => (order.includes(id) ? order.indexOf(id) : order.length)
     // 模型可调整同稿内的证据顺序，不可覆盖原文、稿别优先级或删除必需证据。
@@ -248,6 +265,7 @@ export async function consult(
       e.nodes.push({ name: '原始选择', state: '拦截', detail: e.selected.join('、') || '空' })
     throw error
   } finally {
+    if (!recorded) auditResponse(e, auditStart)
     request.ms = Math.round(performance.now() - start)
     const step = e.nodes.find((n) => n.name === '模型核验')
     if (step) {
@@ -347,4 +365,26 @@ export function saveQuestion(m: Meta, r: Role, x: Ask, answer: PaperAnswer) {
     conflict: answer.notice.length > 0,
   })
   m.seq++
+}
+
+// Only scoped, active restrictions enter the delivery path. No issue text is required.
+export function syncPaperHold(m: Meta, i: import('../domain/issues').Issue) {
+  if (i.drill || !i.highRisk) return
+  const holds = (m.paperHolds ?? []).filter((x) => x.id !== i.id)
+  if (i.contained && !i.outcome)
+    holds.push({ id: i.id, library: i.original.library, app: i.original.app, work: i.affectedWork })
+  m.paperHolds = holds
+}
+export function checkPaperHold(m: Meta, x: Ask, plan: PaperAnswer) {
+  if (!x.agent || !plan.facts.length) return
+  if (
+    m.paperHolds?.some(
+      (h) =>
+        h.library === x.library &&
+        (!h.app || h.app === x.agent?.id) &&
+        (!h.work || !plan.scope?.work || plan.scope.work === h.work),
+    )
+  ) {
+    throw Error('该研究的引用正在复核，暂不提供结论。请联系知识维护人员。')
+  }
 }

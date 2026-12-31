@@ -1,3 +1,4 @@
+import { safeText } from './retrievalTrace'
 import { notices, stamp, type Meta, type Role } from './model'
 import { authorized } from './permissions'
 import {
@@ -36,6 +37,7 @@ export type Batch = { library: string; operation: number; parts: BatchPart[] }
 
 export type Locale = 'zh' | 'en'
 type Delivery = (typeof notices)[number] & {
+  review?: { library: string; issueId: string }
   sent: number
   withdrawn?: boolean
   pin?: boolean
@@ -382,17 +384,25 @@ export function generateSheet(
     sheet = request.sheet
     if (sheet.rows.length < 2) throw Error('暂无可导出记录')
     f = newJob(m, r, sheet.title + '.xlsx', request.source, request.module, request.range)
-    f.criteria = sheet.criteria
-    f.fields = sheet.rows[0]
   }
+  // 历史失败任务也要在重试时按当前规则处理。
+  sheet = {
+    ...sheet,
+    title: safeText(sheet.title),
+    criteria: safeText(sheet.criteria),
+    rows: sheet.rows.map((row) => row.map(safeText)),
+  }
+  f.name = sheet.title + '.xlsx'
+  f.criteria = sheet.criteria
+  f.fields = sheet.rows[0]
   // 生成失败也提交任务，只保留当次已脱敏、已排序的行，重试不读取页面草稿。
   const id = register(m, r, f)
   try {
     if ('fail' in request && request.fail) throw Error('生成失败，请重试')
     f.body = build(sheet.title, sheet.rows)
-  } catch (e) {
+  } catch {
     f.failed = true
-    f.failure = e instanceof Error ? e.message : '生成失败，请重试'
+    f.failure = '生成失败，请重试'
     f.retrySheet = sheet
   }
   return { id, error: f.failure }

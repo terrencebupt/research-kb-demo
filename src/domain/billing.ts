@@ -1,4 +1,4 @@
-import fixture from '../../docs/reference/02f-samples.json'
+import fixture from '../../docs/reference/02f-samples.json' with { type: 'json' }
 import { currency } from './consumption'
 export type Bill = {
   id: string

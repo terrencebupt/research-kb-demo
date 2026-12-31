@@ -4,12 +4,14 @@ import { libraryLevel } from '../domain/knowledge'
 import { system, catalog, sensitiveHit } from '../domain/system'
 import { attach, groupsOf, validPrincipal } from '../domain/permissions'
 import { ranks } from '../domain/agents'
+import { canViewTurn } from '../domain/citations'
 import { resolveFeedback, type Resolution } from '../domain/feedback'
 import {
   access,
   agents,
   bound,
   categories,
+  paperCategories,
   createAgent,
   defaults,
   fields,
@@ -54,6 +56,7 @@ export type AgentCommand = { id: string } & (
       revision: number
       positive: boolean
       categories: string[]
+      point?: { claim: string; evidence?: string }
       note: string
     }
   | {
@@ -224,17 +227,32 @@ export function applyAgent(
     const f = t.feedback
     if (!official(t) || t.state !== '已完成') throw Error('仅正式回答可评价')
     if (cmd.op === 'rate') {
+      if (t.paper && !canViewTurn(m, r, t, a)) throw Error('原答已不可访问，请刷新')
+      const allowed = t.paper ? paperCategories : categories
+      const point =
+        !cmd.positive && cmd.point
+          ? { claim: cmd.point.claim, evidence: cmd.point.evidence || undefined }
+          : undefined
+      const part = t.paper?.delivery?.paragraphs.find((p) => p.id === point?.claim)
+      if (
+        point &&
+        (!part || (point.evidence && !part.citations.some((c) => c.id === point.evidence)))
+      )
+        throw Error('请选择本轮观点及其引用')
       const list = cmd.positive
           ? []
-          : unique(cmd.categories).sort((a, b) => categories.indexOf(a) - categories.indexOf(b)),
+          : unique(cmd.categories).sort((a, b) => allowed.indexOf(a) - allowed.indexOf(b)),
         note = cmd.positive ? '' : cmd.note.trim()
-      if (!cmd.positive && (!list.length || list.some((x) => !categories.includes(x))))
+      if (!cmd.positive && (!list.length || list.some((x) => !allowed.includes(x))))
         throw Error('请选择反馈分类')
+      if (list.includes('错引') && !point?.evidence) throw Error('请标出错引所在的观点和引用')
       if (list.includes('其他') && !note) throw Error('请填写其他原因')
       if (
         f &&
         cmd.positive === f.positive &&
         note === f.note &&
+        f.point?.claim === point?.claim &&
+        f.point?.evidence === point?.evidence &&
         list.length === f.categories.length &&
         list.every((category) => f.categories.includes(category))
       )
@@ -247,11 +265,20 @@ export function applyAgent(
         positive: cmd.positive,
         note,
         categories: list,
+        point,
         updated: now,
         status: cmd.positive ? '无需处理' : '待处理',
         log: [
           ...(f?.log ?? []),
-          [beijing(now), roles[r], cmd.positive ? '点赞' : '点踩', ...list, note]
+          [
+            beijing(now),
+            roles[r],
+            cmd.positive ? '点赞' : '点踩',
+            ...list,
+            point?.claim,
+            point?.evidence,
+            note,
+          ]
             .filter(Boolean)
             .join(' · '),
         ],

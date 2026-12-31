@@ -6,7 +6,6 @@ import {
   ChevronDown,
   ChevronRight,
   House,
-  GitBranch,
   ClipboardCheck,
   Folder,
   FileText,
@@ -108,9 +107,6 @@ function search() {
       />
     </form>
     <RouterLink class="entry" :to="base + '/home'"><House />主页</RouterLink>
-    <RouterLink v-if="library.research" class="entry" :to="base + '/papers'"
-      ><GitBranch />论文版本</RouterLink
-    >
     <template v-if="library.level >= 5">
       <RouterLink class="entry" :to="base + '/debug'"><ScanSearch />知识调试</RouterLink>
       <RouterLink

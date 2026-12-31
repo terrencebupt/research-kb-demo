@@ -24,7 +24,6 @@ import { useStudio, icons, person, runPath } from './studio'
 import MoreMenu from '../knowledge/MoreMenu.vue'
 import Pager from '../knowledge/Pager.vue'
 import ConfirmBox from '../../ui/ConfirmBox.vue'
-import ProcessingRecords from './ProcessingRecords.vue'
 import Trigger from './Trigger.vue'
 const route = useRoute()
 const { s, studio, admin, act } = useStudio(),
@@ -191,6 +190,12 @@ onBeforeUnmount(() =>
   }),
 )
 onMounted(async () => {
+  if (route.query.library !== undefined) {
+    if (typeof route.query.library === 'string' && route.query.library.trim())
+      void router.replace({ path: runPath, query: { ...route.query, source: 'files' } })
+    else void router.replace('/flow')
+    return
+  }
   if (route.query.trigger) {
     const f = flows.value.find((f) => f.id === route.query.trigger)
     if (f?.enabled && allows(f, s.role, 'run')) trigger.value = f.id
@@ -204,22 +209,11 @@ onMounted(async () => {
 })
 </script>
 <template>
-  <ProcessingRecords v-if="route.query.library !== undefined" />
-  <div v-else class="pipeline flow-list">
+  <div class="pipeline flow-list">
     <header class="line">
       <h1>知识加工</h1>
       <span class="caption">通过流程编排灵活组合各节点，统一管理知识加工任务。</span>
       <span class="badge">本地模拟</span>
-      <RouterLink
-        v-if="
-          s.data?.knowledge.libraries.some(
-            (l) => l.research && l.level >= 4 && l.state === '使用中',
-          )
-        "
-        class="action push"
-        :to="{ path: '/flow', query: { library: s.data.installation?.library || '' } }"
-        >文档加工记录</RouterLink
-      >
       <button class="plain caption push" v-if="admin" @click="mock = true">模拟加载失败</button>
     </header>
     <section class="metrics">

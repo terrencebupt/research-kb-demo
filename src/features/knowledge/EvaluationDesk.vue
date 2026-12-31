@@ -29,7 +29,7 @@ import { beginBatch, nextTrial, readBatches } from '../../application/paperBench
 import { useSession } from '../../application/session'
 import { askPaper } from '../../application/service'
 import { askPreset } from '../../application/researchPreset'
-import type { Shelf } from '../../domain/paperQA'
+import { textOf, type Shelf } from '../../domain/paperQA'
 import { supplement } from '../../domain/supplement'
 import OriginalEvidence from './OriginalEvidence.vue'
 import { expected, bench } from '../../domain/paperBench'
@@ -228,7 +228,7 @@ onMounted(() =>
         </button>
       </div>
       <h2>{{ sample.question }}</h2>
-      <p v-if="answer">{{ answer.summary }}</p>
+      <p v-if="answer" style="white-space: pre-wrap">{{ textOf(answer) }}</p>
       <p v-else>{{ sample.row?.message || '本次未生成回答' }}</p>
       <ExecutionTrace v-if="answer?.execution" :run="answer.execution" />
       <ExecutionTrace v-else-if="sample.row?.failureTrace" :run="sample.row.failureTrace" />

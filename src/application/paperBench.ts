@@ -1,3 +1,10 @@
+import { recordGrade } from '../domain/scoreTrace'
+import { tick } from '../domain/generationTrace'
+import { captureOf } from '../domain/retrievalTrace'
+import { verify } from '../domain/paperVerification'
+import { scoreCase, refKey, type Case, type Output, type Dimension } from '../domain/evaluations'
+import { textOf } from '../domain/paperQA'
+import { writeRetrieval } from './writeRetrieval'
 import { capture } from '../domain/supplement'
 import { transact, type ReadTable, type WriteTable } from '../infra/database'
 import { validate, type Context } from './service'
@@ -131,7 +138,26 @@ export async function nextTrial(
   try {
     const answer = await consult(plan, q, signal, fetch, execution)
     answer.elapsed = Math.round(performance.now() - start)
+    const started = tick()
     row = capture(shelf, q, judge(shelf, c, answer))
+    const question: Case = { id: c.id, question: q.question, trial: c, evidence: '', expected: '' }
+    const out: Output = {
+      text: textOf(answer),
+      trace: execution,
+      paper: { ...row, verification: verify(shelf, c, answer) },
+      sources: answer.facts.map((f) => f.source),
+      retrieved: answer.facts.map((f) => refKey(f.source)),
+    }
+    const rules: Dimension[] = ['检索', '回答', '引用']
+    recordGrade(
+      captureOf(execution)!,
+      question,
+      out,
+      rules,
+      scoreCase(question, out, rules),
+      policy,
+      started,
+    )
   } catch (e) {
     signal.throwIfAborted()
     row = failedRow(c, (e as Error).message, !!execution.request)
@@ -143,6 +169,7 @@ export async function nextTrial(
     if (JSON.stringify(plan) !== JSON.stringify(now.plan)) throw Error('证据已变化，请重新评测')
     execution.elapsed = Math.round(performance.now() - start)
     accountDebug(m, ctx.role, library, execution)
+    await writeRetrieval(m, t, ctx.role, execution, { type: 'batch', batch: id, library })
     now.b.rows.push(row)
     m.seq++
     return row

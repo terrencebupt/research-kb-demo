@@ -17,6 +17,9 @@ import SurfaceLayer from '../../ui/SurfaceLayer.vue'
 import PeriodFields from './PeriodFields.vue'
 import { papers } from '../../domain/paperManifest'
 import { publicPDF } from './useInstall'
+import { readPaperIntake } from '../../application/service'
+import { checkFingerprint } from '../../domain/paperIntake'
+import { originalFor } from '../../domain/paperManifest'
 import { paperError } from '../../domain/paper'
 import PaperFieldsForm from './PaperFieldsForm.vue'
 import { documentAction } from './library'
@@ -87,12 +90,21 @@ function invalid(row: Entry) {
   )
   if (issues) return issues
   const key = (r: Entry) => [...r.path, r.name.trim()].join('/')
-  if (rows.value.some((r) => r.file !== row.file && key(r) === key(row))) return '同批路径重复'
+  // A rejected duplicate must not invalidate the first, already verified PDF.
+  if (row.error?.includes('重复')) return row.error
+  if (
+    rows.value.some((r) => r.file !== row.file && !r.error?.includes('重复') && key(r) === key(row))
+  )
+    return '同批路径重复'
   if (duplicate(row) && duplicate(row)?.id !== update.value?.id)
     return '目录已有同名项，请改名或更新文件'
   const paper = row.result?.paper
   if (paper) {
-    if (rows.value.some((r) => r !== row && r.result?.paper?.fingerprint === paper.fingerprint))
+    if (
+      rows.value
+        .slice(0, rows.value.indexOf(row))
+        .some((r) => r.result?.paper?.fingerprint === paper.fingerprint)
+    )
       return '同批论文内容重复'
     if (paperError(paper.fields)) return paperError(paper.fields)
   }
@@ -118,14 +130,35 @@ async function pick(files: FileList | File[] | null) {
   if (directory.value) directory.value.value = ''
   await parse()
 }
-async function parse() {
+async function parse(only?: Entry) {
   busy.value = true
   try {
     const { prepare } = await import('./prepare')
+    let known: Promise<string[]> | undefined
     for (const row of rows.value) {
-      if (row.result || preflight(row.name, row.file.size, total.value, Infinity)) continue
+      if (
+        (only && only !== row) ||
+        row.result ||
+        preflight(row.name, row.file.size, total.value, Infinity)
+      )
+        continue
       try {
-        row.result = await prepare(row.file, props.library.config, props.library.research)
+        let hashes: string[] = []
+        if (props.library.research && /\.pdf$/i.test(row.file.name)) {
+          known ??= readPaperIntake(s.data!.context, props.library.id).then((data) => data.hashes)
+          hashes = await known
+        }
+        row.result = await prepare(
+          row.file,
+          props.library.config,
+          props.library.research,
+          (hash) => {
+            const others = rows.value
+              .filter((r) => r !== row && r.result?.paper)
+              .map((r) => r.result!.paper!.fingerprint)
+            checkFingerprint(hash, hashes, others)
+          },
+        )
         row.error = ''
         // Preserve the original filename and let the user see/edit the proposed document title.
         if (row.result.paper && !props.target && !row.path.length) {
@@ -224,7 +257,7 @@ async function submit() {
     ...period.value,
     note: note.value,
     review: review.value,
-    fault: scenario,
+    fault: props.library.research && current.value !== r ? undefined : scenario,
     text: r.result!.text,
     parts: toRaw(r.result!.parts),
     paper: toRaw(r.result!.paper),
@@ -295,7 +328,9 @@ const visible = computed(() => current.value?.result?.preview ?? [])
           </button>
         </div>
         <span v-if="library.research" class="caption"
-          >文本 PDF 自动提取论文信息与页内线索。扫描件请先做 OCR，其他文件沿用普通解析。</span
+          >文本 PDF 自动提取论文信息。{{
+            library.config?.paperPages === false ? '当前未保留来源页码，无法精确定位。' : ''
+          }}扫描件请先做 OCR，其他文件沿用普通解析。</span
         >
         <span v-else class="caption"
           >PDF、UTF-8 TXT 可直接读取，DOCX、XLSX 仅限配套样例。空目录将忽略，请使用虚构资料。</span
@@ -343,7 +378,10 @@ const visible = computed(() => current.value?.result?.preview ?? [])
           </option>
         </select>
         <button class="action" :disabled="busy" @click="addPaper">添加公开原件</button>
-        <small class="caption">与本地文件使用相同的准入规则</small>
+        <small class="caption">按文件指纹查重，其他稿件独立入库，关联需核验。</small>
+        <button v-if="error && !busy && !rows.length" class="text-action" @click="addPaper">
+          重试读取原件
+        </button>
       </div>
       <div v-for="(r, n) in rows" :key="n" class="fields">
         <span class="cut" :title="r.file.name"
@@ -354,11 +392,23 @@ const visible = computed(() => current.value?.result?.preview ?? [])
           aria-label="文档名称"
           v-model="r.name"
           :disabled="!!target || !!update"
-          @blur="!busy && !r.result && parse()"
+          @blur="!busy && !r.result && !r.error && parse(r)"
         />
         <span class="caption">{{ sizeText(r.file.size) }}</span>
         <span class="field-error" v-if="invalid(r)">{{ invalid(r) }}</span>
         <span class="caption" v-else>{{ r.result ? '校验通过' : '正在读取…' }}</span>
+        <span v-if="r.result?.paper" class="caption" :title="r.result.paper.fingerprint">
+          {{ originalFor(r.result.paper)?.edition || r.result.paper.fields.kind }} · 指纹
+          {{ r.result.paper.fingerprint.slice(0, 10) }} · 未发布
+        </span>
+        <button
+          v-if="r.error && !r.error.includes('重复')"
+          class="text-action"
+          :disabled="busy"
+          @click="parse(r)"
+        >
+          重试读取
+        </button>
         <button
           v-if="
             !update &&
@@ -417,7 +467,10 @@ const visible = computed(() => current.value?.result?.preview ?? [])
         v-model="note"
       />
       <div class="fields">
-        <span class="caption">本地模拟</span
+        <span class="caption"
+          >本地模拟<span v-if="library.research && rows.length > 1 && fault && fault !== '传输'">
+            · 仅对当前预览文件「{{ current?.name }}」生效</span
+          ></span
         ><select v-model="fault" aria-label="处理场景" class="field">
           <option :value="undefined">正常处理</option>
           <option value="传输">传输中断</option>

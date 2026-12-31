@@ -1,8 +1,15 @@
+import { writeRetrieval } from './writeRetrieval'
+import { captureOf } from '../domain/retrievalTrace'
+import { answerDrafts } from './answerDrafts'
+import { visibleReviewMail } from './issueQueue'
+import { allows } from '../domain/flowAccess'
+import { canInspect, receiptVersions } from '../domain/processing'
 import { consultInteractive } from './presetConsult'
 import { assetPath } from '../infra/paths'
 import { stopExecution } from '../domain/paperExecution'
 import {
   prepareQuestion,
+  checkPaperHold,
   consult,
   linkQuestion,
   saveQuestion,
@@ -121,18 +128,53 @@ export function readUsage(ctx: Context, group: string) {
   })
 }
 export function readOperations(ctx: Context, sample: string) {
-  return transact('readonly', async (m) => {
+  return transact('readonly', async (m, t) => {
     validate(m, ctx)
     requireAnalytics(m, ctx)
-    return operationView(m, ctx.role, sample)
+    const view = operationView(m, ctx.role, sample)
+    if (!sample && view.rows.some((r) => r.research?.recorded)) {
+      const drafts = await answerDrafts(m, t, ctx.role)
+      for (const row of view.rows)
+        if (row.research)
+          row.research.pending = drafts
+            .filter((d) => d.answer === row.answerId && d.app === row.app && !d.published)
+            .map((d) => d.reason)
+    }
+    return view
   })
 }
 export function readAnalysis(ctx: Context, id: string, tab: Tab, filters: Filters, sample: string) {
-  return transact('readonly', async (m) => {
+  return transact('readonly', async (m, t) => {
     validate(m, ctx)
     const lib = m.knowledge.libraries.find((l) => l.id === id)
     if (!lib) throw Error('知识库不可用')
     const live = analysis(m, lib, ctx.role)
+    if (!sample && lib.research && (tab === 'chunks' || tab === 'visits')) {
+      const loaded = new Map<string, Awaited<ReturnType<typeof contentFor>>>()
+      for (const request of live.requests) {
+        if (!request.paperHits) continue
+        for (const hit of request.paperHits) {
+          const doc = lib.items.find((i) => i.id === hit.item)
+          const version = doc?.versions?.find((v) => v.n === hit.v)
+          if (!doc || !version) continue
+          const k = JSON.stringify([doc.id, hit.v])
+          if (!loaded.has(k)) loaded.set(k, await contentFor(m, t, lib, doc, version))
+          const parts = loaded.get(k)!.parts
+          const index = parts.findIndex(
+            ({ position: p }) =>
+              p &&
+              p.item === hit.item &&
+              p.revision === hit.v &&
+              p.fingerprint === hit.fingerprint &&
+              p.page === hit.page &&
+              hit.anchorStart !== undefined &&
+              p.start <= hit.anchorStart &&
+              hit.anchorStart < p.end,
+          )
+          if (index >= 0) request.hits.push({ ...hit, index, quote: parts[index].text })
+        }
+      }
+    }
     return {
       access: m.knowledge.accessRevision,
       ...table(sample ? example(sample === '21') : live, tab, filters),
@@ -253,6 +295,8 @@ export const snapshot = (role: Role, paused?: ReadonlySet<string>, tabSession?: 
       if (lastPapers?.key !== key) lastPapers = { key, rows: await paperGovernance(m, t, role) }
       paperIssues = lastPapers.rows
     }
+    // Hide notifications after document access is revoked, including from the unread count.
+    if (account) account.mail = visibleReviewMail(account.mail, paperIssues)
     const reviews = can('workbench') ? paperTasks(m, role, paperIssues) : []
     const keys = new Set(
       knowledge.libraries.flatMap((l) =>
@@ -329,6 +373,7 @@ export const snapshot = (role: Role, paused?: ReadonlySet<string>, tabSession?: 
       todos: [...reviews, ...w.tasks, ...governance.tasks].filter(
         (t) => allowed && inScope(t, role, 'all'),
       ),
+      traceAccess: m.knowledge.accessRevision,
       context: { epoch: m.epoch, role, session: m.sessions[role].revision, generation },
       active: allowed,
       seq: m.seq,
@@ -1005,42 +1050,74 @@ async function advanceFlow(ctx: Context, work: ReturnType<typeof take>) {
     return result
   }
 }
-export const readProcessing = (ctx: Context, library: string) =>
+// Resolve only visible revisions. No source bytes or raw paper text leave this transaction.
+export const readPaperIntake = (ctx: Context, library: string) =>
+  transact('readonly', async (m, t) => {
+    validate(m, ctx)
+    const lib = kbView(m.knowledge, ctx.role).libraries.find((l) => l.id === library)
+    if (
+      !authorized(m.directory!, ctx.role, 'knowledge') ||
+      !lib?.research ||
+      lib.level < 4 ||
+      lib.state !== '使用中'
+    )
+      throw Error('知识库不可用')
+    const result: import('../domain/paperIntake').IntakeIndex = { hashes: [], latest: {} }
+    for (const item of lib.items) {
+      if (!available(lib, item)) continue
+      for (const v of item.versions ?? []) {
+        if (v.format !== 'pdf') continue
+        const prefix = [m.epoch, 'kb', library, item.id]
+        const id = [...prefix, v.n]
+        const record = await t('versions').get(id)
+        if (record?.paper?.fingerprint) result.hashes.push(record.paper.fingerprint)
+        if (v === item.versions?.at(-1) && item.access >= 4) {
+          result.latest[item.id] = {
+            n: v.n,
+            missing: !v.source || !(await t('files').count([...prefix, v.source])),
+            receipt: await t('receipts').get(id),
+          }
+        }
+      }
+    }
+    return result
+  })
+export const readProcessing = (
+  ctx: Context,
+  library: string,
+  scope: { item?: string; revision?: number; batch?: string } = {},
+) =>
   transact('readonly', async (m, t) => {
     validate(m, ctx)
     if (
       !authorized(m.directory!, ctx.role, 'flow', '查看', 'flow') ||
+      !m.studio?.flows.some((f) => allows(f, ctx.role, 'view') && allows(f, ctx.role, 'logs')) ||
       !authorized(m.directory!, ctx.role, 'knowledge')
     )
       throw Error('无查看权限')
     const l = kbView(m.knowledge, ctx.role).libraries.find((x) => x.id === library)
-    if (!l?.research || l.level < 4 || l.state !== '使用中') throw Error('知识库不可用')
-    const docs = l.items.filter((i) => i.access >= 4 && available(l, i))
+    if (!l || !canInspect(l)) throw Error('知识库不可用')
     return Promise.all(
-      docs.flatMap((i) =>
-        (i.versions ?? [])
-          .filter((v) => v.source && v.format === 'pdf')
-          .map(async (v) => {
-            const key = [m.epoch, 'kb', l.id, i.id, v.n]
-            const data:
-              { paper?: import('../domain/paper').PaperRecord; text: string } | undefined =
-              await t('versions').get(key)
-            const receipt: { count: number; attempt: string; at: string } | undefined =
-              await t('receipts').get(key)
-            const blob: Blob | undefined = await t('files').get([...key.slice(0, 4), v.source])
-            return {
-              id: i.id,
-              n: v.n,
-              pages: data?.paper?.pages,
-              chars: data?.text?.length,
-              anchors: data?.paper?.anchors.length,
-              receipt,
-              blob,
-              hash: data?.paper?.fingerprint,
-              missing: !blob?.size || blob.size !== v.bytes,
-            }
-          }),
-      ),
+      receiptVersions(l, scope.item, scope.revision, scope.batch).map(async ({ i, v }) => {
+        const key = [m.epoch, 'kb', l.id, i.id, v.n]
+        const data: { paper?: import('../domain/paper').PaperRecord; text: string } | undefined =
+          await t('versions').get(key)
+        const receipt: { count: number; attempt: string; at: string } | undefined =
+          await t('receipts').get(key)
+        const blob: Blob | undefined = await t('files').get([...key.slice(0, 4), v.source])
+        return {
+          id: i.id,
+          n: v.n,
+          pages: data?.paper?.pages,
+          chars: data?.text?.length,
+          anchors: data?.paper?.anchors.length,
+          extraction: data?.paper?.extractionId,
+          receipt,
+          blob,
+          hash: data?.paper?.fingerprint,
+          missing: !blob?.size || blob.size !== v.bytes,
+        }
+      }),
     )
   })
 export const readPaperShelf = (ctx: Context, library: string, agent?: string) =>
@@ -1183,7 +1260,9 @@ export async function askPaper(
     [m.knowledge.accessRevision, m.agents?.find((a) => a.id === x.agent?.id)?.revision].join('/')
   const { plan, initial } = await transact('readonly', async (m, t) => {
     validate(m, ctx)
-    return { plan: await prepareQuestion(m, t, ctx.role, x), initial: scope(m) }
+    const plan = await prepareQuestion(m, t, ctx.role, x)
+    checkPaperHold(m, x, plan)
+    return { plan, initial: scope(m) }
   })
   signal?.throwIfAborted()
   const execution = traceFor(plan, x)
@@ -1201,7 +1280,7 @@ export async function askPaper(
     const answer = await (x.agent ? consultInteractive : consult)(plan, x, signal, fetch, execution)
     // Wait outside IndexedDB. Do not publish a cancellable answer to other tabs.
     let presentationMs = 0
-    if (x.agent && beforeDelivery) {
+    if (!x.remote && beforeDelivery) {
       const ready = performance.now()
       await beforeDelivery()
       presentationMs = performance.now() - ready
@@ -1213,6 +1292,7 @@ export async function askPaper(
       validate(m, ctx)
       const checking = performance.now()
       const current = await prepareQuestion(m, t, ctx.role, x)
+      checkPaperHold(m, x, current)
       signal?.throwIfAborted()
       if (scope(m) !== initial || JSON.stringify(plan) !== JSON.stringify(current))
         throw Error('权限或论文证据已变化，请重新提问')
@@ -1229,7 +1309,21 @@ export async function askPaper(
       answer.elapsed = Math.round(performance.now() - start - presentationMs)
       stage = 'save'
       execution.elapsed = answer.elapsed
+      execution.presentationMs = Math.round(presentationMs)
       saveQuestion(m, ctx.role, x, answer)
+      const log = captureOf(execution)
+      if (log)
+        Object.assign(log.nodes[0].fields, {
+          应用版本: x.agent?.version,
+          渠道: x.agent?.channel ?? '库内调试',
+        })
+      await writeRetrieval(
+        m,
+        t,
+        ctx.role,
+        execution,
+        x.agent ? { type: 'turn', app: x.agent.id } : { type: 'debug', library: x.library },
+      )
       if (x.agent)
         await t('audit').put(
           { action: 'agent.paperQuestion', actor: ctx.role, at: new Date().toISOString() },

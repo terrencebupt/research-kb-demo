@@ -1,98 +1,29 @@
 <script setup lang="ts">
-import { computed, ref, watch, shallowRef } from 'vue'
-import { useRoute, useRouter } from 'vue-router'
-import { ChevronLeft, RefreshCw } from 'lucide-vue-next'
+import { computed, ref } from 'vue'
 import { useSession } from '../../application/session'
-import { readProcessing } from '../../application/service'
-import { papers } from '../../domain/paperManifest'
-import { checkOriginal } from '../../domain/paperEvidence'
+import { linkedJob, runPath } from '../../domain/processing'
+import type { LibraryView } from '../../domain/knowledge'
+import type { ProcessingRow } from './useReceipts'
+import SurfaceLayer from '../../ui/SurfaceLayer.vue'
+import TaskControl from '../knowledge/TaskControl.vue'
 import { documentAction } from '../knowledge/library'
 import { publicPDF } from '../knowledge/useInstall'
-import TaskControl from '../knowledge/TaskControl.vue'
-import InstallProgress from '../knowledge/InstallProgress.vue'
+const props = defineProps<{ library: LibraryView; r: ProcessingRow; direct: boolean }>()
+defineEmits<{ close: []; all: [] }>()
 const s = useSession(),
-  route = useRoute(),
-  router = useRouter()
-const libraries = computed(
-  () =>
-    s.data?.knowledge.libraries.filter((l) => l.research && l.level >= 4 && l.state === '使用中') ??
-    [],
-)
-const lib = computed(() =>
-  libraries.value.find((l) => l.id === (route.query.library || libraries.value[0]?.id)),
-)
-const records = shallowRef<Awaited<ReturnType<typeof readProcessing>>>()
-const term = ref(''),
-  error = ref(''),
   busy = ref(false)
-function switchLibrary(library: string) {
-  term.value = ''
-  void router.replace({ query: { library } })
-}
-let request = 0
-async function load() {
-  const ticket = ++request
-  records.value = undefined
-  error.value = ''
-  if (!lib.value || !s.data) return
-  try {
-    const rows = await readProcessing(s.data.context, lib.value.id)
-    for (const row of rows) {
-      if (row.blob && row.hash)
-        try {
-          await checkOriginal(row.blob, row.hash)
-        } catch {
-          row.missing = true
-        }
-    }
-    if (ticket === request) records.value = rows
-  } catch (e) {
-    if (ticket === request) error.value = (e as Error).message
-  }
-}
-watch(
-  () =>
-    [
-      lib.value?.id,
-      lib.value?.revision,
-      s.data?.authRevision,
-      s.data?.knowledge.accessRevision,
-      lib.value?.items.map((i) => i.process).join('|'),
-    ].join('/'),
-  () => {
-    void load()
-  },
-  { immediate: true },
+const job = computed(() =>
+  linkedJob(s.data?.studio.jobs ?? [], props.library.id, props.r.id, props.r.v),
 )
-const results = computed(
-  () =>
-    records.value?.flatMap((row) => {
-      const i = lib.value?.items.find((x) => x.id === row.id)
-      const v = i?.versions?.find((x) => x.n === row.n)
-      if (
-        !i ||
-        !v ||
-        ![v.title, v.filename, v.batch, v.paperIndex?.topic, v.stage]
-          .join(' ')
-          .toLowerCase()
-          .includes(term.value.toLowerCase())
-      )
-        return []
-      const base = '/knowledge/' + lib.value!.id + '/' + i.id
-      return [{ ...row, i, v, base, local: papers.find((p) => p.fingerprint === row.hash)?.id }]
-    }) ?? [],
-)
-async function restore(id: string, n: number, hash: string, file: File | string) {
-  const l = lib.value
-  if (!l) return
+async function restore(file: File | string) {
+  const l = props.library,
+    { id, n, hash } = props.r
+  if (!hash || busy.value) return
   busy.value = true
   try {
     const original = typeof file === 'string' ? await publicPDF(file) : file
-    if (
-      lib.value?.id === l.id &&
-      (await documentAction(l, { op: 'restorePaper', item: id, n, hash, file: original }))
-    )
-      await load()
+    if (props.library.id === l.id && props.r.id === id && props.r.n === n)
+      await documentAction(l, { op: 'restorePaper', item: id, n, hash, file: original })
   } catch (e) {
     s.notify((e as Error).message, true)
   } finally {
@@ -101,204 +32,144 @@ async function restore(id: string, n: number, hash: string, file: File | string)
 }
 </script>
 <template>
-  <div class="pipeline process">
-    <div class="fields">
-      <RouterLink class="text-action" to="/flow"><ChevronLeft :size="16" />知识加工</RouterLink>
-      <h1>文档加工记录</h1>
-    </div>
-    <p class="caption">按文件修订查看解析与切片回执。独立编排任务仅在实际触发后显示。</p>
-    <div class="fields filters">
-      <select
-        class="field"
-        aria-label="加工知识库"
-        :value="lib?.id"
-        @change="switchLibrary(($event.target as HTMLSelectElement).value)"
+  <SurfaceLayer title="查看详情 · 文档回执" mode="drawer" :width="536" @close="$emit('close')">
+    <div class="pipeline stack receipt">
+      <h3>{{ r.v.title }}</h3>
+      <span class="caption"
+        >{{ library.name }} · 文件 v{{ r.n }} ·
+        {{ r.v.paperIndex?.edition || r.v.format.toUpperCase() }} ·
+        {{ r.v.at.replace('T', ' ') }}</span
       >
-        <option v-for="l in libraries" :key="l.id" :value="l.id">{{ l.name }}</option>
-      </select>
-      <input
-        class="field"
-        type="search"
-        v-model.trim="term"
-        placeholder="研究、文件、批次或状态"
-        aria-label="搜索加工记录"
-      />
-      <button class="action" @click="load"><RefreshCw :size="14" />刷新</button>
-      <RouterLink v-if="lib" class="action push" :to="'/knowledge/' + lib.id + '/0/folder'"
-        >返回知识库</RouterLink
-      >
-    </div>
-    <InstallProgress v-if="lib && lib.id === s.data?.installation?.library" />
-    <p v-if="!lib || error" role="alert">{{ error || '当前知识库不可用或无查看权限' }}</p>
-    <p v-else-if="!records">核对原件与切片回执中…</p>
-    <p v-else-if="!results.length">暂无符合条件的文档加工记录</p>
-    <div v-else class="box list">
-      <table>
-        <thead>
-          <tr>
-            <th>原件 / 修订</th>
-            <th>加工批次</th>
-            <th>解析结果</th>
-            <th>切片回执</th>
-            <th>状态 / 操作</th>
-          </tr>
-        </thead>
-        <tbody>
-          <tr v-for="r in results" :key="r.id + r.n">
-            <td>
-              <RouterLink :to="r.base + '/preview?v=' + r.n" class="text-action">{{
-                r.v.title
-              }}</RouterLink>
-              <small
-                >{{ r.v.paperIndex?.topic }} {{ r.v.paperIndex?.edition }} · 修订 {{ r.n }}</small
-              >
-            </td>
-            <td>
-              <details>
-                <summary>{{ r.v.batch?.slice(0, 8) || '未记录' }}</summary>
-                {{ r.v.batch
-                }}<small v-for="a in r.v.attempts" :key="a.id"
-                  >{{ a.at.replace('T', ' ') }} · {{ a.result || r.v.stage }} · {{ a.id }}</small
-                >
-              </details>
-              <small>{{ r.v.at.replace('T', ' ') }}</small>
-            </td>
-            <td>
-              <span v-if="r.missing || !r.hash" class="field-error"
-                >{{ r.missing ? '原件异常' : '缺少解析' }} · 待核验</span
-              >
-              <span v-else class="pass" :title="r.hash">指纹一致 · {{ r.pages }} 页</span>
-              <small
-                >{{ r.chars?.toLocaleString() ?? '—' }} 字符 · {{ r.anchors ?? '—' }} 处定位</small
-              >
-            </td>
-            <td>
-              <template v-if="r.receipt">
-                <RouterLink
-                  v-if="r.v.publishedAt"
-                  class="text-action"
-                  :to="r.base + '/chunk?v=' + r.n"
-                  >{{ r.receipt.count }} 个切片</RouterLink
-                ><span v-else>{{ r.receipt.count }} 个切片</span>
-                <small :title="r.receipt.attempt"
-                  >{{ r.receipt.at.replace('T', ' ') }} · {{ r.receipt.attempt.slice(0, 8) }}</small
-                > </template
-              ><span v-else>暂无回执</span>
-            </td>
-            <td>
-              <TaskControl
-                v-if="r.i.versions?.at(-1)?.n === r.n"
-                :item="r.i"
-                :library="lib"
-                detail
-              />
-              <span v-else>{{ r.v.stage }} · 历史修订</span>
-              <template v-if="r.hash && !r.blob">
-                <button
-                  v-if="r.local"
-                  class="text-action"
-                  :disabled="busy"
-                  @click="restore(r.id, r.n, r.hash, r.local)"
-                >
-                  重试读取原件
-                </button>
-                <label v-else
-                  >补回同一原件<input
-                    type="file"
-                    accept=".pdf"
-                    :disabled="busy"
-                    @change="
-                      ($event.target as HTMLInputElement).files?.[0] &&
-                      restore(r.id, r.n, r.hash, ($event.target as HTMLInputElement).files![0])
-                    "
-                /></label>
-              </template>
-            </td>
-          </tr>
-        </tbody>
-      </table>
-    </div>
-  </div>
+      <dl>
+        <dt>处理状态</dt>
+        <dd>
+          <TaskControl
+            v-if="r.i.versions?.at(-1)?.n === r.n"
+            :item="r.i"
+            :library="library"
+            detail
+            receipt
+          /><span v-else>{{ r.v.stage }} · 历史修订 {{ r.v.reason }}</span
+          ><span v-if="r.i.republishRequired">已恢复，待重新发布</span>
+        </dd>
+        <dt>加工批次</dt>
+        <dd>{{ r.v.batch }}</dd>
+        <dt>原件校验</dt>
+        <dd>
+          {{ r.missing ? '原件缺失或指纹异常' : r.hash ? '指纹一致' : '未记录指纹'
+          }}{{ r.pages ? ' · ' + r.pages + ' 页' : '' }}
+        </dd>
+        <dt>解析文本</dt>
+        <dd>
+          {{
+            r.receipt && r.chars !== undefined ? r.chars.toLocaleString() + ' 字符' : '暂无解析回执'
+          }}
+        </dd>
+        <dt>切片数</dt>
+        <dd>
+          <RouterLink
+            class="text-action"
+            v-if="r.receipt && r.v.publishedAt && !r.missing"
+            :to="r.base + '/chunk?v=' + r.n"
+            >{{ r.receipt.count }} 个切片</RouterLink
+          ><span v-else>{{ r.receipt?.count ?? '暂无切片回执' }}</span>
+        </dd>
+        <dt>定位锚点</dt>
+        <dd>{{ r.receipt && r.anchors !== undefined ? r.anchors + ' 处' : '未记录' }}</dd>
+        <template v-if="r.receipt && r.extraction"
+          ><dt>抽取批次</dt>
+          <dd>{{ r.extraction }}</dd></template
+        >
+        <dt>流程运行</dt>
+        <dd>
+          <RouterLink v-if="job" class="text-action" :to="{ path: runPath, query: { job: job.id } }"
+            >{{ job.id }} · p{{ job.n }} · {{ job.state }}</RouterLink
+          ><span v-else>{{ r.v.flowJob ? '关联运行已不可访问' : '未触发独立编排' }}</span>
+        </dd>
+      </dl>
+      <div v-if="r.hash" class="soft">
+        SHA-256
+        <p>{{ r.hash }}</p>
+      </div>
+      <details>
+        <summary>处理记录 · {{ r.v.attempts.length }} 次</summary>
+        <p class="caption" v-for="(a, i) in r.v.attempts" :key="a.id">
+          第 {{ i + 1 }} 次 · {{ a.at.replace('T', ' ') }} · {{ a.result || r.v.stage }}<br />{{
+            a.id
+          }}
+          {{ a.id === r.receipt?.attempt ? ' · 生成切片回执' : '' }}
+        </p>
+      </details>
+      <template v-if="r.hash && !r.blob">
+        <button v-if="r.local" class="text-action" :disabled="busy" @click="restore(r.local)">
+          重试读取原件
+        </button>
+        <label v-else
+          >补回同一原件<input
+            type="file"
+            accept=".pdf"
+            :disabled="busy"
+            @change="
+              ($event.target as HTMLInputElement).files?.[0] &&
+              restore(($event.target as HTMLInputElement).files![0])
+            "
+        /></label>
+      </template>
+      <div class="fields">
+        <RouterLink class="action primary" v-if="!r.missing" :to="r.base + '/preview?v=' + r.n"
+          >原文预览</RouterLink
+        >
+        <RouterLink
+          v-if="library.level >= 5 && r.v.upload"
+          class="action"
+          :to="{
+            path: '/knowledge/' + library.id + '/analysis/uploads',
+            query: { batch: r.v.batch },
+          }"
+          >同批上传日志</RouterLink
+        >
+        <button v-if="direct" class="text-action" @click="$emit('all')">查看全部回执</button>
+      </div>
+    </div></SurfaceLayer
+  >
 </template>
 <style scoped>
-.process {
-  padding: 24px;
+.pipeline.receipt {
+  height: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
   min-width: 0;
-  overflow: auto;
-}
-.filters {
-  flex-wrap: wrap;
-  gap: 10px;
-  margin: 20px 0;
-}
-.filters .field {
-  max-width: 260px;
-}
-.list {
-  overflow: auto;
-}
-table {
-  border-collapse: collapse;
-  width: 100%;
-  font-size: 13px;
-  text-align: left;
-}
-th,
-td {
-  padding: 16px 14px;
-  min-width: 135px;
-  max-width: 275px;
+  padding: 0;
+  background: transparent;
   overflow-wrap: anywhere;
-  border-bottom: 1px solid var(--line);
+  font-size: 14px;
 }
-th {
-  background: var(--aside);
+.receipt dl {
+  display: grid;
+  grid-template-columns: 88px minmax(0, 1fr);
+  gap: 14px 10px;
+  margin: 0;
+  border-block: 1px solid var(--line);
+  padding: 16px 0;
+  line-height: 1.5;
+}
+.receipt dt,
+.receipt .soft {
   color: var(--muted);
-  font-weight: 500;
 }
-small {
+.receipt dd,
+.receipt h3 {
+  margin: 0;
+}
+.receipt .soft {
   font-size: 12px;
-  display: block;
-  color: var(--muted);
-  margin-top: 6px;
+  font-family: monospace;
 }
-.pass {
-  color: #137557;
-}
-summary {
+.receipt summary {
   cursor: pointer;
 }
-@media (max-width: 800px) {
-  .process {
-    padding: 12px;
-  }
-  .filters .field {
-    max-width: 100%;
-  }
-  .filters .push {
-    margin: 0;
-  }
-  table,
-  tbody,
-  tr,
-  td {
-    display: block;
-  }
-  thead {
-    display: none;
-  }
-  tr {
-    padding: 12px;
-    border-bottom: 1px solid var(--line);
-  }
-  td {
-    max-width: none;
-    border: none;
-    padding: 6px;
-    min-width: 0;
-  }
-  td:nth-child(2) summary::before {
-    content: '加工批次　';
-  }
+.receipt .fields {
+  flex-wrap: wrap;
 }
 </style>

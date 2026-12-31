@@ -42,7 +42,14 @@ const code = ref(''),
   appliedCode = ref(''),
   ascending = ref(false),
   byCode = ref(false)
-const clear = (): Filters => ({ name: '', behavior: '', status: '', message: '' })
+const clear = (): Filters => ({
+  name: '',
+  behavior: '',
+  status: '',
+  message: '',
+  origin: '',
+  execution: '',
+})
 const applied = ref({
   ...clear(),
   message: typeof route.query.message === 'string' ? route.query.message : '',
@@ -207,7 +214,13 @@ function sort(model: boolean) {
 }
 const badge = computed(
   () =>
-    [applied.value.message, applied.value.status, applied.value.behavior].filter(Boolean).length,
+    [
+      applied.value.origin,
+      applied.value.execution,
+      applied.value.message,
+      applied.value.status,
+      applied.value.behavior,
+    ].filter(Boolean).length,
 )
 function signature(d: Usage) {
   const rows = details(
@@ -283,9 +296,23 @@ function signature(d: Usage) {
         </div>
         <p class="caption">
           按日期范围内可见的问答、调试和评测执行去重。回放和模拟按副本计数，不重复计算原调用。下方
-          API 用量按已确认响应的请求编号去重。
+          API
+          用量按已确认响应的请求编号去重。重试按独立请求计入，本地规则、等待动画和回放均不产生费用。
         </p>
       </section>
+      <p v-if="data.amount && group === '本地记录'" class="caption">
+        {{
+          stats.calls
+            ? '已知费用 ' +
+              (stats.moneyCount ? stats.amount + ' 元' : '—') +
+              ' · 费用未知 ' +
+              (stats.calls - stats.moneyCount) +
+              ' 次 · 已确认零费用 ' +
+              report.rows.filter((r) => r.cents === 0).length +
+              ' 次'
+            : '无已确认的 API 调用 · 已记录费用 0.00 元'
+        }}
+      </p>
       <div class="cards op-cards">
         <div class="box" v-for="[title, value, icon, hint] in cards" :key="title">
           <component :is="icon" :size="36" />
@@ -457,6 +484,19 @@ function signature(d: Usage) {
             />
           </div>
           <div class="fields filters" v-if="advanced">
+            <template v-if="group === '本地记录'">
+              <select v-model="draft.origin" aria-label="执行来源" class="field">
+                <option value="">全部执行来源</option>
+                <option>正式</option>
+                <option>调试</option>
+                <option>评测</option>
+              </select>
+              <input
+                v-model.trim="draft.execution"
+                class="field search"
+                aria-label="执行编号"
+                placeholder="执行编号"
+            /></template>
             <input
               class="field search"
               type="search"

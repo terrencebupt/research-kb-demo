@@ -1,6 +1,8 @@
 import { type Edition, groupStudies, type HistoryEntry } from '../domain/paperLinks'
 import {
   actionsFor,
+  reviewStage,
+  pendingStatus,
   compareOutcomes,
   noticeFor,
   policy,
@@ -110,7 +112,8 @@ export function deriveFindings(
     const assignee = latest?.assignee
     const orphan = !!assignee && ['处理中', '待验收'].includes(status) && !permitted(assignee)
     const log = editable
-      ? matching.map(({ action, note, actor, at, assignee }) => ({
+      ? matching.map(({ action, note, actor, at, assignee, workflow }) => ({
+          workflow,
           action,
           note,
           actor,
@@ -133,6 +136,8 @@ export function deriveFindings(
       ...d,
       issueId,
       source,
+      workflow: status === '无变化' ? '—' : latest ? (latest.workflow ?? '未记录') : '待确认',
+      conclusion: pendingStatus(status) ? '尚未裁定' : status === '已忽略' ? '误报' : status,
       orphan: editable && orphan,
       papers,
       status,
@@ -212,10 +217,12 @@ export function reviewFinding(
     category: f.category,
     items: f.papers.map((e) => e.id),
     stamp: f.stamp,
+    workflow: reviewStage[x.action],
     action: x.action,
     note: x.note.trim(),
     actor: who,
     at,
     assignee,
   })
+  return log[0]
 }

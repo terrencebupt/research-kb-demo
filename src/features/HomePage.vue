@@ -8,6 +8,7 @@ import { useInstall } from './knowledge/useInstall'
 import { useSession } from '../application/session'
 import StatePanel from '../ui/StatePanel.vue'
 import { usePersonal } from './personal/usePersonal'
+import HomeActivity from './HomeActivity.vue'
 const { t, en } = usePersonal()
 const session = useSession(),
   now = ref(new Date())
@@ -169,7 +170,12 @@ onUnmounted(() => {
       </RouterLink>
     </div>
     <StatePanel v-else :text="t('暂无推荐知识', 'No recommendations')" image="/books.svg" />
-    <template v-if="apps.length || allowed(center)">
+    <HomeActivity
+      v-if="allowed('/workbench') || allowed(center)"
+      :workbench="allowed('/workbench')"
+      :evaluations="allowed(center)"
+    />
+    <template v-if="apps.length">
       <div class="subtitle">
         {{ t('常用应用', 'Applications') }}
         <RouterLink v-if="allowed('/agent')" class="text-action" to="/agent"
@@ -184,14 +190,6 @@ onUnmounted(() => {
           :to="'/agent/' + encodeURIComponent(a.id) + '/chat'"
         >
           <Bot :size="20" /><strong>{{ a.display?.name }}</strong
-          ><ChevronRight :size="15" />
-        </RouterLink>
-        <RouterLink
-          v-if="allowed(center)"
-          class="tile"
-          :to="{ path: center, query: { from: 'home' } }"
-        >
-          <LibraryBig :size="19" /><strong>{{ t('进入评测中心', 'Open evaluation center') }}</strong
           ><ChevronRight :size="15" />
         </RouterLink>
       </div>

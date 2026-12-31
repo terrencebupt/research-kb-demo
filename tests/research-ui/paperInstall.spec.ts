@@ -11,7 +11,9 @@ test('P26 预置逐件失败重试、刷新去重、原件解析及切片', asyn
   )
   await page.goto('/')
   await page.getByRole('link', { name: '查看论文', exact: true }).click()
-  await expect(page.getByText(/已发布 5 \/ 6 份/)).toBeVisible({ timeout: 20000 })
+  await expect(page.locator('.import-state').getByText(/已发布 5 \/ 6 份/)).toBeVisible({
+    timeout: 20000,
+  })
   await page.getByRole('button', { name: '重试导入' }).click()
   await expect(page.getByText(/有效发布 6 份.*440 个切片/)).toBeVisible({ timeout: 15000 })
   const folder = page.url()

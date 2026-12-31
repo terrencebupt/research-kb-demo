@@ -1,9 +1,11 @@
 <script setup lang="ts">
+import ReplyProgress from '../agent/ReplyProgress.vue'
+import { waitForReply } from '../../domain/chatDelay'
 import { isPages } from '../../infra/paths'
 import { computed, ref, shallowRef, watch, onBeforeUnmount, nextTick } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { Send, BookOpen, Plus } from 'lucide-vue-next'
-import { paperWorks, paperPrompts, type PaperAnswer } from '../../domain/paperQA'
+import { studyLabel, paperWorks, paperPrompts, type PaperAnswer } from '../../domain/paperQA'
 import type { LibraryView } from '../../domain/knowledge'
 import { askPaper } from '../../application/service'
 import { useSession } from '../../application/session'
@@ -62,6 +64,7 @@ async function open() {
 async function ask() {
   const q = question.value.trim()
   if (!s.data || s.blocked || !q || pending.value || !shelf.value) return
+  const started = performance.now()
   const ctrl = new AbortController()
   pending.value = ctrl
   failure.value = ''
@@ -81,6 +84,7 @@ async function ask() {
         remote: remote.value,
       },
       ctrl.signal,
+      remote.value ? undefined : () => waitForReply(started, ctrl.signal),
     )
     if (ctrl.signal.aborted) return
     history.value = [...history.value, { q, a }]
@@ -97,6 +101,7 @@ async function ask() {
 <template>
   <div class="paper-chat">
     <div class="controls">
+      <strong>{{ library.name }} · 库修订 {{ shelf?.revision ?? library.revision }}</strong>
       <RouterLink class="text-action" :to="'/knowledge/' + library.id + '/papers'"
         ><BookOpen :size="15" /> 论文版本</RouterLink
       >
@@ -126,7 +131,7 @@ async function ask() {
       <div v-if="!history.length" class="intro">
         <BookOpen :size="30" />
         <h2>核验论文结论</h2>
-        <p>限定研究或直接提问，按版本核对指标、原文和页码。</p>
+        <p>仅核验本库已发布且有权访问的论文，按稿别列出证据和使用范围。</p>
         <small>调试对话仅在当前页面保留。使用科研助手可保存会话和反馈。</small>
       </div>
       <div v-for="(r, i) in history" :key="i" class="exchange">
@@ -138,11 +143,11 @@ async function ask() {
       <div class="choices">
         <select aria-label="研究范围" v-model="work" :disabled="!!pending">
           <option value="">自动识别 · {{ works.length }} 项研究</option>
-          <option v-for="w in works" :key="w.id" :value="w.id">{{ w.title }}</option>
+          <option v-for="w in works" :key="w.id" :value="w.id">{{ studyLabel(w, works) }}</option>
         </select>
         <select aria-label="回答模式" v-model="remote" :disabled="!!pending">
           <option :value="false">本地核验</option>
-          <option v-if="!isPages" :value="true">DeepSeek 核验</option>
+          <option v-if="!isPages" :value="true">DeepSeek 证据审核</option>
         </select>
       </div>
       <small v-if="remote">发送问题、候选结论及对应原文摘录至模型服务。请确认材料可外发。</small>
@@ -157,9 +162,7 @@ async function ask() {
           {{ q }}
         </button>
       </div>
-      <small v-if="pending" role="status">{{
-        remote ? '正在核验版本和模型返回的证据…' : '正在核对入库原文…'
-      }}</small>
+      <ReplyProgress v-if="pending" :remote="remote" />
       <div v-if="error || failure" role="alert">{{ error || failure }}</div>
       <small v-else-if="shelf && !works.length"
         >尚无可用的已发布论文。<RouterLink :to="'/knowledge/' + library.id"

@@ -3,7 +3,12 @@ import type { Item, Config } from './knowledge'
 import type { Role } from './model'
 export const MB = 1024 ** 2
 export const batchMax = 100 * MB
-export type Part = { page: number; text: string }
+export type Part = {
+  page: number
+  text: string
+  offset?: number
+  position?: import('./paperPosition').PaperPosition
+}
 export type Period = { start: string; end: string }
 export type Stage =
   '待处理' | '解析中' | '已解析' | '等待准入' | '发布中' | '处理完成' | '处理失败' | '已取消'
@@ -16,6 +21,7 @@ export type Policy = {
 }
 export type Review = Policy & { node: number; results: string[]; records: string[] }
 export type Version = Period & {
+  extractionKey?: string
   paperIndex?: ReturnType<typeof import('./paperManifest').indexPaper>
   review?: Review
   strategyVersion?: string
@@ -158,7 +164,7 @@ export function travelPages(): Part[] {
 }
 export const historyOf = (i: Item) => i.versions ?? [seeded(i)]
 export const published = (i: Item) =>
-  i.table && !i.table.live
+  i.republishRequired || (i.table && !i.table.live)
     ? undefined
     : i.versions
       ? i.versions.find((v) => v.n === i.published)

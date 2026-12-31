@@ -32,6 +32,11 @@ import QaDialog from './QaDialog.vue'
 import MoreMenu from './MoreMenu.vue'
 import AccessWindow from './AccessWindow.vue'
 import Lifecycle from './Lifecycle.vue'
+import { resolvePosition } from '../../domain/paperPosition'
+import { paperEdition } from '../../domain/paperIntake'
+import { checkOriginal } from '../../domain/paperEvidence'
+import { effective } from '../../domain/knowledge'
+const PaperShelf = defineAsyncComponent(() => import('./PaperShelf.vue'))
 import type { Anchor } from '../../domain/paper'
 const PaperInspector = defineAsyncComponent(() => import('./PaperInspector.vue'))
 import ChunkPage from './ChunkPage.vue'
@@ -47,11 +52,19 @@ const chunk = path.endsWith('/chunk'),
   records = path.endsWith('/admission-records'),
   qa = props.item.kind === 'qa'
 const mode = ref('源文件'),
-  dialog = ref(''),
+  dialog = ref(route.query.relations === '1' ? '稿件关系' : ''),
   issue = ref(''),
   expanded = ref(false)
 const followPublished = ref(search.fromSearch(path))
 const chosen = ref(route.query.v === undefined ? 0 : Number(route.query.v) || -1)
+const hasPosition = ['anchor', 'chunk', 'offset', 'extraction', 'fingerprint'].some(
+  (k) => route.query[k] !== undefined,
+)
+const locationLabel = [
+  '文件 v' + (route.query.v ?? '—'),
+  '第 ' + (route.query.page ?? '—') + ' 页',
+  route.query.chunk ? '切片 #' + route.query.chunk : '偏移 ' + (route.query.anchor ?? '—'),
+].join(' · ')
 const initial = Math.max(1, Math.floor(Number(route.query.page) || 1))
 const versions = computed(() => historyOf(props.item))
 const latest = computed(() => versions.value.at(-1)!)
@@ -155,25 +168,24 @@ async function load() {
     }
     if (v.source && !result.blob)
       throw Error(paperMode.value ? '原件缺失，待核验。请在知识加工记录中补回原件。' : '原件不可用')
+    if (paperMode.value && result.blob && result.paper)
+      await checkOriginal(result.blob, result.paper.fingerprint)
     const source = v.format === 'txt' && result.blob ? await result.blob.text() : result.text
     if (id !== request) return
+    if (hasPosition) {
+      if (!paperMode.value || !effective(v) || props.item.republishRequired)
+        throw Error('当前稿件未生效或已停用，无法核验原文')
+      focus.value = resolvePosition(
+        route.query,
+        props.item.id,
+        v,
+        props.item.published,
+        result.paper,
+        result.parts,
+      )
+    } else focus.value = undefined
     raw.value = result.snapshot ?? source
     content.value = result
-    focus.value = undefined
-    if (paperMode.value && chosen.value === v.n && route.query.anchor !== undefined) {
-      const fresh = route.query.extraction === result.paper?.extractionId
-      const hit =
-        fresh &&
-        result.paper?.anchors.find(
-          (a) => a.page === initial && a.start === Number(route.query.anchor),
-        )
-      if (hit) {
-        mode.value = '论文解析'
-        focus.value = hit
-      } else {
-        s.notify('原文线索已变化，请重新选择核验位置')
-      }
-    }
     if (!chunk && v.format !== 'pdf') await nextTick(rendered)
   } catch (e) {
     if (id === request) error.value = props.item.sample ? '文章暂时无法打开' : (e as Error).message
@@ -187,6 +199,12 @@ watch(
       props.library.research,
       props.item.access,
       props.item.id,
+      props.item.published,
+      props.item.republishRequired,
+      current.value?.extractionKey,
+      current.value?.start,
+      current.value?.end,
+      s.role,
     ].join('/'),
   load,
   { immediate: true },
@@ -201,6 +219,10 @@ function back() {
     )
 }
 function choose(v: Version) {
+  if (hasPosition) {
+    void router.push({ path, query: { v: v.n } })
+    return
+  }
   followPublished.value = false
   chosen.value = v.n === latest.value.n ? 0 : v.n
   dialog.value = ''
@@ -363,6 +385,9 @@ function subpage(suffix: string) {
           {{ chunk ? '知识切片 · ' : records ? '审核记录 · ' : ''
           }}{{ current?.title ?? '来源版本暂不可访问' }}
         </h2>
+        <span v-if="paperMode && current?.paperIndex" class="edition">{{
+          paperEdition(current.paperIndex)
+        }}</span>
         <small class="caption cut" v-if="current" :title="byline">{{ byline }}</small>
       </div>
       <template v-if="!chunk && !records && current">
@@ -491,9 +516,12 @@ function subpage(suffix: string) {
         >
       </section>
     </section>
-    <div v-else-if="!current" class="inner">来源版本暂不可访问</div>
+    <div v-else-if="!current" class="inner" role="alert">
+      {{ hasPosition ? locationLabel + ' · ' : '' }}来源版本暂不可访问
+    </div>
     <div v-else-if="error" class="inner">
-      {{ error }} <button class="text-action" @click="load">重试</button>
+      <p v-if="hasPosition" class="caption">{{ locationLabel }}</p>
+      <span role="alert">{{ error }}</span> <button class="text-action" @click="load">重试</button>
     </div>
     <div v-else-if="!content" class="inner">正在读取文档…</div>
     <ChunkPage
@@ -533,12 +561,6 @@ function subpage(suffix: string) {
       </article>
       <template v-else>
         <div class="fields switcher">
-          <RouterLink
-            v-if="paperMode"
-            class="plain"
-            :to="{ path: root + 'papers', query: { item: item.id } }"
-            >论文版本</RouterLink
-          >
           <div class="tabs">
             <button v-for="m in tabs" :key="m" :aria-pressed="mode === m" @click="mode = m">
               {{ m }}
@@ -547,7 +569,10 @@ function subpage(suffix: string) {
           <span v-if="current.format === 'xlsx' || current.format === 'docx'" class="caption"
             >本地解析快照</span
           >
-          <button class="plain push" @click="subpage('chunk')">
+          <button v-if="paperMode" class="action push" @click="dialog = '稿件关系'">
+            稿件关系
+          </button>
+          <button class="plain" :class="{ push: !paperMode }" @click="subpage('chunk')">
             <Layers :size="15" />知识切片
           </button>
         </div>
@@ -564,7 +589,8 @@ function subpage(suffix: string) {
               embedded
               :source="content.blob"
               :initial="initial"
-              :focus="mode === '论文解析' ? focus : undefined"
+              :focus="focus"
+              :evidence="hasPosition"
               @ready="showPdf"
             />
             <article v-else class="stack">
@@ -596,6 +622,20 @@ function subpage(suffix: string) {
       </template>
     </template>
     <SurfaceLayer
+      v-if="dialog === '稿件关系' && paperMode && current && content"
+      title="稿件关系"
+      mode="drawer"
+      :width="548"
+      @close="dialog = ''"
+    >
+      <PaperShelf
+        :library="library"
+        :item="item.id"
+        :n="current.n"
+        :other="typeof route.query.other === 'string' ? route.query.other : undefined"
+      />
+    </SurfaceLayer>
+    <SurfaceLayer
       v-if="dialog === '历史版本' && item.access >= 4"
       title="历史版本"
       mode="drawer"
@@ -613,6 +653,9 @@ function subpage(suffix: string) {
             更新文件
           </button>
         </div>
+        <p v-if="paperMode" class="caption">
+          此处只更新同一稿件的文件修订。其他稿件请单独上传，在稿件关系中核验。
+        </p>
         <section class="section stack" v-for="v in versions.slice().reverse()" :key="v.n">
           <div class="line">
             <button class="text-action" @click="choose(v)">查看 v{{ v.n }}</button
@@ -722,6 +765,22 @@ function subpage(suffix: string) {
   </div>
 </template>
 <style scoped>
+.title .edition {
+  display: inline-block;
+  color: var(--accent);
+  font-size: 12px;
+  white-space: nowrap;
+}
+.title:has(.edition) {
+  display: grid;
+  grid-template-columns: minmax(0, max-content) auto;
+  align-items: center;
+  column-gap: 8px;
+}
+.title:has(.edition) small {
+  grid-column: 1/-1;
+}
+
 .doc {
   container: document-reader / inline-size;
   height: 100dvh;

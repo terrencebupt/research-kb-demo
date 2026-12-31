@@ -114,23 +114,6 @@ function folder() {
         </button>
       </div>
       <p class="muted" v-if="library.intro">{{ library.intro }}</p>
-      <div v-if="library.research" class="subtle line">
-        <div>
-          <strong class="fields"><Files :size="16" />科研论文</strong>
-          <div class="caption">每份发表稿单独上传。文件修订使用原文档的更新功能。</div>
-        </div>
-        <div class="fields">
-          <RouterLink class="action" :to="base + '/papers'">论文版本</RouterLink>
-          <RouterLink class="action" :to="base + '/0/folder'">查看文档</RouterLink>
-          <button
-            v-if="library.level >= 4"
-            class="action primary"
-            @click="router.push({ path: base + '/0/folder', state: { upload: true } })"
-          >
-            <Upload />上传论文
-          </button>
-        </div>
-      </div>
       <h2>知识库概览</h2>
       <div class="metrics">
         <div v-for="(v, i) in metrics" :key="i">
@@ -216,7 +199,12 @@ function folder() {
             </button>
           </div>
           <template v-else-if="w.kind === '热门文档'">
-            <PopularDocuments :docs="docs" :limit="w.limit" :library-id="library.id" />
+            <PopularDocuments
+              :research="library.research"
+              :docs="docs"
+              :limit="w.limit"
+              :library-id="library.id"
+            />
           </template>
           <template v-else-if="w.kind === '动态'">
             <p v-for="(v, n) in library.events.slice(0, w.limit + more)" :key="n" class="event">

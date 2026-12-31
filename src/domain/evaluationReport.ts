@@ -1,3 +1,4 @@
+import { safeText } from './retrievalTrace'
 import { latest, type Run, type Dataset, type Case, type Row, type Attempt } from './evaluations'
 import { standardDescription, bench, previousBad, type ReportRow } from './paperBench'
 import type { Batch } from '../application/paperBench'
@@ -464,6 +465,8 @@ export function selectReport(current: Snapshot, previous: Snapshot | undefined, 
 }
 export function exportReport(current: Snapshot, previous: Snapshot | undefined, scope: Scope) {
   const v = selectReport(current, previous, scope)
+  const filters = { ...scope }
+  delete filters.search
   return {
     task: current.task.id,
     comparison: previous?.task.id,
@@ -479,7 +482,7 @@ export function exportReport(current: Snapshot, previous: Snapshot | undefined, 
         ),
       ),
     ],
-    scope,
+    scope: filters,
     range: v.lines.map((l) => l.id),
     progress: v.progress,
     metrics: v.cards.map(({ metric, hits, total, ratio, definition }) => ({
@@ -489,10 +492,10 @@ export function exportReport(current: Snapshot, previous: Snapshot | undefined, 
       ratio,
       definition,
     })),
-    objects: v.entries,
+    objects: v.entries.map((entry) => ({ ...entry, label: safeText(entry.label) })),
     rows: v.visible.map((l) => ({
       id: l.id,
-      question: l.item.question.question,
+      question: safeText(l.item.question.question),
       status: l.now?.row.status,
       ...details(l.item),
       checks: l.now?.attempt?.checks,

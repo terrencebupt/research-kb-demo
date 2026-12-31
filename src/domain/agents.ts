@@ -194,7 +194,9 @@ export type Source = {
   summary?: boolean
 }
 export const categories = ['不准确', '缺失或不完整', '知识缺失', '敏感有害', '其他']
+export const paperCategories = ['版本选择', '依据不足', '错引', ...categories]
 export type Feedback = {
+  point?: { claim: string; evidence?: string }
   id: string
   positive: boolean
   categories: string[]

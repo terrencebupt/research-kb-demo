@@ -7,7 +7,7 @@ import { center } from '../../app/evaluationRoutes'
 import { recordShelf } from '../../domain/paperTurnRecord'
 import { auditClaim } from '../../domain/paperAudit'
 import { statistic } from '../../domain/paperReview'
-import SetEditor from './SetEditor.vue'
+import { submitAnswerDraft } from '../../application/answerDrafts'
 import PaperResponse from '../knowledge/PaperResponse.vue'
 import ExecutionTrace from '../knowledge/ExecutionTrace.vue'
 
@@ -16,12 +16,42 @@ const s = useSession(),
   router = useRouter(),
   q = useRoute().query
 const active = ref('')
-const drafting = ref(false)
-function published() {
-  void router.push({
-    path: center,
-    query: { tab: 'tasks', app: current.value?.app, library: q.library },
-  })
+const message = ref('')
+const sending = ref(false)
+const reason = ref('')
+const reasons = computed(() => {
+  const f = current.value?.t.feedback
+  return f && !f.positive ? f.categories : ['原答复核']
+})
+async function enqueue() {
+  const r = current.value
+  if (!r || !r.a.execution?.id || sending.value) return
+  sending.value = true
+  try {
+    const f = r.t.feedback
+    const res = await submitAnswerDraft(s.data!.context, {
+      app: r.app,
+      turn: r.t.id,
+      answer: r.id,
+      execution: r.a.execution.id,
+      feedback: f && !f.positive ? f.id : undefined,
+      revision: f?.revision,
+      reason: reasons.value.includes(reason.value) ? reason.value : reasons.value[0],
+    })
+    if (res.published) {
+      message.value = '该轮次已审核入集'
+      return
+    }
+    await router.push({
+      path: center,
+      query: { app: r.app, library: r.a.library },
+      state: { answerDraft: res.id },
+    })
+  } catch (e) {
+    message.value = (e as Error).message
+  } finally {
+    sending.value = false
+  }
 }
 const libs = computed(
   () =>
@@ -202,18 +232,22 @@ const date = (time: number) => new Date(time).toLocaleString('zh-CN', { hour12: 
         </section>
         <section class="standard" v-else-if="current.a.record">
           <p>本轮未关联已审核标准，仅核对引用，不评整题。</p>
-          <button class="text-action" @click="drafting = !drafting">
-            {{ drafting ? '收起草稿' : '转为题集草稿' }}
-          </button>
-          <SetEditor
-            v-if="drafting"
-            :key="current.id"
-            :book="book"
-            :initial="current.a.library"
-            :sample="{ app: current.app, answer: current.id }"
-            @published="published"
-          />
         </section>
+        <div
+          class="filters"
+          v-if="current.a.record && current.a.execution && current.t.channel !== '预览'"
+        >
+          <span
+            >已记录 {{ current.locations.length }} 条引用 · 待核对
+            {{ current.locations.filter((v) => v.check.error).length }} 条</span
+          >
+          <select aria-label="送评原因" class="field" v-if="reasons.length > 1" v-model="reason">
+            <option value="">默认 · {{ reasons[0] }}</option>
+            <option v-for="v in reasons" :key="v">{{ v }}</option>
+          </select>
+          <button class="action" :disabled="sending" @click="enqueue">加入待审核草稿</button
+          ><span v-if="message" role="status">{{ message }}</span>
+        </div>
         <div class="pair" :class="{ split: entries.length === 2 }">
           <article class="audit" v-for="r in entries" :key="r.id">
             <header>

@@ -6,6 +6,21 @@ import { readable, type Target } from '../domain/evaluations'
 export const center = '/operation/evaluations'
 export const issuesPath = center + '/issues'
 export const reportPath = (id: string) => center + '/report/' + encodeURIComponent(id)
+export const homeTasks = { path: center, query: { from: 'home', tab: 'tasks' } }
+
+// Project only the task summaries returned by the permission-checked workspace.
+export function recentEvaluations({ tasks, archives }: Pick<Book, 'tasks' | 'archives'>) {
+  return [...tasks, ...archives]
+    .sort((a, b) => b.started - a.started)
+    .slice(0, 3)
+    .map((item) => ({
+      id: item.id,
+      name: item.name,
+      started: item.started,
+      status: 'state' in item ? item.state + ' · 已执行 ' + item.done + '/' + item.total : '已归档',
+      to: { path: center, query: { ...homeTasks.query, taskId: item.id } },
+    }))
+}
 const origins = ['home', 'agent', 'editor', 'library', 'chat', 'debug', 'examples', 'assistant']
 const fields = [
   'library',
@@ -247,5 +262,20 @@ export function scopeBook(book: Book, query: LocationQuery): Book {
   const archives = book.archives.filter((a) => matchesScope(a.target, q))
   if (q.taskId && ![...tasks, ...archives].some((t) => t.id === q.taskId))
     throw Error(invalidLocation)
-  return { ...book, targets, libraries, datasets, tasks, archives }
+  return {
+    ...book,
+    targets,
+    libraries,
+    datasets,
+    tasks,
+    archives,
+    standards: (book.standards ?? []).filter(
+      (x) =>
+        (!q.app && !q.library) ||
+        targets.some((t) => t.library === x.library && (!q.app || x.own?.app === q.app)),
+    ),
+    drafts: (book.drafts ?? []).filter((d) =>
+      targets.some((t) => t.app === d.app && t.library === d.library && t.version === d.version),
+    ),
+  }
 }

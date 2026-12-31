@@ -59,6 +59,28 @@ export function database() {
     })
   return conn
 }
+// Optional diagnostics must never abort or retry the business transaction.
+type Detail = { key: IDBValidKey; value: unknown }
+const deferred = new WeakMap<Meta, Detail[]>()
+export async function appendDetail(meta: Meta, table: WriteTable, detail: Detail) {
+  const queue = deferred.get(meta)
+  if (queue) {
+    queue.push(detail)
+    return
+  }
+  // Also support independent tables supplied by import and verification tools.
+  const store = table('meta')
+  if (!(await store.get(detail.key))) await store.put(detail.value, detail.key)
+}
+async function flushDetails(db: IDBPDatabase, details: Detail[]) {
+  if (!details.length) return
+  try {
+    const tx = db.transaction('meta', 'readwrite')
+    await Promise.all([tx.done, ...details.map((x) => tx.store.add(x.value, x.key))])
+  } catch {
+    // No receipt means an incomplete trace on read. Do not roll back the answer.
+  }
+}
 export async function transact<T, Mode extends 'readonly' | 'readwrite'>(
   mode: Mode,
   fn: (
@@ -90,12 +112,15 @@ export async function transact<T, Mode extends 'readonly' | 'readwrite'>(
     const capture = mode === 'readwrite' ? trackInventory(meta) : undefined
     // 写入前先捕获自然到期的引用，避免下一笔延长有效期的操作复活旧文件。
     if (mode === 'readwrite' && meta.directory && meta.personal) invalidateFiles(meta)
+    const details: Detail[] = []
+    if (mode === 'readwrite') deferred.set(meta, details)
     const result = await fn(meta, (key) => tx.objectStore(key))
     if (mode === 'readwrite' && meta.directory && meta.personal) invalidateFiles(meta)
     capture?.()
     const table = tx.objectStore('meta')
     if (mode === 'readwrite' && table.put) await table.put(meta, 'active')
     await done
+    await flushDetails(db, details)
     return result
   } catch (err) {
     try {

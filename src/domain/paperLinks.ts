@@ -18,6 +18,7 @@ export type Edition = {
 }
 export type Decision = 'link' | 'separate' | 'reset'
 export type Review = {
+  basis?: string
   event?: string
   library: string
   ids: [string, string]

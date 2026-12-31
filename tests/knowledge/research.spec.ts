@@ -6,9 +6,11 @@ test('P7 公开案例可核对出处、降级和六种错引，不调用模型',
     if (r.url().includes('/api/paper-model')) calls.push(r.url())
   })
   await page.goto('/knowledge')
-  await page.getByRole('link', { name: '科研案例' }).click()
+  await expect(page.getByRole('link', { name: '科研案例' })).toHaveCount(0)
+  await page.getByRole('button', { name: '更多操作 公开论文示范库' }).click()
+  await page.getByRole('button', { name: '历史案例回放' }).click()
   const button = (name: string) => page.getByRole('button', { name, exact: true })
-  await expect(page.getByRole('heading', { name: '科研案例' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: '历史案例回放' })).toBeVisible()
   for (const [width, height] of [
     [1280, 720],
     [1440, 900],
@@ -34,10 +36,12 @@ test('P7 公开案例可核对出处、降级和六种错引，不调用模型',
   }
   expect(calls).toEqual([])
 })
-test('P7 从案例新建科研库默认启用模板，普通创建页保持关闭', async ({ page }) => {
+test('P7 原案例链接定位原列表，带模板的旧建库链接和普通创建分别保留默认值', async ({ page }) => {
   await page.goto('/knowledge/research')
   const toggle = page.getByRole('checkbox', { name: '启用科研论文模板' })
-  await page.getByRole('link', { name: '新建科研库' }).click()
+  await expect(page).toHaveURL(/\/knowledge$/)
+  await expect(page.getByRole('link', { name: '公开论文示范库', exact: true })).toBeVisible()
+  await page.goto('/knowledge/create?template=research')
   await expect(toggle).toBeChecked()
   await page.goto('/knowledge/create')
   await expect(toggle).toBeVisible()

@@ -28,15 +28,17 @@ const alignedCounts = computed(
     pair.value?.columns[0].outcome.counts.join() === pair.value?.columns[1].outcome.counts.join(),
 )
 const notes = computed(() =>
-  props.answer.notice.filter((n) => {
-    if (n === props.answer.basis?.governanceNotice) return false
-    if (
-      (detail.value.old || detail.value.withdrawal) &&
-      (n.startsWith('涉及已撤回') || n.startsWith('已撤回稿仅供'))
-    )
-      return false
-    return true
-  }),
+  props.answer.delivery
+    ? []
+    : props.answer.notice.filter((n) => {
+        if (n === props.answer.basis?.governanceNotice) return false
+        if (
+          (detail.value.old || detail.value.withdrawal) &&
+          (n.startsWith('涉及已撤回') || n.startsWith('已撤回稿仅供'))
+        )
+          return false
+        return true
+      }),
 )
 function open(c: Claim) {
   if (props.inline) emit('inspect', c)
@@ -51,26 +53,19 @@ function open(c: Claim) {
         :is="detail.tone === 'same' ? CircleCheck : detail.tone === 'risk' ? TriangleAlert : Info"
         :size="16"
       />
-      <strong>{{ detail.heading || '引用提示' }}</strong>
-      <span v-if="pair" class="status">{{ pair.endpoint }} · {{ pair.status }}</span>
+      <strong>{{ answer.delivery?.governance || detail.heading || '引用提示' }}</strong>
+      <span v-if="pair" class="status"
+        >{{ pair.endpoint }}{{ answer.delivery?.governance ? '' : ' · ' + pair.status }}</span
+      >
       <button v-if="pair" :aria-expanded="expanded" class="expand" @click="expanded = !expanded">
         <GitCompare :size="14" />{{ expanded ? '收起对比' : '对比两版' }}<ChevronDown :size="13" />
       </button>
     </div>
-    <p
-      v-if="
-        pair &&
-        (!inline ||
-          !detail.old ||
-          expanded ||
-          detail.tone === 'method' ||
-          detail.heading === '证据不足')
-      "
-    >
+    <p v-if="pair && (!answer.delivery || expanded || !inline)">
       {{ pair.reason }}
     </p>
     <p v-for="n in notes" :key="n">{{ n }}</p>
-    <div v-if="detail.old || detail.withdrawal" class="warning">
+    <div v-if="(detail.old || detail.withdrawal) && (!answer.delivery || expanded)" class="warning">
       <span v-if="detail.old || detail.withdrawal"
         >{{
           detail.old || detail.withdrawal?.text.includes('统计分析错误')
@@ -121,7 +116,10 @@ function open(c: Claim) {
             </button>
           </div>
           <div v-if="!countOnly" class="counts" :class="{ different: !alignedCounts }">
-            {{ col.outcome.arm }} {{ col.outcome.counts[0] }}<br />{{ col.outcome.control }}
+            {{ /^AP[- ]extract$/i.test(col.outcome.arm) ? '穿心莲组' : col.outcome.arm }}
+            {{ col.outcome.counts[0] }}<br />{{
+              col.outcome.control.toLowerCase() === 'placebo' ? '安慰剂组' : col.outcome.control
+            }}
             {{ col.outcome.counts[1] }}
           </div>
         </section>
@@ -137,6 +135,10 @@ function open(c: Claim) {
   <div :class="{ explanations: inline }">
     <details class="why">
       <summary>为什么这样回答？</summary>
+      <p v-if="answer.delivery" class="scope">
+        库修订 {{ answer.revision }} · {{ answer.delivery.method }} ·
+        {{ answer.basis?.range || '当前可用材料' }}
+      </p>
       <p v-if="answer.title" class="title">{{ answer.title }}</p>
       <ul>
         <li v-for="text in detail.why" :key="text">{{ text }}</li>
@@ -381,5 +383,22 @@ ul {
   .review-head {
     gap: 4px;
   }
+}
+.review.inline {
+  border: 1px solid var(--border-soft, #e4e9f2);
+  background: white;
+  border-radius: 9px;
+}
+.review.inline .review-head strong {
+  border-radius: 5px;
+  background: var(--fill);
+  padding: 2px 7px;
+}
+.review.inline .expand {
+  margin-left: auto;
+}
+.scope {
+  font-size: 13px;
+  color: #657187;
 }
 </style>

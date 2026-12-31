@@ -105,6 +105,12 @@ it.runIf(process.env.AIS_P6_DIR)(
     }
     const s = await read()
     const works = groupStudies(s.editions, s.history).works
+    const { receiptVersions } = await import('../../src/domain/processing')
+    const receipts = receiptVersions(
+      kbView(m.knowledge, 'a').libraries.find((l) => l.id === library)!,
+    )
+    expect(receipts).toHaveLength(6)
+    expect(receipts.every(({ v }) => !v.flowJob)).toBe(true)
     expect(lib.items.reduce((n, i) => n + i.versions![0].count, 0)).toBe(440)
     for (const i of lib.items) {
       const v = i.versions![0],
@@ -225,7 +231,12 @@ it.runIf(process.env.AIS_P6_DIR)(
     await advance()
     const earlier = l.items[0]
     expect(earlier.versions![0].filename).toBe(v.filename)
-    const pair = { op: 'paperLink' as const, item: official.id, other: earlier.id }
+    const pair = {
+      op: 'paperLink' as const,
+      basis: '已核对两稿原件与研究对象',
+      item: official.id,
+      other: earlier.id,
+    }
     const grouped = async () => {
       const s = await read()
       return groupStudies(s.editions, s.history).works.length
@@ -520,16 +531,34 @@ it.runIf(process.env.AIS_P6_DIR)(
       expect(now.facts.some((f) => f.metric === '撤回')).toBe(true)
       expect(await todo()).toHaveLength(4)
     }
-    await cmd('a', { op: 'paperLink', item, other, decision: 'separate' })
+    await cmd('a', {
+      op: 'paperLink',
+      basis: '已核对两稿原件与研究对象',
+      item,
+      other,
+      decision: 'separate',
+    })
     expect(await view()).toBeUndefined()
     expect((await read()).archive.filter((a) => a.issueId === issueId)).toHaveLength(9)
     expect((await read('b')).archive).toEqual([])
-    await cmd('a', { op: 'paperLink', item, other, decision: 'link' })
+    await cmd('a', {
+      op: 'paperLink',
+      basis: '已核对两稿原件与研究对象',
+      item,
+      other,
+      decision: 'link',
+    })
     expect(await view()).toMatchObject({ issueId, status: '待确认', log: [], source: '人工确认' })
     await expect(submit('重新打开')).rejects.toThrow()
     expect((await read()).archive).toHaveLength(9)
     expect(m.workspace?.tasks.some((t) => t.id === issueId)).toBeFalsy()
-    await cmd('a', { op: 'paperLink', item, other, decision: 'reset' })
+    await cmd('a', {
+      op: 'paperLink',
+      basis: '已核对两稿原件与研究对象',
+      item,
+      other,
+      decision: 'reset',
+    })
     const fresh = await view()
     const approve: DocumentIntent = {
       op: 'paperReview',
@@ -552,7 +581,13 @@ it.runIf(process.env.AIS_P6_DIR)(
     // the relationship before allowing another conclusion on this pair.
     expect(await view()).toBeUndefined()
     expect((await read()).history[0].current).toBe(false)
-    await cmd('a', { op: 'paperLink', item, other, decision: 'link' })
+    await cmd('a', {
+      op: 'paperLink',
+      basis: '已核对两稿原件与研究对象',
+      item,
+      other,
+      decision: 'link',
+    })
     expect(await view()).toMatchObject({ issueId, status: '待确认', log: [] })
     expect(
       (await read()).archive.some((e) => e.issueId === issueId && e.note === '重查两侧资料'),
@@ -619,7 +654,16 @@ it.runIf(process.env.AIS_P6_DIR)(
       }
     }
     expect(isB01('只看最早版本')).toBe(false)
+    const { textOf } = await import('../../src/domain/paperQA')
     const a = await ask(question, 't', true)
+    const original = textOf(a)
+    expect(original).toMatch(/29 人中无人.*28 人中有 3 人.*0\.112/)
+    expect(original).toMatch(/0\.039[\s\S]+统计分析有误[\s\S]+0\/29 对 3\/28/)
+    expect(turns().find((t) => t.answerId === a.execution!.answerId)?.answer).toBe(original)
+    expect(turns().find((t) => t.thread === 'empty')?.paper?.delivery?.references).toHaveLength(0)
+    expect(turns().find((t) => t.thread === 'single')?.answer).not.toMatch(
+      /0\.039|统计分析有误|初稿已撤回/,
+    )
     expect(a.facts.map((f) => f.source.page)).toEqual([3, 12, 1])
     expect(a.summary).toContain('0.112')
     expect(a.summary).toContain('0.039')
@@ -703,15 +747,28 @@ it.runIf(process.env.AIS_P6_DIR)(
     await change('证据不足')
     const c = await ask(question, 't', true)
     expect(c.record?.review.pair).toBeUndefined()
+    expect(textOf(c)).not.toMatch(/0\.039|两版报告的事件数和分母一致|已确认/)
+    expect(textOf(c)).toMatch(/已撤回[\s\S]+证据不足/)
+    expect(read()[0].answer).toBe(original)
     expect(c.summary).toContain('跨版证据不足')
     expect(c.summary).not.toContain('0.039')
     expect(c.facts.map((f) => f.source.page)).toEqual([3, 1])
     expect(c.notice.join()).toContain('已撤回')
     expect(read().map((t) => t.paper?.decision?.status)).toEqual(['待确认', '已确认', '证据不足'])
     expect(JSON.stringify(read()[0].paper)).toBe(archived)
+    // A disabled library must never fall through to the public preset.
+    l.state = '已归档'
+    await expect(ask(question, 'disabled')).rejects.toThrow('科研知识库不可用')
+    expect(agentView(m, 'a').find((a) => a.id === app.id)?.researchLibraries).toEqual([])
+    expect(JSON.stringify(turns())).not.toContain('0.112')
+    l.state = '使用中'
+    expect(read()[0].answer).toBe(original)
     const previous = app.turns.at(-1)!
     const legacy = structuredClone(app.turns.find((t) => t.answerId === a.execution?.answerId)!)
     delete legacy.paper!.record
+    delete legacy.paper!.delivery
+    legacy.answer = textOf(legacy.paper!)
+    expect(legacy.answer).not.toContain('建议引用')
     delete legacy.paper!.decision
     for (const x of legacy.sources) delete x.paperArchive
     expect(viewTurn(m, 'a', legacy, app).answer).toBe(legacy.answer)
@@ -786,6 +843,7 @@ it.runIf(process.env.AIS_P6_DIR)(
       else
         await act({
           op: 'paperLink',
+          basis: '已核对两稿原件与研究对象',
           item: l.items.at(-1)!.id,
           other: l.items[0].id,
           decision: 'link',
@@ -798,6 +856,7 @@ it.runIf(process.env.AIS_P6_DIR)(
     expect(rows().map((t) => t.sources.length)).toEqual([0, 1, 3])
     const app = m.agents!.find((v) => v.id === id)!
     app.versions[0].config.libraries = [state().library!]
+    await expect(run()).rejects.toThrow('应用版本、来源或渠道不可用')
     expect(rows()).toEqual([])
   },
   30000,
@@ -853,6 +912,11 @@ it.runIf(process.env.AIS_P6_DIR)(
       const empty = await run('empty')
       expect(empty.status).toBe('失败')
       expect(latest(empty)?.failure?.nodes[0].reason).toContain('科研原件')
+      const { readRetrieval } = await import('../../src/application/readRetrieval')
+      const interrupted = await readRetrieval(ctx, latest(empty)!.id, 1)
+      if (!('detail' in interrupted)) throw Error(interrupted.state)
+      expect(interrupted.detail.nodes[0].state).toBe('失败')
+      expect(interrupted.detail.nodes[3].state).toBe('跳过')
       for (const p of [papers[0], papers[3], papers[2]]) {
         await act({ op: 'upload', parent: '0', files: [await input(p, l.config)] })
         await advance()
@@ -863,6 +927,7 @@ it.runIf(process.env.AIS_P6_DIR)(
         } else
           await act({
             op: 'paperLink',
+            basis: '已核对两稿原件与研究对象',
             item: l.items.at(-1)!.id,
             other: l.items[0].id,
             decision: 'link',
@@ -938,6 +1003,12 @@ it.runIf(process.env.AIS_P6_DIR)(
       expect(record.research?.decision?.status).toBe('已确认')
       expect(record.sources.map((x) => x.claim)).toEqual(['E1', 'E2', 'E3'])
       expect(record.feedback?.note).toBe('正式版肺炎发生率需复核')
+      const { textOf } = await import('../../src/domain/paperQA')
+      expect(record.answer).toBe(textOf(chat))
+      expect(record.answer).toContain('0/29 对 3/28')
+      expect(out?.text).toBe(record.answer)
+      expect(out?.paper?.answer?.execution?.id).not.toBe(chat.execution?.id)
+      expect(out?.paper?.answer?.delivery).toEqual(chat.delivery)
       await actIssue(ctx, ticket, 1, { op: '分派', responsibility: '知识治理', owner: 'a' })
       expect((await issueBoard(ctx, ticket)).detail?.issue.responsibility).toBe('知识治理')
       expect((await researchStock(m, table, 'a')).find((x) => x.id === library)).toMatchObject({
@@ -974,13 +1045,93 @@ it.runIf(process.env.AIS_P6_DIR)(
       const inputSet = { name: '审核题集', library, review, rows: [] }
       await expect(ev.publishSet(ctx, inputSet)).rejects.toThrow('审核')
       review.approved = true
-      const approved = await ev.publishSet(ctx, inputSet)
+      await expect(ev.publishSet(ctx, inputSet)).rejects.toThrow('审核')
+      const { submitAnswerDraft } = await import('../../src/application/answerDrafts')
+      const goldTurn = m
+        .agents!.find((x) => x.id === id)!
+        .turns.find((t) => t.answerId === review.answer)!
+      const draftId = (
+        await submitAnswerDraft(ctx, {
+          app: id,
+          turn: goldTurn.id,
+          answer: review.answer,
+          execution: free.execution!.id,
+          reason: '原答复核',
+        })
+      ).id
+      const editor = {
+        ...ctx,
+        role: 'editor' as const,
+        session: m.sessions.editor.revision,
+        generation: m.directory!.changes.editor,
+      }
+      const annotation = { ...review, endpoint: '肺炎发生率', risk: '高' as const, draftId }
+      l.grants.editor = 4
+      const returned = await ev.submitStandard(ctx, {
+        ...inputSet,
+        review: { ...annotation, expected: '错误标准' },
+      })
+      await ev.decideStandard(editor, returned, 1, false, '请重新核对正式版')
+      await expect(ev.releaseStandard(ctx, returned, 2)).rejects.toThrow()
+      const proposed = await ev.submitStandard(ctx, { ...inputSet, review: annotation })
+      expect((await ev.workspace(editor)).standards.map((x) => x.id)).toEqual([proposed])
+      await expect(ev.submitStandard(ctx, { ...inputSet, review: annotation })).rejects.toThrow(
+        '已有',
+      )
+      await expect(ev.decideStandard(ctx, proposed, 1, true, '自行复核')).rejects.toThrow()
+      await expect(ev.releaseStandard(ctx, proposed, 1)).rejects.toThrow()
+      const pendingGold = (await ev.workspace(editor)).standards[0]
+      expect(pendingGold.own).toBeUndefined()
+      expect(pendingGold.endpoint).toBe('肺炎发生率')
+      await expect(ev.decideStandard(editor, proposed, 1, true, '')).rejects.toThrow()
+      l.grants.editor = 2
+      expect((await ev.workspace(editor)).standards).toHaveLength(0)
+      await expect(ev.decideStandard(editor, proposed, 1, true, '核对')).rejects.toThrow()
+      l.grants.editor = 4
+      await ev.decideStandard(editor, proposed, 1, true, '已核对正式版原文')
+      await expect(ev.decideStandard(editor, proposed, 1, true, '重复')).rejects.toThrow()
+      const approved = await ev.releaseStandard(ctx, proposed, 2)
+      await expect(ev.releaseStandard(ctx, proposed, 2)).rejects.toThrow()
+      expect(approved.rows[0].review?.by).toBe('editor')
+      // The synthetic alternate checks matching semantics only, never the persisted standard.
+      const { scoreCase } = await import('../../src/domain/evaluations')
+      const probe = structuredClone(approved.rows[0])
+      const alt = {
+        ...probe.review!.anchors[0],
+        item: 'alternate',
+        page: 9,
+        anchorStart: 45,
+        path: '/alternate',
+      }
+      probe.review!.gold!.equivalents = [{ primary: 0, source: alt }]
+      const output = {
+        trace: free.execution!,
+        text: '0.112',
+        retrieved: ['alternate@' + alt.v],
+        sources: [alt],
+      }
+      expect(scoreCase(probe, output, ['检索', '引用', '回答'])).toEqual({
+        检索: true,
+        引用: true,
+        回答: true,
+      })
+      expect(
+        scoreCase(probe, { ...output, sources: [{ ...alt, anchorStart: 46 }] }, ['引用']),
+      ).toEqual({ 引用: false })
+      expect(scoreCase(probe, { ...output, text: '0.112 与 0.039' }, ['回答'])).toEqual({
+        回答: false,
+      })
+      expect(approved.rows[0].review!.gold!.equivalents).toEqual([])
+      expect(approved.rows[0].review?.gold?.author).toBe('a')
       expect((await run('approved', approved)).status).toBe('通过')
-      const revised = await ev.publishSet(ctx, {
+      const updated = await ev.submitStandard(ctx, {
         ...inputSet,
         previous: datasetKey(approved),
-        review: { ...review, expected: '错误标准' },
+        review: { ...annotation, expected: '错误标准' },
       })
+      await expect(ev.releaseStandard(ctx, updated, 1)).rejects.toThrow()
+      await ev.decideStandard(editor, updated, 1, true, '核验版本隔离')
+      const revised = await ev.releaseStandard(ctx, updated, 2)
       expect(revised.version).toBe(2)
       expect((await run('revised', revised)).status).toBe('未通过')
       expect((await ev.readReport(ctx, 'approved')).current.dataset.rows[0].expected).toBe('0.112')
@@ -1181,12 +1332,92 @@ it.runIf(process.env.AIS_P6_DIR)(
         'anchor=294&',
       )
       expect(rows.find((x) => x.paper?.id === 'A01')?.paper?.review?.revision).toBe('P12.1')
+      const { diagnosisTask } = await import('../../src/domain/diagnosisLab')
+      const { diagnose } = await import('../../src/domain/diagnosis')
+      const { readRetrieval: read45 } = await import('../../src/application/readRetrieval')
+      const live45 = async (id: string) =>
+        read45(ctx, latest(run.rows.find((x) => x.id === id)!)!.id, 1)
+      expect(await live45('A01')).toMatchObject({
+        assessment: { diagnosis: { findings: [{ kind: '标注争议', first: 13 }] } },
+      })
+      const b45 = await live45('B01')
+      if (b45.state !== '完成') throw Error('B01 缺少快照')
+      expect(diagnosisTask(b45.detail).map((x) => diagnose(x.snapshot).status)).toEqual([
+        '需复核',
+        '需复核',
+        '需复核',
+        '需复核',
+        '记录不足',
+        '需复核',
+        '需复核',
+        '正常',
+      ])
       const { previousBad } = await import('../../src/domain/paperBench')
       const subset = run.rows.filter((r) => previousBad.includes(r.id))
       expect(subset.map((r) => r.id).sort()).toEqual([...previousBad].sort())
       expect(subset.every((r) => r.status === '通过')).toBe(true)
       const controls = d.rows.filter((r) => r.trial?.difference === 'none')
       expect(controls.length).toBeGreaterThan(0)
+      if (process.env.AIS_P48_CAPTURE === '1') {
+        const { mkdir, writeFile } = await import('node:fs/promises')
+        const size = (x: unknown) => Buffer.byteLength(JSON.stringify(x))
+        const stats = (values: number[]) => {
+          const sorted = values.slice().sort((a, b) => a - b)
+          const rank = (p: number) => sorted[Math.ceil(p * sorted.length) - 1]
+          return {
+            n: sorted.length,
+            total: sorted.reduce((a, b) => a + b, 0),
+            p50: rank(0.5),
+            p95: rank(0.95),
+            max: rank(1),
+          }
+        }
+        const detail: number[] = [],
+          readMs: number[] = [],
+          batchMs: number[] = []
+        for (const row of run.rows) {
+          const start = performance.now()
+          const snapshot = await live45(row.id)
+          readMs.push(performance.now() - start)
+          if (snapshot.state !== '完成') throw Error('缺少快照 ' + row.id)
+          detail.push(size(snapshot.detail))
+        }
+        for (let i = 0; i < 5; i++) {
+          const start = performance.now()
+          const batch = await Promise.all(['B01', 'A01', 'A03', 'B04'].map(live45))
+          batchMs.push(performance.now() - start)
+          expect(batch.every((x) => x.state === '完成')).toBe(true)
+        }
+        const metrics = {
+          mode: 'local-offline',
+          bytes: {
+            trace: stats(rows.map((o) => size(o.trace))),
+            output: stats(rows.map(size)),
+            row: stats(run.rows.map(size)),
+            run: size(run),
+            detail: stats(detail),
+          },
+          elapsedMs: stats(rows.map((o) => o.trace.elapsed)),
+          readMs: stats(readMs),
+          batch4Ms: stats(batchMs),
+          attempts: run.rows.reduce((n, r) => n + r.attempts.length, 0),
+          failed: run.rows.filter((r) => r.status === '失败').length,
+          passed: run.rows.filter((r) => r.status === '通过').length,
+          requests: rows.filter((o) => o.trace.request).length,
+        }
+        const reading = ['B01', 'A01', 'A03'].map((id) => {
+          const o = rows[run.rows.findIndex((r) => r.id === id)]
+          const body = o.paper?.answer?.delivery?.paragraphs.map(({ heading, text }) => ({
+            heading,
+            text,
+          }))
+          if (!body?.length) throw Error('缺少正文 ' + id)
+          return { question: d.rows.find((r) => r.id === id)!.question, body }
+        })
+        await mkdir('artifacts/p48', { recursive: true })
+        for (const [key, value] of Object.entries({ metrics, reading }))
+          await writeFile('artifacts/p48/' + key + '.json', JSON.stringify(value, null, 2) + '\n')
+      }
       if (process.env.AIS_P32_CAPTURE === '1') {
         const { mkdir, writeFile } = await import('node:fs/promises')
         const report = {
@@ -1223,4 +1454,341 @@ it.runIf(process.env.AIS_P6_DIR)(
     }
   },
   60000,
+)
+
+it.runIf(process.env.AIS_P6_DIR)(
+  'P36 六份原件和全部切片逐个核对，逐稿权限与撤回范围互不扩散',
+  async () => {
+    const { m, table, state, advance, start } = workspace()
+    await start()
+    const library = state().library!,
+      lib = m.knowledge.libraries.find((l) => l.id === library)!
+    const { chunkTarget, resolvePosition } = await import('../../src/domain/paperPosition')
+    const { published } = await import('../../src/domain/documents')
+    const { readable } = await import('../../src/application/documents')
+    const { citationAccess } = await import('../../src/domain/citations')
+    let count = 0
+    for (const p of papers) {
+      const file = await input(p, lib.config)
+      await installPaper(m, table, 'a', {
+        op: 'store',
+        id: p.id,
+        library,
+        config: JSON.stringify(lib.config),
+        attempt: 0,
+        file,
+      })
+      await advance()
+      const item = lib.items.find((i) => i.name === p.name)!,
+        v = published(item)!
+      const pages = file.text.split('\n\n')
+      const parts: import('../../src/domain/documents').Part[] = await table('chunks').getAll([
+        m.epoch,
+        'kb',
+        library,
+        item.id,
+        1,
+      ])
+      expect(parts.length).toBe(v.count)
+      for (const [i, part] of parts.entries()) {
+        const href = chunkTarget(library, item.id, v, part, i)
+        expect(href, p.name + ' #' + i).toBeTruthy()
+        const query = Object.fromEntries(new URL(href!, 'http://localhost').searchParams)
+        const a = resolvePosition(query, item.id, v, 1, file.paper, parts)
+        expect(pages[a.page - 1].slice(a.start, a.end)).toBe(part.text)
+        expect(query.fingerprint).toBe(p.fingerprint)
+        expect(query.extraction).toBe(file.paper!.extractionId)
+        count++
+      }
+    }
+    expect(count).toBe(440)
+    const read = (role: Role = 'a') => paperShelf(m, table, role, library)
+    const s = await read()
+    const answer = planPaper(s, lib.name, {
+      library,
+      question: '四药联合能显著降低28天死亡率吗？',
+      remote: false,
+    })
+    const official = lib.items.find((i) => i.name === 'PMC8686571.pdf')!
+    const version = published(official)!
+    const record = await table('versions').get([m.epoch, 'kb', library, official.id, 1])
+    const actual = answer.facts.slice(0, 2).map(({ source, id }) => {
+      expect(source.item).toBe(official.id)
+      const query = Object.fromEntries(new URL(source.path, 'http://localhost').searchParams)
+      const hit = resolvePosition(query, official.id, version, 1, record.paper, [])
+      expect(() =>
+        resolvePosition(
+          { ...query, anchor: String(hit.start + 1) },
+          official.id,
+          version,
+          1,
+          record.paper,
+          [],
+        ),
+      ).toThrow(/原文行/)
+      expect(() =>
+        resolvePosition({ ...query, page: '0' }, official.id, version, 1, record.paper, []),
+      ).toThrow(/来源页/)
+      expect(() =>
+        resolvePosition(
+          { ...query, extraction: 'stale' },
+          official.id,
+          version,
+          1,
+          record.paper,
+          [],
+        ),
+      ).toThrow(/批次/)
+      expect(() => resolvePosition(query, official.id, version, 2, record.paper, [])).toThrow(
+        /修订/,
+      )
+      return [id, hit.page, hit.start]
+    })
+    expect(actual).toEqual([
+      ['E1', 3, 333],
+      ['E2', 8, 974],
+    ])
+    const byName = (i: number) => lib.items.find((v) => v.name === papers[i].name)!
+    expect(byName(3).versions![0].paperIndex!.edition).toContain('已撤回')
+    expect(byName(1).versions![0].paperIndex!.edition).toBe('预印本 v3')
+    expect(byName(2).versions![0].paperIndex!.edition).toContain('撤回声明')
+    const cmd = (who: Role, intent: DocumentIntent) =>
+      applyDocument(m, table, who, { library, revision: lib.revision, intent })
+    const link = {
+      op: 'paperLink' as const,
+      item: official.id,
+      other: byName(5).id,
+      decision: 'separate' as const,
+      basis: '已核对两个原件',
+    }
+    await expect(cmd('a', { ...link, basis: ' ' })).rejects.toThrow(/依据/)
+    await cmd('a', link)
+    expect((await read()).history[0].basis).toBe(link.basis)
+    expect(official.versions).toHaveLength(1)
+    lib.grants.editor = 4
+    for (const i of lib.items) if (i !== official) i.grants.editor = 0
+    const scoped = await read('editor')
+    expect(scoped.editions.map((e) => e.id)).toEqual([official.id])
+    expect(scoped.history).toEqual([])
+    expect(scoped.findings).toEqual([])
+    expect(JSON.stringify(scoped)).not.toContain(papers[5].name)
+    expect(() => readable(m, 'editor', library, byName(5).id, 1, false)).toThrow()
+    await expect(cmd('editor', { ...link, decision: 'link' })).rejects.toThrow(/权限/)
+    const change = (op: 'delete' | 'restore') =>
+      applyKnowledge(
+        m.knowledge,
+        'a',
+        { op: 'change', id: library, revision: lib.revision, intent: { op, item: official.id } },
+        '2026-12-31T12:00',
+      )
+    change('delete')
+    expect(() => readable(m, 'a', library, official.id, 1, false)).toThrow()
+    expect(citationAccess(m, 'a', answer.facts[0].source)).toBeUndefined()
+    change('restore')
+    expect(published(official)).toBeUndefined()
+    expect((await read()).editions).toHaveLength(5)
+    expect(
+      citationAccess(m, 'a', { ...answer.facts[0].source, paperArchive: true }),
+    ).toBeUndefined()
+    vi.stubGlobal('IDBKeyRange', { bound: (lower: unknown[]) => lower })
+    try {
+      await cmd('a', { op: 'reprocess', item: official.id })
+    } finally {
+      vi.unstubAllGlobals()
+    }
+    expect(published(official)).toBeUndefined()
+    await advance()
+    expect(published(official)?.n).toBe(2)
+    expect((await read()).editions).toHaveLength(6)
+  },
+  45000,
+)
+
+it.runIf(process.env.AIS_P6_DIR)('P38 六稿同表、三条关联、处置前后原答与历史缺失字段', async () => {
+  const { m, table, start, advance, state } = workspace()
+  const { issueRows, filterIssues, visibleReviewMail } =
+    await import('../../src/application/issueQueue')
+  const { finding } = await import('../../src/domain/governance')
+  await start()
+  const library = state().library!,
+    lib = m.knowledge.libraries.find((l) => l.id === library)!
+  for (const p of papers) {
+    await installPaper(m, table, 'a', {
+      op: 'store',
+      library,
+      id: p.id,
+      config: JSON.stringify(lib.config),
+      attempt: 0,
+      file: await input(p, lib.config),
+    })
+    await advance()
+  }
+  const cmd = (intent: DocumentIntent, who: Role = 'a') =>
+    applyDocument(m, table, who, { library, revision: lib.revision, intent })
+  const key = (p: string) => state().files.find((f) => f.id === p)!.item!
+  for (const [a, b] of [
+    ['A.pre.v1', 'A.journal'],
+    ['B.pre.v1', 'B.journal'],
+    ['B.pre.v3', 'B.journal'],
+  ]) {
+    await cmd({
+      op: 'paperLink',
+      decision: 'link',
+      item: key(a),
+      other: key(b),
+      basis: '核对原件、稿别、研究题名与来源',
+    })
+  }
+  const read = () => paperShelf(m, table, 'a', library)
+  const list = async () =>
+    (await paperGovernance(m, table, 'a')).filter((p) => p.library === library)
+  const s = await read()
+  expect(s.history).toHaveLength(3)
+  const f = s.findings.find(
+    (r) => r.category === '显著性变化' && r.papers.some((e) => e.id === key('B.journal')),
+  )!
+  const { issueId, stamp } = f,
+    item = f.papers[0].id
+  const ask = async () =>
+    planPaper(await read(), lib.name, {
+      library,
+      question: '穿心莲提取物能显著降低肺炎发生率吗？',
+      remote: false,
+    })
+  const before = await ask(),
+    frozen = JSON.stringify(before)
+  const versions = JSON.stringify(lib.items.map((i) => i.versions))
+  const act = (action: Verdict, role: Role = 'a', assignee?: Role) =>
+    cmd(
+      {
+        op: 'paperReview',
+        item,
+        issueId,
+        stamp,
+        action,
+        assignee,
+        note: '核对第 12 页与第 3 页同一终点',
+      },
+      role,
+    )
+  const row = async () => (await list()).find((r) => r.issueId === issueId)!
+  expect(await row()).toMatchObject({ workflow: '待确认', conclusion: '尚未裁定' })
+  await act('确认问题')
+  expect(await row()).toMatchObject({ workflow: '待分派', pending: true })
+  await act('分派', 'a', 'editor')
+  expect(m.personal?.editor?.mail[0].review).toEqual({ library, issueId })
+  await act('提交复核', 'editor')
+  expect(m.personal?.a?.mail[0].review).toEqual({ library, issueId })
+  await act('退回')
+  expect(await row()).toMatchObject({ workflow: '处理中', pending: true })
+  await act('提交复核', 'editor')
+  await act('确认差异')
+  expect(await row()).toMatchObject({ workflow: '已关闭', conclusion: '已确认', pending: false })
+  expect(JSON.stringify(lib.items.map((i) => i.versions))).toBe(versions)
+  expect(JSON.stringify(before)).toBe(frozen)
+  expect(before.basis?.governanceNotice).toContain('待确认')
+  expect((await ask()).basis?.governanceNotice).toContain('已确认')
+  expect((await read()).history).toHaveLength(3)
+  const current = await list()
+  expect(current).toHaveLength(7)
+  expect(current.filter((r) => r.workflow === '待确认')).toHaveLength(4)
+  expect(current.filter((r) => r.conclusion === '已确认')).toHaveLength(1)
+  expect(current.filter((r) => r.conclusion === '无变化')).toHaveLength(2)
+  const tasks = paperTasks(m, 'a', current)
+  expect(tasks.filter((t) => inScope(t, 'a', 'pending'))).toHaveLength(4)
+  expect(tasks.filter((t) => inScope(t, 'a', 'processed') && t.id === issueId)).toHaveLength(1)
+  const native = finding('plain', item, '重复检测', '2026-12-31')
+  const rows = issueRows([native], current, () => '原始文档')
+  const all = {
+    state: '',
+    type: '',
+    detection: '',
+    term: '',
+    priority: '',
+    category: '',
+    conclusion: '',
+  }
+  expect(filterIssues(rows, all).map((r) => r.id)).toContain('plain')
+  expect(filterIssues(rows, all)).toHaveLength(6)
+  expect(filterIssues(rows, { ...all, type: '论文复核', state: 'pending' })).toHaveLength(4)
+  expect(filterIssues(rows, { ...all, conclusion: 'all' })).toHaveLength(7)
+  expect(filterIssues(rows, { ...all, conclusion: '无变化' })).toHaveLength(2)
+  expect(
+    filterIssues(rows, { ...all, conclusion: '已确认', term: 'aimr' }).map((r) => r.id),
+  ).toEqual([issueId])
+  // Read an isolated legacy copy without a recorded workflow. Never backfill a closure.
+  const legacy = structuredClone(m)
+  delete legacy.paperReviews![0].workflow
+  expect(
+    (await paperGovernance(legacy, table, 'a')).find((r) => r.issueId === issueId),
+  ).toMatchObject({ workflow: '未记录', conclusion: '已确认', pending: false })
+  const doc = lib.items.find((i) => i.id === item)!
+  const inbox = async () =>
+    visibleReviewMail(m.personal!.editor!.mail, await paperGovernance(m, table, 'editor')).filter(
+      (r) => r.review?.issueId === issueId,
+    )
+  expect(await inbox()).toHaveLength(3)
+  doc.grants.editor = 0
+  expect(await inbox()).toHaveLength(0)
+  expect((await paperGovernance(m, table, 'editor')).some((r) => r.issueId === issueId)).toBe(false)
+  delete doc.grants.editor
+  expect(await inbox()).toHaveLength(3)
+  expect(
+    (await paperGovernance(m, table, 'editor')).filter((r) => r.issueId === issueId),
+  ).toHaveLength(1)
+})
+
+it.runIf(process.env.AIS_P6_DIR)(
+  'P49 自建库逐件上传六稿，未关联的第三版不应阻断明确指定正式版的评测',
+  async () => {
+    const { bench, trialInput } = await import('../../src/domain/paperBench')
+    const { m, table, advance } = workspace()
+    const library = 'p49-manual'
+    applyKnowledge(
+      m.knowledge,
+      'a',
+      { op: 'create', id: library, draft: { ...draft(), research: true, name: '独立六稿' } },
+      '2026-12-31',
+    )
+    const lib = m.knowledge.libraries.find((x) => x.id === library)!
+    const act = (intent: DocumentIntent) =>
+      applyDocument(m, table, 'a', { library, revision: lib.revision, intent })
+    const ids = new Map<number, string>()
+    for (const i of [0, 3, 2, 1, 4, 5]) {
+      await act({ op: 'upload', parent: '0', files: [await input(papers[i], lib.config)] })
+      await advance()
+      ids.set(i, lib.items.find((f) => f.name === papers[i].name)!.id)
+    }
+    for (const i of [3, 2])
+      await act({
+        op: 'paperLink',
+        basis: '同一研究，核对稿件及撤回依据',
+        item: ids.get(0)!,
+        other: ids.get(i)!,
+        decision: 'link',
+      })
+    const s = await paperShelf(m, table, 'a', library)
+    const trial = bench.find((c) => c.id === 'B01')!
+    const current = planPaper(s, lib.name, { library, remote: false, question: trial.question })
+    expect(current.facts.map((f) => f.source.page)).toEqual([3, 12, 1])
+    const { q, shelf } = trialInput(s, lib.name, library, trial, false)
+    expect(q.work).toBe(current.scope?.work)
+    const evaluated = planPaper(shelf, lib.name, q)
+    expect(evaluated.facts.map((f) => f.source.path)).toEqual(
+      current.facts.map((f) => f.source.path),
+    )
+    expect(evaluated.facts.some((f) => f.source.item === ids.get(1))).toBe(false)
+    const ambiguous = { ...trial, question: '穿心莲不同版本报告了什么？' }
+    expect(trialInput(s, lib.name, library, ambiguous, false).q.work).toBe('unresolved')
+    for (const question of ['不要正式版，穿心莲的结论是什么？', '比较穿心莲初稿与正式版']) {
+      expect(trialInput(s, lib.name, library, { ...trial, question }, false).q.work).toBe(
+        'unresolved',
+      )
+    }
+    const duplicate = structuredClone(s.editions.find((e) => e.id === ids.get(0))!)
+    duplicate.id = 'second-journal'
+    const second = { ...s, editions: [...s.editions, duplicate], history: [] }
+    expect(trialInput(second, lib.name, library, trial, false).q.work).toBe('unresolved')
+  },
+  30000,
 )

@@ -72,7 +72,16 @@ const lines = computed(() => {
       class="row"
     >
       <RouterLink
-        :to="url + '&page=' + a.page + '&anchor=' + a.start + '&extraction=' + edition.extractionId"
+        :to="
+          url +
+          '&page=' +
+          a.page +
+          '&anchor=' +
+          a.start +
+          '&extraction=' +
+          edition.extractionId +
+          (edition.fingerprint ? '&fingerprint=' + edition.fingerprint : '')
+        "
         ><LocateFixed :size="14" />{{ position(a) }}</RouterLink
       >
       <p>{{ a.excerpt }} {{ continuation }}</p>

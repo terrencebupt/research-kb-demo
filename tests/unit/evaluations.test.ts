@@ -1,3 +1,4 @@
+import { readRetrieval } from '../../src/application/readRetrieval'
 import { applyAgent } from '../../src/application/agents'
 import { failAnswer, pendingAnswers } from '../../src/application/agentAnswers'
 import { issueBoard, actIssue, registerIssue } from '../../src/application/issues'
@@ -219,6 +220,15 @@ it('503 严格失败，单题重试保留记录，回放锁定重试前结果', 
   )
   expect(next.rows).toHaveLength(20)
   expect(next.rows[0].attempts).toHaveLength(2)
+  const [original, retry] = next.rows[0].attempts
+  expect(await readRetrieval(ctx, original.id, 1)).toMatchObject({
+    state: '完成',
+    detail: { attempt: 1 },
+  })
+  expect(await readRetrieval(ctx, retry.id, 1)).toMatchObject({
+    state: '完成',
+    detail: { attempt: 2, retryOf: original.id },
+  })
   expect(latest(next.rows[0])?.output).toBeDefined()
   const { readUsage } = await import('../../src/application/service')
   const confirmed = vi.mocked(fetch).mock.calls.length - 1
@@ -848,4 +858,654 @@ it('P31 T07 只换 E1，登记去重、关联变更、原配置单题复测和�
   )
   expect(usage.rows).toEqual([])
   expect(fetch).not.toHaveBeenCalled()
+})
+
+it('P42 通用库只检索，回放判分使用原尝试，版本和规则各自冻结', async () => {
+  const s = await setup()
+  const target = (await workspace(ctx)).targets.find((x) => !x.app && x.library === 'A')!
+  const params: Settings = { ...s, target, mode: '知识调试', rules: ['检索'], retrievalOnly: true }
+  await expect(startTask(ctx, { ...params, rules: ['回答'] }, 'bad')).rejects.toThrow('仅核对')
+  const run = await finish(await startTask(ctx, params, 'lookup'))
+  expect(run.frozen).toMatchObject({
+    object: '通用库检索',
+    operation: '重新执行',
+    standard: s.dataset,
+    actor: 'a',
+  })
+  expect(run.rows.map((r) => r.status)).toEqual(['通过', '通过', '通过'])
+  for (const row of run.rows) {
+    const a = latest(row)!
+    expect(a.checks).toEqual({ 检索: true })
+    expect(a.output).toMatchObject({ text: '', sources: [] })
+    expect(a.output?.retrieved.length).toBeGreaterThan(0)
+  }
+  const copy = await finish(
+    await startTask(ctx, { ...params, mode: '回放评分', source: 'lookup' }, 'repeat'),
+  )
+  expect(copy.frozen?.operation).toBe('重新判分')
+  expect(copy.sourceAttempts).toEqual(run.rows.map((r) => latest(r)?.id))
+  expect(await getTask(ctx, run.id)).toEqual(run)
+  expect(fetch).not.toHaveBeenCalled()
+})
+it('P42 目标配置变更拒绝沿用旧表单，历史报告保留执行时配置', async () => {
+  const s = await setup()
+  const run = await finish(await startTask(ctx, s, 'snapshot'))
+  const config = agents(m).find((x) => x.id === s.target.app)!.versions[s.target.version - 1].config
+  const before = config.recall
+  config.recall++
+  await expect(startTask(ctx, s, 'stale')).rejects.toThrow('变化')
+  const report = await readReport(ctx, run.id)
+  expect(report.current.task.target.config?.recall).toBe(before)
+  expect(report.current.task.frozen?.object).toBe('已发布智能体')
+  expect(report.current.task.target.config).not.toHaveProperty('prompt')
+})
+it('P42 只读样例不写任务、题集或模型用量，回归与模拟独立展示', async () => {
+  const before = await workspace(ctx)
+  const { examples } = await import('../../src/domain/evaluationExamples')
+  for (const code of ['archive11', 'base', 'final']) {
+    expect(examples[code]).toHaveLength(70)
+    expect(examples[code].filter((x) => x.status === '通过')).toHaveLength(69)
+  }
+  expect(examples.archive11.find((x) => x.status === '未通过')?.id).toBe('A01')
+  expect(examples.design).toHaveLength(8)
+  expect(examples.design[0].answer).toEqual(examples.design[1].answer)
+  expect(examples.design[0].notes).not.toEqual(examples.design[1].notes)
+  expect(await workspace(ctx)).toEqual(before)
+  expect(fetch).not.toHaveBeenCalled()
+})
+
+it('P43 真实科研任务按需读取，回放不产生第二条检索，撤权与旧日志均不补写', async () => {
+  const s = { ...(await setup('20')), caseIds: ['B01'] }
+  const source = await finish(await startTask(ctx, s, 'p43'))
+  const out = latest(source.rows[0])!.output!
+  const t = out.trace
+  const snapshot = await readRetrieval(ctx, t.id, t.retrievalVersion)
+  expect(snapshot.state).toBe('完成')
+  if (!('detail' in snapshot)) throw Error(snapshot.state)
+  const { nodes, evidence } = snapshot.detail
+  expect(nodes).toHaveLength(8)
+  const formal = nodes[7].output.find((x) => evidence[x.id].edition === '正式版')!
+  expect(nodes.slice(3).every((n) => n.output.some((x) => x.id === formal.id))).toBe(true)
+  expect(nodes[3].output.length).toBeGreaterThan(nodes[7].output.length)
+  const crp = nodes[6].excluded.find(
+    (x) => evidence[x.id].edition === '正式版' && evidence[x.id].endpoint?.includes('CRP'),
+  )!
+  expect(crp.reason).toContain('研究终点')
+  expect(evidence[crp.id].page).toBe(evidence[formal.id].page)
+  expect(evidence[crp.id].anchorStart).not.toBe(evidence[formal.id].anchorStart)
+  expect(nodes[0].fields.题集).toBe(source.dataset)
+  expect(JSON.stringify(t)).not.toContain('研究排名')
+  const replay = await finish(
+    await startTask(ctx, { ...s, mode: '回放评分', source: source.id }, 'p43-replay'),
+  )
+  const next = latest(replay.rows[0])!.output!
+  expect(next.trace).toEqual(t)
+  const checks = await readRetrieval(ctx, next.checksTrace!.id, 1)
+  expect(checks).toMatchObject({ state: '完成', detail: { original: t.id } })
+  expect('detail' in checks && checks.detail.nodes.every((n) => n.state === '跳过')).toBe(true)
+  expect(await readRetrieval(ctx, t.id)).toEqual({ state: '未采集' })
+  expect(await readRetrieval(ctx, 'interrupted', 1)).toEqual({ state: '采集不完整' })
+  expect(fetch).not.toHaveBeenCalled()
+  m.knowledge.accessRevision++
+  expect(await readRetrieval(ctx, t.id, 1)).toEqual({ state: '无权查看' })
+  expect(await readRetrieval(ctx, next.checksTrace!.id, 1)).toEqual({ state: '无权查看' })
+})
+it('P43 真实空检索与未执行分开，普通库调试只查检索时不生成上下文', async () => {
+  const s = await setup()
+  const target = (await workspace(ctx)).targets.find((x) => !x.app && x.library === 'A')!
+  const d = await publishSet(ctx, {
+    name: '零命中',
+    library: 'A',
+    rows: [{ id: 'blank', question: '无匹配条目的独立测试', expected: '无', evidence: 'X@1' }],
+  })
+  const task = await finish(
+    await startTask(
+      ctx,
+      {
+        ...s,
+        target,
+        mode: '知识调试',
+        dataset: datasetKey(d),
+        retrievalOnly: true,
+        rules: ['检索'],
+      },
+      'p43-empty',
+    ),
+  )
+  const trace = latest(task.rows[0])!.output!.trace
+  const v = await readRetrieval(ctx, trace.id, trace.retrievalVersion)
+  if (!('detail' in v)) throw Error(v.state)
+  expect(v.detail.nodes[3]).toMatchObject({ state: '完成', output: [] })
+  expect(v.detail.nodes[7]).toMatchObject({ state: '跳过' })
+})
+
+it.each(['QuotaExceededError', 'AbortError'])(
+  'P43 附加快照写入 %s 时原任务独立完成，旧记录不补写',
+  async (name) => {
+    const s = await setup()
+    const detail = vi
+      .spyOn(db, 'appendDetail')
+      .mockRejectedValueOnce(new DOMException('中断', name))
+    const task = await finish(await startTask(ctx, { ...s, caseIds: ['TR-01'] }, 'no-save'))
+    const a = latest(task.rows[0])!
+    expect(task.rows[0].status).toBe('通过')
+    expect(await readRetrieval(ctx, a.id, a.output!.trace.retrievalVersion)).toEqual({
+      state: '采集不完整',
+    })
+    expect(await getTask(ctx, 'no-save')).toEqual(task)
+    expect(detail).toHaveBeenCalledTimes(1)
+    expect(fetch).not.toHaveBeenCalled()
+  },
+)
+it('P43 同一库跨会话撤权后不能调阅未被引用的候选，旧题集和回答仍按各自规则读取', async () => {
+  const s = await setup()
+  const task = await finish(await startTask(ctx, s, 'guard'))
+  const a = latest(task.rows[0])!
+  const otherTab = { ...ctx }
+  const previous = await readRetrieval(ctx, a.id, 1)
+  expect(previous.state).toBe('完成')
+  m.directory!.changes.a = (m.directory!.changes.a ?? 0) + 1
+  expect(await readRetrieval(otherTab, a.id, 1)).toEqual({ state: '无权查看' })
+})
+
+async function delivery(id: string) {
+  const r = await readRetrieval(ctx, id, 1)
+  if (!('detail' in r) || !r.detail.generation) throw Error('生成快照不可用 ' + r.state)
+  return r.detail.generation
+}
+it('P44 A01 冻结原判、补标和 E4 第 21 页可分别核对，B01 链路与原答回放独立', async () => {
+  const s = await setup('20')
+  const task = await finish(await startTask(ctx, { ...s, caseIds: ['A01', 'B01'] }, 'p44'))
+  const [a, b] = task.rows.map((r) => latest(r)!)
+  const first = await delivery(a.id)
+  expect(a.output?.trace.nodes.find((n) => n.name === '评分')?.state).toBe('完成')
+  expect(first.nodes[13]).toMatchObject({ state: '完成', fields: { 样本原判: '未通过' } })
+  expect(first.grade?.supplement).toMatchObject({ revision: 'P12.1', claim: 'E4' })
+  expect(first.bindings?.find((x) => x.claim === 'E4')).toMatchObject({
+    expected: '冻结标注未收录',
+    actual: expect.stringContaining('第 21 页'),
+  })
+  expect(first.grade?.assertions.find((x) => x.name === '观点 E4')).toMatchObject({
+    verdict: '未通过',
+    denominator: 1,
+  })
+  expect(first.raw).toContain('0.62')
+  expect(first.final).toBe(a.output?.text)
+  expect(first.nodes[9]?.fields.请求编号).toBeUndefined()
+  expect(first.nodes[10]?.fields.实际用量).toBeUndefined()
+  const original = await delivery(b.id)
+  expect(original.grade?.metrics.map((x) => [x.hit, x.total, x.unknown])).toEqual(
+    Array(5).fill([3, 3, 0]),
+  )
+  const replay = await finish(
+    await startTask(ctx, { ...s, mode: '回放评分', caseIds: ['B01'], source: 'p44' }, 'repeat44'),
+  )
+  const res = latest(replay.rows[0])!
+  expect(res.output?.checksTrace?.parent).toBe(b.id)
+  const copy = await delivery(res.id)
+  expect(copy.nodes[9]?.state).toBe('跳过')
+  expect(copy.grade?.metrics).toEqual(original.grade?.metrics)
+  expect(await delivery(b.id)).toEqual(original)
+  expect(fetch).not.toHaveBeenCalled()
+})
+it('P44 调用只审核证据，模型原选、系统恢复和实际用量独立记录，不落任意响应', async () => {
+  const s = await setup('20')
+  vi.mocked(fetch).mockResolvedValueOnce(
+    Response.json({
+      model: 'fixture',
+      order: ['E2'],
+      focus: 'method',
+      finish: 'stop',
+      tokens: 23,
+      private: 'private-marker',
+    }),
+  )
+  const task = await finish(
+    await startTask(ctx, { ...s, caseIds: ['B01'], remote: true }, 'audit44', true),
+  )
+  const a = latest(task.rows[0])!
+  const g = await delivery(a.id)
+  expect(g.nodes[9]?.fields.请求编号).toBe(a.output?.trace.request?.id)
+  expect(g.nodes[10]?.fields).toMatchObject({ 实际用量: 23, 模型原选: ['E2'], 结束原因: 'stop' })
+  expect(g.nodes[11]?.fields.系统补齐).toEqual(['E1', 'E3'])
+  expect(g.final).toBe(a.output?.text)
+  expect(JSON.stringify(g)).not.toContain('private-marker')
+  expect(fetch).toHaveBeenCalledTimes(1)
+})
+it('P44 评分异常保留交付，重试只新增判分执行，旧尝试及请求用量不变', async () => {
+  const s = await setup('20')
+  const ev = await import('../../src/domain/evaluations')
+  vi.spyOn(ev, 'scoreCase').mockImplementationOnce(() => {
+    throw Error('private-evaluator-message')
+  })
+  vi.mocked(fetch).mockResolvedValueOnce(
+    Response.json({ model: 'fixture', order: ['E1', 'E2', 'E3'] }),
+  )
+  const t = await finish(
+    await startTask(ctx, { ...s, caseIds: ['B01'], remote: true }, 'retry44', true),
+  )
+  expect(t.state).toBe('待评审')
+  const a = latest(t.rows[0])!
+  expect(a.scoreError).toBe('SCORING_ERROR')
+  expect(a.output!.text).toContain('0.112')
+  expect((await delivery(a.id)).nodes[13]?.state).toBe('失败')
+  await expect(
+    updateTask(ctx, t.id, t.revision, { op: '评审', id: 'B01', note: '跳过', pass: true }),
+  ).rejects.toThrow()
+  const result = await finish(
+    await updateTask(ctx, t.id, t.revision, { op: '重试评分', id: 'B01' }),
+  )
+  const [old, n] = result.rows[0].attempts
+  expect(old).toEqual(a)
+  expect(result.rows[0].status).toBe('通过')
+  expect(n.output?.text).toBe(a.output!.text)
+  expect(n.output?.trace.id).toBe(a.id)
+  expect(n.output?.checksTrace?.parent).toBe(a.id)
+  expect((await delivery(n.id)).nodes[13]?.state).toBe('完成')
+  expect(fetch).toHaveBeenCalledTimes(1)
+  await expect(updateTask(ctx, t.id, t.revision, { op: '重试评分', id: 'B01' })).rejects.toThrow()
+})
+it('P44 人工评审异步追加，不擦除待评审时的原始断言', async () => {
+  const s = await setup()
+  const t = await finish(
+    await startTask(ctx, { ...s, rules: ['回答', '人工评审'], caseIds: ['TR-01'] }, 'manual44'),
+  )
+  const a = latest(t.rows[0])!
+  const initial = await delivery(a.id)
+  expect(initial.grade?.result).toBe('待评审')
+  await updateTask(ctx, t.id, t.revision, { op: '评审', id: 'TR-01', pass: true, note: '复核通过' })
+  const after = await delivery(a.id)
+  expect(after.grade).toEqual(initial.grade)
+  expect(after.reviews).toMatchObject([{ by: 'a', pass: true, note: '复核通过' }])
+})
+it('P44 模拟只移除落点，原始召回、观点支持保持原状，链接命中归零', async () => {
+  const s = { ...(await setup('20')), caseIds: ['B01'] }
+  const t = await finish(await startTask(ctx, s, 'base44'))
+  const copy = await finish(
+    await startTask(ctx, { ...s, mode: '模拟注入', inject: 'B01', source: t.id }, 'fault44'),
+  )
+  const g = await delivery(latest(copy.rows[0])!.id)
+  expect(g.grade?.metrics.map((x) => x.hit)).toEqual([3, 3, 3, 3, 0])
+  expect(g.bindings?.every((x) => x.error === '缺引')).toBe(true)
+  const ex = await createCitationExercise(ctx, t.id, latest(t.rows[0])!.id)
+  const e = await delivery(latest(ex.rows[0])!.id)
+  expect(e.bindings?.[0].error).toBe('跨稿件错引')
+  expect(e.grade?.metrics.map((x) => x.hit)).toEqual([3, 3, 3, 3, 2])
+  expect(e.grade?.metrics.map((x) => x.total)).toEqual([3, 3, 3, 3, 3])
+  expect(await getTask(ctx, t.id)).toEqual(t)
+})
+
+import { diagnose } from '../../src/domain/diagnosis'
+import { diagnosisTask, replay } from '../../src/domain/diagnosisLab'
+async function logged(id: string) {
+  const r = await readRetrieval(ctx, id, 1)
+  if (r.state !== '完成') throw Error('无完整证据')
+  return r.detail
+}
+async function diagnosisBase() {
+  const s = await setup('20')
+  const task = await finish(await startTask(ctx, { ...s, caseIds: ['B01'] }, 'isolation45'))
+  return logged(latest(task.rows[0])!.id)
+}
+it('P45 仅根据可见记录诊断，八个回放与扰动副本，预期结果只用于断言', async () => {
+  const base = await diagnosisBase(),
+    stored = structuredClone(base)
+  const samples = diagnosisTask(base)
+  expect(samples[0].snapshot.generation?.final).toBe(samples[1].snapshot.generation?.final)
+  for (const mutate of [false, true]) {
+    const results = samples.map(({ snapshot }) => {
+      const s = structuredClone(snapshot)
+      if (mutate) {
+        s.run = crypto.randomUUID()
+        s.nodes[0].fields.原问 = '穿心莲在正式发表稿中的肺炎发生率差异有统计学意义吗？'
+        s.nodes[2].fields.实际查询 = '穿心莲 肺炎发生率 正式版 显著性'
+        const n = s.nodes[3]
+        if (n.state === '完成') {
+          const irrelevant = { ...n.output[0], id: 'unrelated' }
+          s.evidence.unrelated = {
+            ...s.evidence[n.output[0].id],
+            metric: 'CRP',
+            anchorStart: 999999,
+          }
+          n.output.reverse().unshift(irrelevant)
+          n.fields.行数 = n.output.length
+          s.nodes[4].input = n.output.map((x) => x.id)
+        }
+      }
+      return diagnose(s)
+    })
+    expect(results.map((r) => r.findings.map((f) => f.first ?? f.range))).toEqual([
+      [4],
+      [7],
+      [10],
+      [12],
+      [[4, 8]],
+      [6],
+      [8],
+      [],
+    ])
+    expect(results[2].findings[0].missed).toBe(11)
+    expect(results[4].status).toBe('记录不足')
+    expect(results[7].status).toBe('正常')
+  }
+  expect(base).toEqual(stored)
+  expect(await logged(base.run)).toEqual(base)
+  expect(fetch).not.toHaveBeenCalled()
+})
+it('P45 原评测中的标注争议与正常任务分开，缺日志、语义变更、多变量不定责', async () => {
+  const s = await setup('20')
+  const task = await finish(await startTask(ctx, { ...s, caseIds: ['A01', 'B01'] }, 'actual45'))
+  const [a, b] = await Promise.all(task.rows.map((r) => logged(latest(r)!.id)))
+  expect(diagnose(a).findings.map((f) => [f.kind, f.first])).toEqual([['标注争议', 13]])
+  expect(diagnose(b).status).toBe('正常')
+  const incomplete = structuredClone(b)
+  delete incomplete.generation!.nodes[9]!.fields.证据顺序
+  expect(diagnose(incomplete).status).toBe('记录不足')
+  expect(diagnose({ ...b, truncated: '超限' }).status).toBe('记录不足')
+  expect(diagnose(b, ['版本', '指令']).status).toBe('记录不足')
+  const copy = replay(b, { omit: true })
+  copy.nodes[1].fields.主题 = 'crp'
+  expect(diagnose(copy).findings[0].first).toBeUndefined()
+  copy.nodes[0].fields.可见稿件 = []
+  expect(diagnose(copy).findings[0].owner).toBeUndefined()
+})
+
+import { reviewDiagnosis } from '../../src/application/readRetrieval'
+it('P45 复核在授权后追加，拒绝并发覆盖、空依据及撤权，原判只读', async () => {
+  const base = await diagnosisBase()
+  const first = {
+    branch: 0,
+    version: 0,
+    decision: '接受建议',
+    note: '复核已见原文',
+    advice: '检查引用',
+    sample: 'diag-v11/T04',
+  }
+  await expect(reviewDiagnosis(ctx, base.run, { ...first, note: ' ' })).rejects.toThrow()
+  const h = await reviewDiagnosis(ctx, base.run, first)
+  expect(h[0]).toMatchObject({ by: ctx.role, note: first.note })
+  await expect(reviewDiagnosis(ctx, base.run, first)).rejects.toThrow('刷新')
+  const next = await reviewDiagnosis(ctx, base.run, {
+    ...first,
+    decision: '记录不足',
+    note: '需核验 token=private',
+    advice: '重查落点',
+    version: 1,
+  })
+  expect(next[0]).toEqual(h[0])
+  expect(next[1].note).not.toContain('private')
+  const r = await readRetrieval(ctx, base.run, 1)
+  expect(r).toMatchObject({ assessment: { history: next }, detail: base })
+  m.knowledge.accessRevision++
+  expect(await readRetrieval(ctx, base.run, 1)).toEqual({ state: '无权查看' })
+  await expect(reviewDiagnosis(ctx, base.run, { ...first, version: 2 })).rejects.toThrow()
+})
+it('P45 并行异常、漏拦截及已纠正分别保留，跨稿演练沿用原始检索快照', async () => {
+  const base = await diagnosisBase()
+  const current = structuredClone(base),
+    g = current.generation!,
+    original = structuredClone(g.nodes[10]!.fields.原始观点 as string[])
+  const t = g.grade!.dependencies!
+  const a = g.bindings![0],
+    b = g.bindings![1]
+  g.nodes[10]!.fields.原始观点 = original.map((x) =>
+    x.replace('未达到统计显著性', '达到统计显著性'),
+  )
+  expect(diagnose(current)).toMatchObject({
+    status: '正常',
+    findings: [{ kind: '已纠正', first: 10 }],
+  })
+  a.statement = a.statement.replace('未达到统计显著性', '达到统计显著性')
+  a.support = false
+  b.link = false
+  b.actual = '另一稿'
+  for (const x of g.grade!.assertions) {
+    if (
+      (x.expected === t.find((v) => v.key === a.key)!.name && x.name === '观点支持') ||
+      (x.expected === t.find((v) => v.key === b.key)!.name && x.name === '链接命中')
+    )
+      x.verdict = '未通过'
+  }
+  expect(diagnose(current).findings.map((x) => [x.first, x.missed])).toEqual([
+    [10, 11],
+    [12, undefined],
+  ])
+  g.nodes[10]!.fields.原始观点 = original
+  expect(diagnose(current).findings.map((x) => x.first)).toEqual([11, 12])
+  const ex = await createCitationExercise(ctx, 'isolation45', base.run)
+  const read = await readRetrieval(ctx, latest(ex.rows[0])!.id, 1)
+  expect(read).toMatchObject({ assessment: { diagnosis: { findings: [{ first: 12 }] } } })
+})
+
+import {
+  defaultStep,
+  diagnosisLabel,
+  flowState,
+  flowRows,
+  flowSteps,
+  evidenceCode,
+  nodesFor,
+} from '../../src/domain/traceProjection'
+
+it('P46 报告根据证据定位首个异常，缺记录不推断，独立判断隐藏标签，回放不借用计时', async () => {
+  const task = await finish(
+    await startTask(ctx, { ...(await setup('20')), caseIds: ['A01', 'B01'] }, 'report46'),
+  )
+  const [a, b] = await Promise.all(task.rows.map((r) => logged(latest(r)!.id)))
+  const trace = latest(task.rows[1])!.output!.trace
+  const samples = diagnosisTask(b).map((x) => x.snapshot)
+  expect(samples.map((s) => defaultStep(diagnose(s)))).toEqual([4, 7, 10, 12, 4, 6, 8, 13])
+  for (const snapshot of [a, b, ...samples]) {
+    const review = nodesFor(trace, { snapshot, blind: true, replay: true })
+    expect(JSON.stringify(review)).not.toMatch(/\b[AB]01\b|题号|任务 ID|诊断依据|P12\.1/)
+    expect(review[0].input).toBe(snapshot.nodes[0].fields.原问)
+  }
+  expect(diagnosisLabel(diagnose(a))).toBe('待复核')
+  expect(defaultStep(diagnose(a))).toBe(13)
+  expect(diagnosisLabel(diagnose(b))).toBe('无异常')
+  const s = samples[1],
+    id = s.generation!.grade!.dependencies![0].ids[0]
+  expect(evidenceCode(s, id)).toBe('J')
+  expect(flowSteps.map((n) => flowState(s, n, id).split(' ')[0])).toEqual([
+    '命中',
+    '保留',
+    '保留',
+    '排除',
+    '—',
+  ])
+  expect(flowRows(s, 7).find((r) => r.id === id)).toMatchObject({
+    rejected: true,
+    row: { reason: expect.stringContaining('白名单') },
+  })
+  expect(samples[3].generation?.bindings?.[0]).toMatchObject({
+    declared: expect.stringContaining('第 3 页'),
+    actual: expect.stringContaining('第 12 页'),
+  })
+  for (const snapshot of samples) {
+    const view = { snapshot, diagnosis: diagnose(snapshot), replay: true, blind: false }
+    const visible = nodesFor(trace, view)
+    expect(visible).toHaveLength(13)
+    expect(visible.every((x) => x.ms === undefined && x.started === undefined)).toBe(true)
+    if (snapshot === samples[4]) expect(visible[3].state).toBe('缺记录')
+    if (snapshot === s) expect(visible[6].flag).toBe('偏差')
+    expect(nodesFor(trace, { ...view, blind: true }).every((x) => !x.flag && !x.why)).toBe(true)
+  }
+  expect(await logged(b.run)).toEqual(b)
+  expect(fetch).not.toHaveBeenCalled()
+})
+
+it('P46 普通库尊重实际依赖和跳过步骤，旧执行仅按原记录展示', async () => {
+  const task = await finish(await startTask(ctx, await setup(), 'ordinary46'))
+  const trace = latest(task.rows[0])!.output!.trace
+  const snapshot = await logged(trace.id)
+  const view = { blind: false, replay: false }
+  const steps = nodesFor(trace, { ...view, snapshot })
+  expect(steps[5].state).toBe('跳过')
+  expect(steps[6].parents).toEqual([5])
+  expect(steps[3].ms).toBe(snapshot.nodes[3].ms)
+  expect(nodesFor(trace, view).map((n) => n.title)).toEqual(trace.nodes.map((n) => n.name))
+  expect(fetch).not.toHaveBeenCalled()
+})
+
+import type { ReviewInput as TrialInput } from '../../src/domain/issueReview'
+async function drill47() {
+  const s = await setup('20')
+  const run = await finish(await startTask(ctx, { ...s, caseIds: ['B01'] }, 'lab47'))
+  const source = (n: number): Origin => ({
+    kind: '评测',
+    run: run.id,
+    row: 'diag-v11/T0' + n,
+    ref: latest(run.rows[0])!.id,
+  })
+  return { source, run }
+}
+function test47(
+  id: string,
+  changes: TrialInput['changes'],
+  standard: TrialInput['standard'] = 'S1',
+  action: TrialInput['action'] = '修改后复测',
+) {
+  return doIssue(id, {
+    op: '对照执行',
+    input: { action, changes, standard },
+    note: '检查证据和引用',
+  })
+}
+const check47 = { op: '相关回归', note: '核对同模板和同规则' } as const
+it('P47 T02 变更标准、重建对照、失败、联合变更、回归验收、重开及回执冲突', async () => {
+  const { source, run } = await drill47()
+  const old = await logged(source(2).ref)
+  const id = await registerIssue(ctx, source(2))
+  expect(await registerIssue(ctx, source(2))).toBe(id)
+  await expect(registerIssue(ctx, source(8))).rejects.toThrow()
+  expect((await detail(id)).issue.drill?.original.deviation).toMatch(/N07/)
+  for (const kind of ['原答复核', '重新判分', '重新执行'] as const) {
+    await test47(id, [], 'S1', kind)
+    await expect(doIssue(id, close)).rejects.toThrow('修改后复测')
+  }
+  const diff = await test47(id, ['allow'], 'S2')
+  expect(diff.drill?.runs.at(-1)?.status).toBe('不可直接比较')
+  await expect(doIssue(id, close)).rejects.toThrow('不可直接比较')
+  await test47(id, [], 'S2', '重建对照')
+  await expect(doIssue(id, close)).rejects.toThrow()
+  const bad = await test47(id, ['budget'], 'S2')
+  expect(bad.drill?.runs.at(-1)?.status).toBe('仍失败')
+  await expect(doIssue(id, close)).rejects.toThrow('尚未通过')
+  const ok = await test47(id, ['allow', 'budget'], 'S2')
+  expect(ok.drill?.runs.at(-1)?.status).toBe('复测通过')
+  await expect(doIssue(id, close)).rejects.toThrow('回归')
+  const checked = await doIssue(id, check47)
+  expect(checked.drill!.runs.at(-1)!.regression).toEqual({ total: 8, risks: [] })
+  const both = await Promise.allSettled([
+    actIssue(ctx, id, checked.revision, close),
+    actIssue(ctx, id, checked.revision, close),
+  ])
+  expect(both.filter((x) => x.status === 'fulfilled')).toHaveLength(1)
+  const closed = await detail(id)
+  expect(closed.audited).toBe(true)
+  expect(closed.issue.outcome).toBe('演练已验收')
+  const again = await doIssue(id, { op: '重开', note: '重现异常' })
+  expect(again.drill?.accepted).toBeUndefined()
+  await expect(doIssue(id, close)).rejects.toThrow('另起执行')
+  expect(new Set(again.drill!.runs.map((x) => x.id)).size).toBe(7)
+  expect(await logged(source(2).ref)).toEqual(old)
+  expect(await getTask(ctx, run.id)).toEqual(run)
+  expect((await readReport(ctx, run.id)).current.tracking?.[0].state).toBe('未登记')
+  await db.transact('readwrite', async (m, t) => {
+    await t('meta').put({ token: 'wrong' }, [m.epoch, 'issue-acceptance-v1', id])
+  })
+  expect((await detail(id)).audited).toBe(false)
+  await expect(doIssue(id, close)).rejects.toThrow('回执')
+  expect(fetch).not.toHaveBeenCalled()
+})
+it('P47 T05 补采保留原缺口，T04 先隔离风险，不允许绕行旧命令', async () => {
+  const { source } = await drill47()
+  const gap = await registerIssue(ctx, source(5))
+  const bad = await registerIssue(ctx, source(4))
+  expect(gap).not.toBe(bad)
+  await expect(doIssue(bad, { op: '验证' })).rejects.toThrow('隔离演练')
+  await expect(test47(bad, ['link'])).rejects.toThrow('隔离高风险')
+  await doIssue(bad, { op: '隔离风险', note: '限制为授权正式版' })
+  await test47(bad, ['link'])
+  await doIssue(bad, check47)
+  await doIssue(bad, close)
+  const before = (await detail(gap)).issue.drill!.original
+  const fixed = await test47(gap, ['hide'])
+  expect(fixed.drill!.runs[0]).toMatchObject({
+    complete: true,
+    score: '未通过',
+    status: '补采完成',
+  })
+  await doIssue(gap, check47)
+  const done = await doIssue(gap, close)
+  expect(done.outcome).toBe('仅补采已验收')
+  expect(done.drill!.original).toEqual(before)
+  expect(before.complete).toBe(false)
+  m.knowledge.accessRevision++
+  await expect(detail(gap)).rejects.toThrow('权限')
+})
+
+import { checkPaperHold, syncPaperHold, type Ask } from '../../src/application/paperQuestions'
+import { regression } from '../../src/domain/issues'
+it('P47 演练不影响问答，正式隔离仅限制相关应用与研究；标记处置不能绕过高风险回归', async () => {
+  const { run, source } = await drill47()
+  const id = await registerIssue(ctx, source(4))
+  const issue = await doIssue(id, { op: '隔离风险', note: '核查错引风险' })
+  const answer = latest(run.rows[0])!.output!.paper!.answer!
+  const q: Ask = {
+    library: run.target.library,
+    remote: false,
+    question: '公开示例',
+    agent: { id: run.target.app, version: run.target.version, thread: 'p47', channel: '站内' },
+  }
+  const ask = async (x: Ask) => checkPaperHold(m, x, answer)
+  await expect(ask(q)).resolves.toBeUndefined()
+  const formal = {
+    ...issue,
+    drill: undefined,
+    affectedWork: answer.scope?.work,
+    baseline: { run: run.id, by: ctx.role, passed: ['B01'] },
+  }
+  syncPaperHold(m, formal)
+  await expect(ask(q)).rejects.toThrow('暂不提供结论')
+  await expect(ask({ ...q, agent: { ...q.agent!, id: 'other' } })).resolves.toBeUndefined()
+  syncPaperHold(m, { ...formal, outcome: '策略修订已验证' })
+  await expect(ask(q)).resolves.toBeUndefined()
+  const copy = structuredClone(run)
+  latest(copy.rows[0])!.output!.paper!.wrongVersion = true
+  formal.decisions[latest(copy.rows[0])!.id] = '已知悉'
+  expect(regression(formal, run, copy, run).reason).toContain('新增高风险')
+  copy.policy = 'S2'
+  expect(regression(formal, run, copy, run).reason).toContain('不可直接比较')
+})
+
+it('P48 报告下载不带自由检索词，题面及逐项标签脱敏且原答不变', async () => {
+  const run = await finish(await startTask(ctx, await setup(), 'mask48'))
+  const { current } = await readReport(ctx, run.id)
+  const sample = current.dataset.rows[0]
+  sample.question =
+    'P48标记：联系人 demo.user@example.invalid，手机号 13900000000，{"api_key":"TEST_VALUE_48"}'
+  const before = structuredClone(current)
+  const file = exportReport(current, undefined, { search: 'P48标记' })
+  expect(file.rows).toHaveLength(1)
+  expect(file.objects).toHaveLength(1)
+  expect(file.scope.search).toBeUndefined()
+  expect(JSON.stringify(file)).not.toMatch(/demo\.user|13900000000|TEST_VALUE_48/)
+  expect(current).toEqual(before)
+})
+
+it('P48 报告查看、复制与导出仅审计获准动作，停用后旧标签无法重放', async () => {
+  const run = await finish(await startTask(ctx, await setup(), 'access48'))
+  const audit = () =>
+    db.transact('readonly', async (_, t) => t('meta').get([m.epoch, 'report-access-v1', ctx.role]))
+  const ops = ['查看', '复制', '导出'] as const
+  for (const op of ops) await readReport(ctx, run.id, '', op)
+  const records = await audit()
+  expect(records).toEqual(
+    ops.map((purpose) => ({ purpose, id: run.id, at: expect.any(Number), other: undefined })),
+  )
+  m.sessions.a.active = false
+  for (const op of ops) await expect(readReport(ctx, run.id, '', op)).rejects.toThrow()
+  await expect(getTask(ctx, run.id)).rejects.toThrow()
+  expect(await audit()).toEqual(records)
 })

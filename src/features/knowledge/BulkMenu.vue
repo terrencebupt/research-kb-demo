@@ -64,6 +64,7 @@ function check(i: ItemView) {
   if (n === 5) return ''
   if (n === 2 ? i.kind !== 'qa' : i.kind !== 'file') return '类型不适用'
   const v = published(i)
+  if (n === 3 && i.republishRequired && i.versions?.at(-1)?.publishedAt) return ''
   if (!v) return '无发布版本'
   if (n === 3 && i.versions?.length && !i.versions.at(-1)?.publishedAt) return '当前任务未发布'
   return n === 1 && !v.count ? '无解析结果' : ''

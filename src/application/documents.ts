@@ -1,5 +1,7 @@
+import { personal } from '../domain/personal'
 import { extractResults, rowStatus } from '../domain/paperClaims'
 import { paperSignals } from '../domain/paperLinks'
+import { locateParts } from '../domain/paperPosition'
 import { indexPaper, originalFor } from '../domain/paperManifest'
 import { reviewFinding, type ConflictIntent } from './paperConflicts'
 import { paperShelf, decidePaperLink, type LinkIntent } from './paperLinks'
@@ -280,7 +282,24 @@ export async function applyDocument(m: Meta, t: WriteTable, who: Role, command: 
   }
   if (x.op === 'paperReview') {
     const shelf = await paperShelf(m, t, who, l.id)
-    reviewFinding(m, l, who, x, shelf.findings, at)
+    const review = reviewFinding(m, l, who, x, shelf.findings, at)
+    const target =
+      x.action === '提交复核'
+        ? (shelf.findings
+            .find((f) => f.stamp === review.stamp)
+            ?.log.find((e) => e.action === '分派')?.actor ?? l.owner)
+        : review.assignee
+    if (target && target !== who && review.issueId) {
+      personal(m, target).mail.unshift({
+        id: crypto.randomUUID(),
+        sent: Date.now(),
+        category: '业务通知',
+        sender: '知识健康',
+        name: '论文复核 · ' + review.action,
+        detail: '处理状态已更新。请打开原问题核对最新结论和处理记录。',
+        review: { library: l.id, issueId: review.issueId },
+      })
+    }
   } else if (x.op === 'paperLink') {
     await decidePaperLink(m, t, who, l.id, x, editor, at)
   } else if (x.op === 'purge') {
@@ -336,6 +355,8 @@ export async function applyDocument(m: Meta, t: WriteTable, who: Role, command: 
         throw Error(err || '请核对有效期、容量与解析结果')
       const format = u.file.name.split('.').at(-1)!.toLowerCase()
       if (!['txt', 'docx', 'xlsx', 'pdf'].includes(format)) throw Error('不支持此格式')
+      if (item?.versions?.some((v) => v.paperIndex) && !u.paper)
+        throw Error('请使用同稿论文 PDF 更新文件')
       if (u.paper) {
         if (!l.research || format !== 'pdf' || !u.paper.fingerprint)
           throw Error('请核对科研模板和源文件')
@@ -455,6 +476,7 @@ export async function applyDocument(m: Meta, t: WriteTable, who: Role, command: 
       } else if (x.action === 'restore' && !rowStatus(p, a)) throw Error('没有可撤销的复核')
       ;(p.rowChecks ??= []).unshift(check)
       p.extractionId = crypto.randomUUID()
+      v.extractionKey = p.extractionId
       await t('versions').put(data, id)
       l.events.unshift('复核原文行 · 第 ' + a.page + ' 页 · ' + editor + ' · ' + at)
     } else if (x.op === 'restorePaper') {
@@ -502,6 +524,7 @@ export async function applyDocument(m: Meta, t: WriteTable, who: Role, command: 
             : record.extractionId,
       }
       v.paperIndex = indexPaper(data.paper, data.text)
+      v.extractionKey = data.paper.extractionId
       await t('versions').put(data, id)
       l.events.unshift('核对论文信息 · ' + at)
     } else if (x.op === 'properties') {
@@ -526,6 +549,11 @@ export async function applyDocument(m: Meta, t: WriteTable, who: Role, command: 
       const { text, parts } = await contentFor(m, t, l, item, source, false)
       const prior: Content | undefined = await t('versions').get(key(m, l, item, v.n))
       if (!text.trim()) throw Error('缺少可处理的原文')
+      if (
+        item.republishRequired &&
+        (!prior?.paper || !v.source || !(await t('files').get(key(m, l, item, v.source)))?.size)
+      )
+        throw Error('原件缺失，不能重新发布')
       item.versions ??= [v]
       item.published ??= v.n
       const next: Version = {
@@ -644,6 +672,13 @@ export async function processDue(m: Meta, t: WriteTable, now: number) {
       if (v.stage === '已解析') {
         const content: Content = await t('versions').get(id)
         if (content.pending) {
+          if (content.paper) {
+            const source =
+              !v.source || v.source === v.n
+                ? content.text
+                : (await t('versions').get(key(m, l, i, v.source)))?.text
+            content.pending = locateParts(content.pending, i.id, v, content.paper, source ?? '')
+          }
           v.count = content.pending.length
           await Promise.all(
             content.pending.map((p, index) => t('chunks').add(p, [...id, index + 1])),
@@ -661,6 +696,7 @@ export async function processDue(m: Meta, t: WriteTable, now: number) {
           Object.values(job.slots).some((slot) => slot.item === i.id)
         )
           job.additions = (job.additions ?? 0) + 1
+        delete i.republishRequired
         i.published = v.n
         i.body = v.summary
         i.start = v.start
@@ -696,7 +732,19 @@ export async function contentFor(
     withFile && v.source && v.n !== v.source && ['docx', 'xlsx'].includes(v.format)
       ? (await t('versions').get(key(m, l, i, v.source)))?.text
       : undefined
-  return { text, parts, blob, snapshot, paper: l.research ? content?.paper : undefined }
+  const positioned =
+    l.research && content?.paper && withFile
+      ? locateParts(
+          parts,
+          i.id,
+          v,
+          content.paper,
+          !v.source || v.n === v.source
+            ? text
+            : ((await t('versions').get(key(m, l, i, v.source)))?.text ?? ''),
+        )
+      : parts
+  return { text, parts: positioned, blob, snapshot, paper: l.research ? content?.paper : undefined }
 }
 export function readable(
   m: Meta,

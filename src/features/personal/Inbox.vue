@@ -103,6 +103,13 @@ function dismiss() {
     )
 }
 const linked = computed(() => {
+  const ref = current.value?.review
+  if (ref) {
+    const row = s.data?.paperIssues.find(
+      (r) => r.library === ref.library && r.issueId === ref.issueId,
+    )
+    return row ? { title: '查看复核问题 · ' + row.title, path: row.path } : undefined
+  }
   const source = s.data?.docs.find((d) => d.id === 'D02')
   if (active.value === 'N1' && source)
     return { title: source.title, path: '/knowledge/finance/D02/preview' }

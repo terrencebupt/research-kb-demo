@@ -140,7 +140,9 @@ export async function paperModel(req, res, transport = fetch) {
             ? choice.order
             : undefined,
       })
+    const finish = body.choices?.[0]?.finish_reason
     reply(200, {
+      ...(['stop', 'length', 'content_filter', 'tool_calls'].includes(finish) ? { finish } : {}),
       order: choice.order,
       focus: ['method', 'significance', 'history', 'source', 'counts', 'facts'].includes(
         choice.focus,

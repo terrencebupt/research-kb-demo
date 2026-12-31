@@ -7,6 +7,7 @@ import { ChevronLeft, ChevronRight, Quote, FileText } from 'lucide-vue-next'
 import { useSession } from '../application/session'
 
 import { pageLines } from '../domain/paperExtraction'
+import { chunkBox } from '../domain/paperPosition'
 import { focusBox } from '../domain/paperEvidence'
 import type { Rect } from '../domain/paper'
 import { LocateFixed, ZoomIn, ZoomOut } from 'lucide-vue-next'
@@ -44,6 +45,7 @@ watch(
 )
 const zoom = ref(1)
 const box = ref<Rect>()
+const focusLine = ref<number>()
 async function centerEvidence() {
   if (!props.evidence || !props.focus) return
   if (page.value !== props.focus.page) {
@@ -85,6 +87,7 @@ watch(
     state.value = '加载中'
     text.value = ''
     box.value = undefined
+    focusLine.value = undefined
     render?.cancel()
     const key = version.value + '-' + retry.value
     if (!available.value || key !== loadedKey) {
@@ -112,8 +115,7 @@ watch(
       const doc = await task.promise
       if (seq !== generation) return
       pages.value = doc.numPages
-      if (props.evidence && props.focus && props.focus.page > pages.value)
-        throw Error('Invalid page')
+      if (props.focus && props.focus.page > pages.value) throw Error('Invalid page')
       if (page.value > limit.value) {
         page.value = limit.value
         return
@@ -140,9 +142,10 @@ watch(
       ctx.drawImage(buffer, 0, 0)
       const target = props.focus
       if (target && target.page === page.value) {
-        box.value = props.evidence
-          ? focusBox(target, pageLines(page.value, content.items, normal).lines)
-          : target.box
+        const lines = pageLines(page.value, content.items, normal).lines
+        box.value = target.chunk ? chunkBox(target, lines) : focusBox(target, lines)
+        if (box.value && !target.chunk)
+          focusLine.value = lines.findIndex((line) => line.start === target.start) + 1
         const [x1, y1, x2, y2] = box.value ?? [0, 0, 0, 0]
         if (box.value) {
           ctx.fillStyle = 'rgba(255,200,35,0.36)'
@@ -233,15 +236,19 @@ onUnmounted(() => {
         <p>{{ state }}</p>
         <button v-if="state !== '加载中'" @click="retry++">重试</button>
       </div>
-      <div v-if="evidence && state === '就绪'" class="position" role="status">
+      <div v-if="(evidence || focus) && state === '就绪'" class="position" role="status">
         {{
           box
-            ? '已高亮引文所在行'
+            ? focus?.chunk
+              ? '已高亮切片起始行'
+              : '已高亮引文所在行'
             : page === focus?.page
-              ? '缺少可靠坐标，仅定位至引用页'
+              ? '原文行无法核对，仅显示所引页，未高亮'
               : '正在浏览其他页'
         }}
-        · 第 {{ page }} 页
+        · 第 {{ page }} 页<template v-if="evidence && focusLine && box">
+          · 页内第 {{ focusLine }} 行</template
+        >
       </div>
       <div :class="evidence ? 'page-scroll' : 'plain-page'">
         <canvas

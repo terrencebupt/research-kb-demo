@@ -20,6 +20,17 @@ import {
   type LibraryView,
   type ItemView,
 } from '../../domain/knowledge'
+import { shallowRef } from 'vue'
+import { canOpenReceipts, receiptPath } from '../../domain/processing'
+import { readPaperIntake } from '../../application/service'
+import {
+  matchesPaper,
+  paperEdition,
+  paperState,
+  publicChecklist,
+  type IntakeIndex,
+} from '../../domain/paperIntake'
+import { editionKinds } from '../../domain/paper'
 import InstallProgress from './InstallProgress.vue'
 import { available, effective } from '../../domain/knowledge'
 import { published } from '../../domain/documents'
@@ -79,13 +90,66 @@ const writable = computed(
 )
 const metadata = (i: ItemView) =>
   props.library.research ? i.versions?.at(-1)?.paperIndex : undefined
+const inventory = shallowRef<IntakeIndex>()
+const inventoryError = ref('')
+const canCheck = computed(() => !trash && props.library.research && props.library.level >= 4)
+let inventoryTicket = 0
+async function loadInventory() {
+  const ticket = ++inventoryTicket
+  inventory.value = undefined
+  inventoryError.value = ''
+  if (!canCheck.value || !s.data) return
+  try {
+    const data = await readPaperIntake(s.data.context, props.library.id)
+    if (ticket === inventoryTicket) inventory.value = data
+  } catch {
+    if (ticket === inventoryTicket) inventoryError.value = '原件与回执暂时无法核验'
+  }
+}
+watch(
+  () =>
+    [
+      canCheck.value,
+      s.role,
+      s.data?.context.session,
+      s.data?.knowledge.accessRevision,
+      props.library.revision,
+      canCheck.value &&
+        props.library.items
+          .map((i) => [i.id, i.access, i.versions?.at(-1)?.n, i.process].join('/'))
+          .join(','),
+    ].join('|'),
+  loadInventory,
+  { immediate: true, flush: 'sync' },
+)
+const checklist = computed(() => publicChecklist(props.library, inventory.value))
+const gaps = computed(() =>
+  checklist.value.filter((p) => p.status === '缺件' || p.status === '原件缺失'),
+)
+const topics = computed(() => [
+  ...new Set(
+    props.library.items
+      .filter((i) => available(props.library, i))
+      .map((i) => metadata(i)?.topic)
+      .filter((t): t is string => !!t),
+  ),
+])
+function receipt(i: ItemView) {
+  const record = inventory.value?.latest[i.id]
+  return record && record.n === i.versions?.at(-1)?.n ? record.receipt : undefined
+}
 const rangeInfo = computed(() => {
   const docs = props.library.items.filter(
     (i) => available(props.library, i) && i.versions?.at(-1)?.format === 'pdf',
   )
   const live = docs.filter((i) => {
     const v = published(i)
-    return v?.publishedAt && effective(v) && !stale(props.library, i)
+    return (
+      !inventory.value?.latest[i.id]?.missing &&
+      v?.publishedAt &&
+      effective(v) &&
+      !stale(props.library, i)
+    )
   })
   return {
     docs: docs.length,
@@ -98,6 +162,10 @@ const cache = tableHistory('folder'),
   saved = cache.saved
 const defaults = () => ({
   term: '',
+  study: '',
+  author: '',
+  doi: '',
+  edition: '',
   editor: '',
   status: '使用中',
   process: '全部',
@@ -108,7 +176,9 @@ const defaults = () => ({
   updated: '',
   updatedEnd: '',
 })
-const committed = ref<ReturnType<typeof defaults>>(saved ? JSON.parse(saved.term) : defaults())
+const committed = ref<ReturnType<typeof defaults>>(
+  saved ? { ...defaults(), ...JSON.parse(saved.term) } : defaults(),
+)
 const draft = ref({ ...committed.value }),
   advanced = ref(false),
   issue = ref(''),
@@ -170,6 +240,7 @@ const rows = computed(() => {
           .toLowerCase()
           .includes(q.term.toLowerCase()),
       ) &&
+      (!props.library.research || trash || matchesPaper(metadata(i), q)) &&
       (!q.editor || [i.author, i.editor].some((n) => n.includes(q.editor))) &&
       (q.process === '全部' || q.process === i.process) &&
       range(i.created, q.created, q.createdEnd) &&
@@ -201,7 +272,7 @@ watch(shown, (items) => {
   selected.value = selected.value.filter((id) => items.some((i) => i.id === id))
 })
 function filterTopic(topic: string) {
-  draft.value.term = topic
+  draft.value.study = topic
   submit()
 }
 function submit() {
@@ -322,31 +393,59 @@ onBeforeUnmount(() =>
     </div>
     <template v-if="library.research && !trash">
       <div class="line paper-heading">
-        <div>
-          <h2>{{ library.name }}</h2>
-          <div class="caption">
-            科研论文 · {{ rangeInfo.docs }} 份 PDF　有效发布 {{ rangeInfo.live }} 份　{{
-              rangeInfo.chunks
-            }}
-            个切片
-          </div>
-        </div>
+        <small class="caption"
+          >科研论文 · {{ topics.length ? topics.length + ' 项已识别研究 · ' : ''
+          }}{{ rangeInfo.docs }} 份 PDF　有效发布 {{ rangeInfo.live }} 份　{{
+            rangeInfo.chunks
+          }}
+          个切片</small
+        >
         <div class="fields">
-          <RouterLink class="action" :to="root + '/papers'">论文版本</RouterLink>
-          <RouterLink class="action" v-if="library.level >= 4" :to="'/flow?library=' + library.id"
+          <RouterLink
+            class="text-action"
+            v-if="canOpenReceipts(library, s.data)"
+            :to="receiptPath(library.id)"
             >加工记录</RouterLink
           >
           <RouterLink
-            class="action"
+            class="text-action"
             v-if="s.data?.governance.some((g) => g.id === library.id)"
             :to="root + '/health/issues?view=papers'"
             >知识健康</RouterLink
           >
-          <RouterLink class="action primary" :to="'/knowledge/assistant?library=' + library.id"
+          <RouterLink
+            class="text-action"
+            v-if="s.data?.rights.includes('agent.查看')"
+            :to="'/knowledge/assistant?library=' + library.id"
             >在智能体中提问</RouterLink
           >
         </div>
       </div>
+      <div v-if="inventoryError" role="alert" class="field-error">
+        {{ inventoryError }} <button class="text-action" @click="loadInventory">重新核验</button>
+      </div>
+      <details
+        v-if="
+          canCheck &&
+          !path.length &&
+          inventory &&
+          (!rangeInfo.docs || checklist.some((r) => r.item))
+        "
+        class="manifest"
+      >
+        <summary>
+          公开样例清单 · {{ gaps.length ? '缺件 ' + gaps.length + ' 份' : '已收齐 6 份' }} · 已发布
+          {{ checklist.filter((r) => r.status === '已发布').length }} / 6 份
+        </summary>
+        <p class="caption">按当前可见范围核对两项公开研究。清单仅供试验，其他论文可正常上传。</p>
+        <div class="fields" v-for="record in checklist" :key="record.id">
+          <span>{{ record.topic }} · {{ record.edition }}</span
+          ><span>{{ record.name }}</span>
+          <span class="push" :class="record.status === '已发布' ? 'caption' : 'field-error'">{{
+            record.status
+          }}</span>
+        </div>
+      </details>
       <InstallProgress v-if="library.id === s.data?.installation?.library" />
     </template>
     <form class="stack" @submit.prevent="submit">
@@ -362,13 +461,12 @@ onBeforeUnmount(() =>
         <button class="action"><Search />查询</button>
         <template v-if="library.research && !trash">
           <button
-            v-for="topic in ['', '穿心莲提取物', '四药联合'].filter(
-              (t) => !t || library.items.some((i) => metadata(i)?.topic === t),
-            )"
+            v-for="topic in topics.length ? ['', ...topics] : []"
             :key="topic"
             type="button"
             class="action"
-            :class="{ primary: committed.term === topic }"
+            :aria-pressed="committed.study === topic"
+            :class="{ primary: committed.study === topic }"
             @click="filterTopic(topic)"
           >
             {{ topic || '全部研究' }}
@@ -440,6 +538,33 @@ onBeforeUnmount(() =>
             >处理状态
             <select v-model="draft.process" class="field" aria-label="处理状态">
               <option v-for="v in processes" :key="v">{{ v }}</option>
+            </select></label
+          >
+        </div>
+        <div class="fields paper-filters" v-if="library.research">
+          <label
+            >研究<input
+              class="field"
+              aria-label="研究"
+              v-model="draft.study"
+              placeholder="研究主题或题名"
+          /></label>
+          <label
+            >作者<input
+              class="field"
+              aria-label="作者"
+              v-model="draft.author"
+              placeholder="输入作者"
+          /></label>
+          <label
+            >DOI<input class="field" aria-label="DOI" v-model="draft.doi" placeholder="输入 DOI"
+          /></label>
+          <label
+            >稿别<select class="field" aria-label="稿别" v-model="draft.edition">
+              <option value="">全部稿别</option>
+              <option v-for="option in [...editionKinds, '已撤回']" :key="option">
+                {{ option }}
+              </option>
             </select></label
           >
         </div>
@@ -536,8 +661,20 @@ onBeforeUnmount(() =>
                 /><span class="cut">{{ i.name }}</span></button
               ><small v-if="i.state === '已归档'"> 已归档</small>
               <div v-if="metadata(i)" class="caption edition" :title="metadata(i)?.title">
-                {{ metadata(i)?.topic }} {{ metadata(i)?.edition || metadata(i)?.kind }} ·
-                {{ metadata(i)?.date || '日期待核验' }} · 修订 {{ i.versions?.at(-1)?.n }}
+                <span class="tag-small">{{
+                  paperEdition(metadata(i)!).replace('（已撤回）', '')
+                }}</span>
+                <span v-if="metadata(i)?.edition?.includes('已撤回')" class="withdrawn"
+                  >已撤回</span
+                >
+                {{ metadata(i)?.topic }}
+                <span class="revision"
+                  >· {{ metadata(i)?.date || '日期待核验' }} · 修订
+                  {{ i.versions?.at(-1)?.n }}</span
+                >
+                <span v-if="i.name !== i.versions?.at(-1)?.filename">
+                  · {{ i.versions?.at(-1)?.filename }}</span
+                >
               </div>
               <div
                 class="fields"
@@ -546,17 +683,51 @@ onBeforeUnmount(() =>
                 <RouterLink class="text-action" :to="root + '/' + i.id + '/chunk'"
                   >{{ i.versions?.at(-1)?.count }} 个切片</RouterLink
                 >
-                <RouterLink class="text-action" :to="root + '/papers?item=' + i.id"
-                  >对照稿件</RouterLink
+                <RouterLink
+                  v-if="!i.republishRequired"
+                  class="text-action"
+                  :to="{
+                    path: root + '/' + i.id + '/preview',
+                    query: { relations: '1', v: i.versions?.at(-1)?.n },
+                  }"
+                  >稿件关系</RouterLink
                 >
               </div>
             </td>
             <td>
-              <TaskControl :item="i" :library="library" /><small
-                class="field-error"
-                v-if="stale(library, i)"
-                >需重新处理</small
+              <TaskControl :item="i" :library="library" />
+              <button
+                v-if="
+                  i.republishRequired &&
+                  i.access >= 4 &&
+                  !i.versions?.at(-1)?.due &&
+                  i.versions?.at(-1)?.publishedAt
+                "
+                class="text-action"
+                :disabled="s.busy"
+                @click="documentAction(library, { op: 'reprocess', item: i.id })"
               >
+                重新处理并送审
+              </button>
+              <details
+                v-if="metadata(i) && canCheck && i.access >= 4 && i.state === '使用中'"
+                class="intake-record"
+              >
+                <summary>{{ paperState(library, i, inventory) }} · 处理回执</summary>
+                <div>批次 {{ i.versions?.at(-1)?.batch || '未记录' }}</div>
+                <div>
+                  修订 {{ i.versions?.at(-1)?.n }} · 已执行
+                  {{ i.versions?.at(-1)?.attempts.length }} 次
+                </div>
+                <div v-if="receipt(i)">
+                  {{ receipt(i)?.at.replace('T', ' ') }} · {{ receipt(i)?.count }} 个切片
+                </div>
+                <div v-else>暂无解析回执</div>
+                <div v-if="!metadata(i)?.pages || i.versions?.at(-1)?.config?.paperPages === false">
+                  无法精确定位原文
+                </div>
+              </details>
+              <small class="field-error" v-if="stale(library, i)">需重新处理</small>
             </td>
             <td v-if="library.type !== '结构化知识库'">
               <span class="tag-small">{{
@@ -665,6 +836,48 @@ onBeforeUnmount(() =>
   </div>
 </template>
 <style scoped>
+.manifest {
+  font: var(--caption);
+  color: var(--secondary);
+}
+.manifest[open] {
+  background: var(--subtle);
+  padding: 12px;
+  border-radius: 8px;
+}
+.manifest .fields {
+  padding: 5px 0;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.paper-filters label {
+  display: grid;
+  gap: 5px;
+  max-width: 100%;
+}
+.intake-record {
+  font: var(--caption);
+  color: var(--muted);
+  white-space: normal;
+  overflow-wrap: anywhere;
+  max-width: 210px;
+}
+.edition .revision,
+.intake-record summary {
+  white-space: nowrap;
+}
+.intake-record summary,
+.manifest summary {
+  cursor: pointer;
+  color: var(--accent);
+}
+.withdrawn {
+  padding: 2px 5px;
+  color: var(--danger);
+  background: #fff1ef;
+  border-radius: 4px;
+}
+
 .paper-heading,
 .paper-heading .fields {
   flex-wrap: wrap;

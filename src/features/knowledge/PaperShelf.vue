@@ -1,7 +1,7 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
-import { useRoute, useRouter } from 'vue-router'
-import { GitBranch, Upload, ExternalLink, RefreshCw, Link2, Unlink } from 'lucide-vue-next'
+import { computed, ref, watch } from 'vue'
+import { papers } from '../../domain/paperManifest'
+import { GitBranch, ExternalLink, RefreshCw, Link2, Unlink } from 'lucide-vue-next'
 import { usePapers } from './usePapers'
 import type { LibraryView } from '../../domain/knowledge'
 import { groupStudies, timeline, type Decision, type Edition } from '../../domain/paperLinks'
@@ -9,10 +9,20 @@ import PaperDifference from './PaperDifference.vue'
 import { documentAction, useLibrary } from './library'
 import PaperEvidence from './PaperEvidence.vue'
 
-const props = defineProps<{ library: LibraryView }>()
-const route = useRoute(),
-  router = useRouter(),
-  { base, s } = useLibrary()
+const props = defineProps<{ library: LibraryView; item: string; n: number; other?: string }>()
+const { base, s } = useLibrary()
+const selected = ref(props.other)
+const basis = ref('')
+const descriptor = (e: Edition) => papers.find((p) => p.fingerprint === e.fingerprint)
+const edition = (e: Edition) => descriptor(e)?.edition || e.fields.kind
+const usage = (e: Edition) =>
+  edition(e).includes('已撤回')
+    ? '仅供溯源，不能作为当前结论'
+    : e.fields.kind === '撤回声明' || descriptor(e)?.id === 'B.notice.v2'
+      ? '撤回声明，仅核验撤回范围'
+      : e.fields.kind === '正式版'
+        ? '已发表，可用于核对当前结论'
+        : '核对历史结果时请注明稿别'
 const { shelf, error, load, busy } = usePapers(props)
 const filter = ref('')
 const findings = computed(
@@ -29,9 +39,7 @@ const canReview = computed(() =>
 )
 const editions = computed(() => [...(shelf.value?.editions ?? [])].sort(timeline))
 const studies = computed(() => groupStudies(editions.value, shelf.value?.history || []))
-const primary = computed(() =>
-  route.query.item ? editions.value.find((e) => e.id === route.query.item) : editions.value[0],
-)
+const primary = computed(() => editions.value.find((e) => e.id === props.item && e.n === props.n))
 const study = computed(() => studies.value.works.find((w) => w.editions.includes(primary.value!)))
 const rank = (label: string) =>
   [
@@ -53,22 +61,32 @@ const peers = computed(() =>
     : [],
 )
 const pair = computed(() =>
-  route.query.other ? peers.value.find((p) => p.e.id === route.query.other) : peers.value[0],
+  selected.value !== undefined
+    ? peers.value.find((p) => p.e.id === selected.value)
+    : peers.value.find((p) => p.linked || p.candidate || p.review),
 )
 const compare = computed(() =>
   pair.value && primary.value ? [primary.value, pair.value.e].sort(timeline) : [],
 )
-const history = computed(
-  () =>
-    shelf.value?.history.filter(
-      (h) => compare.value.length === 2 && compare.value.every((e) => h.ids.includes(e.id)),
-    ) || [],
-)
 const labels = { link: '确认关联', separate: '解除关联', reset: '重新匹配' }
-function select(item?: string, other?: string) {
+const related = computed(
+  () => shelf.value?.findings.filter((f) => f.papers.some((e) => e.id === props.item)) ?? [],
+)
+const linkHistory = computed(
+  () => shelf.value?.history.filter((h) => h.ids.includes(props.item)) ?? [],
+)
+function select(other: string) {
+  selected.value = other
   filter.value = ''
-  void router.replace({ query: { item, other } })
+  basis.value = ''
 }
+watch(
+  () => shelf.value?.revision,
+  () => {
+    basis.value = ''
+    filter.value = ''
+  },
+)
 async function decide(decision: Decision) {
   if (!primary.value || !pair.value || !shelf.value || busy.value) return
   busy.value = true
@@ -77,8 +95,14 @@ async function decide(decision: Decision) {
   try {
     const target = props.library,
       revision = shelf.value.revision
-    await router.replace({ query: { item, other } })
-    if (!(await documentAction(target, { op: 'paperLink', item, other, decision }, revision)))
+    selected.value = other
+    if (
+      !(await documentAction(
+        target,
+        { op: 'paperLink', item, other, decision, basis: basis.value },
+        revision,
+      ))
+    )
       error.value = s.notice
   } finally {
     busy.value = false
@@ -93,112 +117,113 @@ const shared = computed(() => {
 })
 </script>
 <template>
-  <div class="inner stack shelf">
-    <div class="line">
-      <div>
-        <h1>论文版本</h1>
-        <p class="caption">仅展示可访问、已发布且在有效期内的论文。文件更新沿用原文档的修订号。</p>
-      </div>
-      <RouterLink
-        v-if="library.level >= 5"
-        class="action push"
-        :to="{
-          path: base + '/debug',
-          query: { mode: 'papers', work: route.query.item ? study?.id : undefined },
-        }"
-        >科研问答</RouterLink
-      >
-      <RouterLink v-if="canReview" class="action" :to="base + '/health/issues?view=papers'"
-        >冲突治理</RouterLink
-      >
-      <button
-        v-if="library.level >= 4"
-        class="action primary"
-        @click="router.push({ path: base + '/0/folder', state: { upload: true } })"
-      >
-        <Upload />上传论文
-      </button>
-    </div>
+  <div class="kb stack shelf">
     <div v-if="error" role="alert" class="line subtle">
       <span class="danger">{{ error }}</span><button class="action" @click="load">刷新</button>
     </div>
     <p v-if="!shelf && !error" class="caption">正在核对发表稿…</p>
-    <div v-if="shelf && !primary" class="section stack">
-      <h2>{{ route.query.item ? '所选发表稿暂不可用' : '尚无可用的发表稿' }}</h2>
-      <p class="muted">将预印本和正式版分别上传为两个文档。已上传的 PDF 可在「论文解析」中补录。</p>
-      <div class="fields">
-        <button v-if="editions.length" class="action" @click="select()">查看其他论文</button>
-        <RouterLink class="action" :to="base + '/0/folder'">查看文档</RouterLink>
-        <RouterLink class="action" to="/knowledge/research">查看公开案例及原件来源</RouterLink>
-      </div>
-    </div>
+    <p v-if="shelf && !primary" role="status">
+      文件 v{{ n }} 当前未发布、已变更或无权核验。请在文件历史中检查此修订。
+    </p>
     <template v-if="shelf && primary && study">
-      <section class="section scope">
+      <section class="scope">
         <div class="line">
-          <h2>研究时间线</h2>
-          <span class="caption"
-            >{{ studies.works.length }} 项研究分组　{{ editions.length }} 份发表稿</span
+          <h3>{{ descriptor(primary)?.topic || primary.fields.title || '所属研究待核验' }}</h3>
+          <span class="caption">可见 {{ study.editions.length }} 份</span>
+        </div>
+        <ol class="track">
+          <li v-for="e in study.editions" :key="e.id" :class="{ active: e === primary }">
+            <div class="fields">
+              <strong :class="{ danger: edition(e).includes('撤回') }">{{ edition(e) }}</strong>
+              <time>{{ e.date || e.fields.year || '日期待核验' }}</time>
+              <span class="caption">{{
+                e === primary ? '当前文件' : studies.relation(primary, e).label
+              }}</span>
+            </div>
+            <RouterLink
+              v-if="e !== primary"
+              :to="{ path: base + '/' + e.id + '/preview', query: { v: e.n } }"
+              >{{ e.name }} · 文件 v{{ e.n }}</RouterLink
+            >
+            <span v-else>{{ e.name }} · 文件 v{{ e.n }}</span>
+            <small
+              >{{ e.fields.venue || '来源待核验' }}
+              {{ e.fields.doi ? ' · DOI ' + e.fields.doi : '' }}</small
+            >
+            <small>{{ usage(e) }}</small>
+          </li>
+        </ol>
+        <div v-if="canReview && related.length" class="stack">
+          <h3>关联治理记录</h3>
+          <RouterLink
+            class="line"
+            v-for="f in related"
+            :key="f.issueId"
+            :to="{ path: base + '/health/issues', query: { view: 'papers', issue: f.issueId } }"
+          >
+            <span>{{ f.category }} · {{ f.endpoint }}</span
+            ><span class="caption">{{ f.status }} ↗</span></RouterLink
           >
         </div>
-        <div class="two">
-          <label class="label"
-            >当前发表稿<select
-              class="field"
-              :value="primary.id"
-              @change="select(($event.target as HTMLSelectElement).value)"
-            >
-              <optgroup
-                v-for="(w, i) in studies.works"
-                :key="w.id"
-                :label="'研究 ' + (i + 1) + ' · ' + w.editions.length + ' 份发表稿'"
-              >
-                <option v-for="e in w.editions" :key="e.id" :value="e.id">
-                  {{ e.fields.kind }} · {{ e.name }} · {{ e.fields.title }}
-                </option>
-              </optgroup>
-            </select></label
-          >
+        <details>
+          <summary>关联历史 · {{ linkHistory.length }}</summary>
+          <p class="caption" v-if="!linkHistory.length">暂无人工关联操作。自动匹配依据见下方。</p>
+          <p v-for="h in linkHistory" :key="h.event" class="caption">
+            {{ h.at }} · {{ h.editor }} · {{ labels[h.decision] }} ·
+            {{
+              h.ids
+                .map((id, i) => editions.find((e) => e.id === id)?.name + ' v' + h.revisions[i])
+                .join(' / ')
+            }}
+            {{ h.current ? '' : '· 旧记录' }} {{ h.basis }}
+          </p>
+        </details>
+        <p v-if="selected !== undefined && !pair" role="alert">
+          所选对照稿已不可访问，未自动替换。
+        </p>
+        <div v-if="peers.length">
           <label class="label"
             >对照发表稿<select
               class="field"
               :disabled="!peers.length"
               :value="pair?.e.id || ''"
-              @change="select(primary.id, ($event.target as HTMLSelectElement).value)"
+              @change="select(($event.target as HTMLSelectElement).value)"
             >
               <option disabled value="">
                 {{ peers.length ? '请选择其他稿件' : '请再上传一份发表稿' }}
               </option>
               <option v-for="p in peers" :key="p.e.id" :value="p.e.id">
-                {{ p.label }} · {{ p.e.fields.kind }} · {{ p.e.name }} · {{ p.e.fields.title }}
+                {{ p.label }} · {{ edition(p.e) }} · {{ p.e.name }} · {{ p.e.fields.title }}
               </option>
             </select></label
           >
         </div>
-        <ol class="track">
-          <li v-for="e in study.editions" :key="e.id">
-            <time>{{ e.date || e.fields.year || '日期待核验' }}</time>
-            <span class="tag">{{ e.fields.kind }}</span>
-            <strong class="danger" v-if="e.results?.withdrawal">撤回材料 · 仅供追溯</strong>
-            <span>{{ e.fields.venue || '来源待核验' }}</span>
-            <RouterLink class="cut" :to="base + '/' + e.id + '/preview?v=' + e.n"
-              >{{ e.name }} · 文件 v{{ e.n }}</RouterLink
-            >
-            <button v-if="primary !== e" class="plain" @click="select(primary.id, e.id)">
-              对比
-            </button>
-          </li>
-        </ol>
         <template v-if="pair">
           <div class="review">
+            <label v-if="primary.editable && pair.e.editable" class="label"
+              >关联依据
+              <textarea
+                v-model="basis"
+                class="field"
+                maxlength="300"
+                placeholder="请记录核对的出处及判断理由"
+                aria-label="关联依据"
+              />
+            </label>
             <div class="line">
               <strong class="fields"><GitBranch :size="16" />{{ pair.label }}</strong>
               <div v-if="primary.editable && pair.e.editable" class="fields">
-                <button v-if="pair.review" :disabled="busy" class="plain" @click="decide('reset')">
+                <button
+                  v-if="pair.review"
+                  :disabled="busy || !basis.trim()"
+                  class="plain"
+                  @click="decide('reset')"
+                >
                   <RefreshCw :size="14" />重新匹配
                 </button>
                 <button
                   v-if="pair.label !== '已解除'"
-                  :disabled="busy"
+                  :disabled="busy || !basis.trim()"
                   class="action"
                   @click="decide('separate')"
                 >
@@ -206,7 +231,7 @@ const shared = computed(() => {
                 </button>
                 <button
                   v-if="pair.label !== '人工确认'"
-                  :disabled="busy"
+                  :disabled="busy || !basis.trim()"
                   class="action primary"
                   @click="decide('link')"
                 >
@@ -224,17 +249,11 @@ const shared = computed(() => {
                 >核验登记 <ExternalLink :size="12"
               /></a>
             </div>
-            <details v-if="history.length">
-              <summary class="caption">操作记录 · {{ history.length }}</summary>
-              <p class="caption" v-for="(h, i) in history" :key="i">
-                {{ h.at }}　{{ h.editor }}　{{ labels[h.decision] }}　文件
-                {{ h.revisions.map((n) => 'v' + n).join(' / ') }} {{ h.current ? '' : ' · 旧记录' }}
-              </p>
-            </details>
           </div>
         </template>
       </section>
-      <template v-if="pair">
+      <details v-if="pair">
+        <summary>核对两稿原文与结论</summary>
         <section v-if="findings.length" class="section stack">
           <div class="line">
             <h2>结论核验 · {{ findings.length }} 项</h2>
@@ -288,12 +307,56 @@ const shared = computed(() => {
             :shared="shared"
           />
         </div>
-      </template>
-      <p v-else class="subtle">选择同库内另一份发表稿，即可核对版本关系和原文。</p>
+      </details>
+      <p v-else-if="peers.length" class="subtle">
+        选择同库内另一份发表稿，即可核对版本关系和原文。
+      </p>
     </template>
   </div>
 </template>
 <style scoped>
+.kb.shelf {
+  display: flex;
+  flex-direction: column;
+  overflow: visible;
+  height: auto;
+  gap: 16px;
+  overflow-wrap: anywhere;
+  font-size: 14px;
+}
+.scope,
+.scope > * {
+  min-width: 0;
+}
+h3,
+p {
+  margin: 0;
+}
+.track li small {
+  color: var(--muted);
+  font-size: 12px;
+}
+.track li.active {
+  background: var(--aside);
+  border-radius: 8px;
+}
+.track li {
+  padding-block: 10px;
+}
+.shelf summary {
+  font-weight: 500;
+  color: var(--accent);
+  padding: 8px 0;
+}
+.shelf .two {
+  grid-template-columns: minmax(0, 1fr);
+}
+.review textarea {
+  width: 100%;
+  height: 62px;
+  padding: 8px;
+  resize: vertical;
+}
 .scope,
 .review {
   display: grid;
@@ -313,9 +376,8 @@ const shared = computed(() => {
   list-style: none;
 }
 .track li {
-  display: flex;
-  align-items: center;
-  gap: 12px;
+  display: grid;
+  gap: 5px;
   position: relative;
   padding: 6px 0 6px 22px;
   font-size: 13px;

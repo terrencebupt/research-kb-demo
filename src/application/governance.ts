@@ -41,7 +41,7 @@ export function paperSummary(library: string, libraryName: string, f: Finding, p
     )
     .join(' / ')
   const study = f.papers[0].imported || f.papers[0].fields.title
-  const path = '/knowledge/' + library + '/health/issues?view=papers&issue=' + issueId
+  const path = '/knowledge/' + library + '/health/issues?type=论文复核&issue=' + issueId
   const actor = f.log.find((e) => e.action === '分派')?.actor
   const done = [
     ...new Set(f.log.filter((e) => !['分派', '重新打开'].includes(e.action)).map((e) => e.actor)),
@@ -56,6 +56,8 @@ export function paperSummary(library: string, libraryName: string, f: Finding, p
     endpoint,
     pair,
     category,
+    workflow: f.workflow,
+    conclusion: f.conclusion,
     status,
     assignee,
     orphan,

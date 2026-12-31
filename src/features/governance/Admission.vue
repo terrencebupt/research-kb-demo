@@ -142,7 +142,8 @@ async function submit() {
             />
           </td>
           <td>
-            <button class="text-action" @click="inspect(r)">{{ r.v.title }} · v{{ r.n }}</button>
+            <button class="text-action" @click="inspect(r)">{{ r.v.title }} · v{{ r.n }}</button
+            ><small v-if="r.v.paperIndex" class="caption">　{{ r.v.paperIndex.edition }}</small>
           </td>
           <td>{{ r.channel }}</td>
           <td>{{ r.v.editor }}</td>

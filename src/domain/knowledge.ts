@@ -69,6 +69,7 @@ export type Item = {
   views: number
   versions?: Version[]
   published?: number
+  republishRequired?: boolean
   labels?: string[]
   metadata?: string
   marks?: Partial<
@@ -85,6 +86,9 @@ export type Item = {
   >
 }
 export type Config = {
+  paperPages?: boolean
+  paperTables?: boolean
+  paperKind?: boolean
   embedding: string
   strategy: string
   model: string
@@ -95,6 +99,13 @@ export type Config = {
   length?: number
   overlap?: number
   separator?: string
+}
+export function withoutPaperOptions(config: Config) {
+  const next = { ...config }
+  delete next.paperPages
+  delete next.paperTables
+  delete next.paperKind
+  return next
 }
 export type Draft = {
   /** Absent for pre-existing v2 libraries. Never enable implicitly. */
@@ -470,6 +481,13 @@ export function validateDraft(
   if (charCount(d.intro) > 255) errors.intro = '简介最多 255 个字符'
   if (!scopes.includes(d.scope)) errors.scope = '请选择可见范围'
   const c = d.config
+  if (
+    c &&
+    [c.paperPages, c.paperTables, c.paperKind].some(
+      (v) => v !== undefined && (!d.research || typeof v !== 'boolean'),
+    )
+  )
+    errors.research = '论文解析选项仅适用于科研论文模板'
   if (d.type !== types[1]) {
     if (!c || !(options?.embedding ?? models).includes(c.embedding))
       errors.embedding = '请选择可用的 Embedding 模型'

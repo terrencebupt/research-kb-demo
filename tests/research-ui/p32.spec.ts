@@ -123,8 +123,9 @@ test('T09 / T10 从空库到三份原件、治理、单题报告与跨标签撤�
   await p.getByRole('link', { name: '从空库上传', exact: true }).click()
   await p.locator('#kb-name').fill('独立验收')
   await click(p, '提交')
-  await expect(p.locator('main h1')).toHaveText('论文版本')
-  await expect(p.getByText('尚无可用的发表稿', { exact: true })).toBeVisible()
+  await expect(p).toHaveURL(/\/0\/folder$/)
+  await expect(p.getByText(/有效发布 0 份/)).toBeVisible()
+  await expect(p.locator('.manifest summary')).toContainText('缺件 6 份')
   const id = route(p).split('/')[2],
     lib = '/knowledge/' + id
   const empty = await ask(p, id, true)
@@ -147,11 +148,13 @@ test('T09 / T10 从空库到三份原件、治理、单题报告与跨标签撤�
       await expect(one).not.toContainText('0.039')
       continue
     }
-    await visit(p, lib + '/papers')
-    for (const [name, index] of [
-      ['当前发表稿', 0],
-      ['对照发表稿', k],
-    ] as const) {
+    await visit(p, lib + '/0/folder')
+    await p
+      .locator('tbody tr')
+      .filter({ hasText: papers[0].name })
+      .getByRole('link', { name: '稿件关系' })
+      .click()
+    for (const [name, index] of [['对照发表稿', k]] as const) {
       const select = p.getByLabel(name)
       const value = await select
         .locator('option')
@@ -159,6 +162,7 @@ test('T09 / T10 从空库到三份原件、治理、单题报告与跨标签撤�
         .getAttribute('value')
       await select.selectOption(value!)
     }
+    await p.getByLabel('关联依据').fill('已核对研究题名与来源')
     await p.getByRole('button', { name: /^(确认关联|手动关联)$/ }).click()
     await expect(p.locator('.review .line strong').first()).toHaveText('人工确认')
   }

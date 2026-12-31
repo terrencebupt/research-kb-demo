@@ -29,6 +29,7 @@ export function usePapers(props: { library?: LibraryView; appId?: string }) {
         props.library?.research,
         props.library?.revision,
         s.role,
+        s.data?.authRevision,
         s.data?.knowledge.accessRevision,
         s.data?.context.session,
         props.library?.items

@@ -13,6 +13,7 @@ export type Rect = [number, number, number, number]
 export type PaperLine = { text: string; box?: Rect; start: number }
 export type PaperPage = { page: number; lines: PaperLine[] }
 export type Anchor = {
+  chunk?: boolean
   page: number
   start: number
   end: number

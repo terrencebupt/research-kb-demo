@@ -1,6 +1,8 @@
 import { provide, inject, type InjectionKey } from 'vue'
 
+import type { IssueFilters } from '../application/issueQueue'
 type TableState = {
+  issues?: { filters: IssueFilters; pair: boolean }
   term: string
   from: string
   to: string

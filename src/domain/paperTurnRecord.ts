@@ -1,3 +1,4 @@
+import { consistentDelivery } from './paperDelivery'
 import type { Edition } from './paperLinks'
 import type { PaperAnswer, Shelf } from './paperQA'
 import { reviewAnswer } from './paperReview'
@@ -62,6 +63,7 @@ export type AnswerRecord = {
 // Capture the explanation when the answer is composed. No live reviews, access lists,
 // reviewer notes, unrelated manuscripts or full PDF text belong to a historical turn.
 export function captureAnswer(s: Shelf, a: PaperAnswer): AnswerRecord {
+  if (a.delivery && !consistentDelivery(a)) throw Error('交付正文与引用不一致')
   const editions: Edition[] = []
   for (const e of s.editions) {
     const claims = a.facts.filter((f) => f.source.item === e.id)

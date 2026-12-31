@@ -1,9 +1,10 @@
 import { transact, type ReadTable, type WriteTable } from '../infra/database'
 import { validate, type Context } from './service'
 import { canInspectAgent, viewTurn, canListPaperTurn } from './agentAnswers'
-import { agents, official } from '../domain/agents'
+import { agents, official, access } from '../domain/agents'
 import { canViewTurn } from '../domain/citations'
 import { roles, type Meta, type Role } from '../domain/model'
+import { libraryLevel } from '../domain/knowledge'
 import { presetId } from '../domain/paperSources'
 import { paperShelf } from './paperLinks'
 import { sensitiveHit } from '../domain/system'
@@ -31,6 +32,20 @@ import {
   type Command,
 } from '../domain/issues'
 
+import { drillSource } from './paperTracking'
+import {
+  blocker,
+  changeLabel,
+  checkRelated,
+  isSample,
+  latestTrial,
+  recordTrial,
+  type Plan,
+} from '../domain/issueReview'
+import { risk } from '../domain/issues'
+import { syncPaperHold } from './paperQuestions'
+import { readRetrieval } from './readRetrieval'
+import { nodeName } from '../domain/diagnosis'
 import { canReadSnapshot, canReadStandard } from './evaluations'
 type Table = ReadTable | WriteTable
 type Book = Awaited<ReturnType<typeof catalog>>
@@ -111,6 +126,7 @@ function attemptSummary(task: Run, row: string, ref?: string) {
   }
 }
 type Evidence = {
+  drillInfo?: Awaited<ReturnType<typeof drillSource>>
   exercise?: boolean
   initial?: ReturnType<typeof attemptSummary>
   failed?: ReturnType<typeof attemptSummary>
@@ -141,6 +157,23 @@ async function evidence(
         permitted(m, r, task.target) &&
         (!original || same(original, task.target)),
     )
+    if (isSample(o.row)) {
+      check(
+        targets(m, r).targets.some(
+          (x) => same(x, task.target) && x.revision === task.target.revision,
+        ),
+        '原记录版本或权限已变化',
+      )
+      const drillInfo = await drillSource(m, t, creator, task, o.ref, o.row)
+      return {
+        target: task.target,
+        batch,
+        simulation: true,
+        drillInfo,
+        question: d.rows.find((q) => q.id === 'B01')!.question,
+        detail: drillInfo.drill.original.answer,
+      }
+    }
     const i = task.rows.findIndex((x) => x.id === o.row),
       row = task.rows[i]
     const a = row?.attempts.find((x) => x.id === o.ref)
@@ -247,6 +280,22 @@ async function evidence(
     restored: turn.state === '已完成' && turn.attempt > failure.attempt ? turn.answerId : undefined,
   }
 }
+const receiptKey = (m: Meta, i: Issue) => [m.epoch, 'issue-acceptance-v1', i.id]
+async function receiptMatches(m: Meta, t: Table, i: Issue) {
+  const saved = await t('meta').get(receiptKey(m, i))
+  if (!i.receipt && !saved) return true
+  const last = i.events.at(-1)
+  return !!(
+    saved &&
+    saved.token === i.receipt &&
+    saved.revision === i.revision &&
+    saved.outcome === i.outcome &&
+    saved.by === last?.by &&
+    saved.at === last?.at &&
+    saved.text === last?.text &&
+    i.events.length === i.revision
+  )
+}
 async function inspect(m: Meta, t: Table, r: Role, i: Issue) {
   check(permitted(m, r, i.original))
   const e = await evidence(m, t, r, i.creator, i.source, i.original)
@@ -266,7 +315,13 @@ async function inspect(m: Meta, t: Table, r: Role, i: Issue) {
     docs = docs.filter((x) => allowed.includes(x.key))
   }
   check(!i.draft?.evidence || docs.some((x) => x.key === i.draft!.evidence), '原证据已失效或不可用')
-  const { batch, ...info } = e
+  const { batch, drillInfo, ...info } = e
+  if (i.drill)
+    check(
+      drillInfo && JSON.stringify(i.drill.original) === JSON.stringify(drillInfo.drill.original),
+      '原记录已变化，请核对',
+    )
+  const audited = await receiptMatches(m, t, i)
   const c: Book = (await read(m, t, r, 'index')) ?? { datasets: [], tasks: [] }
   const options = c.tasks.filter(
     (x) =>
@@ -292,7 +347,20 @@ async function inspect(m: Meta, t: Table, r: Role, i: Issue) {
       one.task,
       i.source.kind === '评测' ? i.source.row : one.task.rows[0].id,
     )
-    results = regression(i, one.task, all.task)
+    const base = i.baseline && (await snapshot(m, t, i.baseline.by, i.baseline.run))
+    check(base, '缺少原始对照')
+    results = regression(i, one.task, all.task, base.task)
+    const original = i.source
+    const expected =
+      original.kind === '评测' ? base.dataset.rows.find((x) => x.id === original.row) : i.draft
+    const full = original.kind === '评测' ? base.dataset.rows : [...base.dataset.rows, i.draft]
+    if (
+      !expected ||
+      JSON.stringify([expected]) !== JSON.stringify(one.dataset.rows) ||
+      JSON.stringify(full) !== JSON.stringify(all.dataset.rows) ||
+      JSON.stringify(base.task.rules) !== JSON.stringify(all.task.rules)
+    )
+      results.reason = '题干或标准变化，不可直接比较，请在新口径下重建对照'
   }
   let retest
   if (i.retest) {
@@ -323,7 +391,19 @@ async function inspect(m: Meta, t: Table, r: Role, i: Issue) {
       summary.total === 3
     retest = { summary, passed, comparable, state: task.state }
   }
-  return { issue: i, info, choices, current, docs, options, results, batch, retest, comparison }
+  return {
+    issue: i,
+    info,
+    choices,
+    current,
+    docs,
+    options,
+    results,
+    batch,
+    retest,
+    comparison,
+    audited,
+  }
 }
 export const issueBoard = (
   ctx: Context,
@@ -338,7 +418,13 @@ export const issueBoard = (
     if (scope.library || scope.app)
       check(targets(m, ctx.role).targets.some(matches), '原对象不可用')
     const all = (await list(m, t, ctx)).filter((i) => matches(i.original))
-    const rows: { id: string; state: string; label: string; owner?: Role }[] = []
+    const rows: {
+      id: string
+      state: string
+      label: string
+      owner?: Role
+      governanceId?: string
+    }[] = []
     let detail: Omit<Awaited<ReturnType<typeof inspect>>, 'batch'> | undefined
     const selected = origin ? all.find((x) => identity(x.source) === identity(origin))?.id : id
     for (const i of all) {
@@ -347,23 +433,34 @@ export const issueBoard = (
         const v = await inspect(m, t, ctx.role, i)
         rows.push({
           id: i.id,
-          label: [i.responsibility, i.source.kind, edition(i.original)].filter(Boolean).join(' · '),
+          label: [
+            i.drill ? '隔离演练 · ' + i.drill.sample.split('/').at(-1) : undefined,
+            i.responsibility,
+            i.source.kind,
+            edition(i.original),
+          ]
+            .filter(Boolean)
+            .join(' · '),
           owner: i.owner,
-          state:
-            i.outcome ||
-            (v.retest
-              ? v.retest.passed
-                ? '待确认关闭'
-                : v.retest.state === '运行中'
-                  ? '复测中'
-                  : '复测未通过'
-              : v.info.exercise && i.fix
-                ? '待复测'
-                : i.fix?.kind || '待处理'),
+          governanceId: i.governanceId,
+          state: !v.audited
+            ? '待核对回执'
+            : i.outcome ||
+              (i.drill ? latestTrial(i.drill)?.status || '待复测' : undefined) ||
+              (v.retest
+                ? v.retest.passed
+                  ? '待确认关闭'
+                  : v.retest.state === '运行中'
+                    ? '复测中'
+                    : '复测未通过'
+                : v.info.exercise && i.fix
+                  ? '待复测'
+                  : i.fix?.kind || '待处理'),
         })
         if (i.id === selected)
           detail = {
             issue: i,
+            audited: v.audited,
             info: v.info,
             choices: v.choices,
             current: v.current,
@@ -386,6 +483,9 @@ export const issueBoard = (
       detail,
       preview: preview && {
         question: preview.question,
+        suggestion: preview.drillInfo?.plan,
+        module: preview.drillInfo?.module,
+        next: preview.drillInfo?.next,
         detail: preview.exercise ? preview.failed?.failure : preview.detail,
       },
     }
@@ -394,7 +494,7 @@ function log(i: Issue, r: Role, text: string) {
   i.revision++
   i.events.push({ by: r, at: Date.now(), text })
 }
-export const registerIssue = (ctx: Context, o: Origin) =>
+export const registerIssue = (ctx: Context, o: Origin, plan?: Plan) =>
   transact('readwrite', async (m, t) => {
     const all = await list(m, t, ctx),
       r = ctx.role
@@ -422,9 +522,53 @@ export const registerIssue = (ctx: Context, o: Origin) =>
       events: [],
       decisions: {},
     }
+    if (e.drillInfo) {
+      const d = e.drillInfo
+      const row = e.batch?.task.rows.find((x) => x.id === 'B01')
+      i.governanceId = row && latest(row)?.output?.paper?.answer?.decision?.issueId
+      i.drill = d.drill
+      i.highRisk = d.drill.high
+      i.plan = plan ? cleanPlan(m, plan, d.plan) : d.plan
+      i.responsibility = d.drill.high
+        ? d.drill.original.deviation.startsWith('N12')
+          ? '引用定位'
+          : '知识治理'
+        : '检索与问答'
+    } else if (e.batch && o.kind === '评测' && !e.simulation) {
+      i.highRisk = risk(e.batch.task, o.row, o.ref)
+      const f = e.failed
+      const output = e.batch.task.rows
+        .find((x) => x.id === o.row)
+        ?.attempts.find((a) => a.id === o.ref)?.output
+      const trace = output?.checksTrace ?? output?.trace
+      i.governanceId = output?.paper?.answer?.decision?.issueId
+      i.affectedWork = output?.paper?.answer?.scope?.work
+      const record = trace && (await readRetrieval(ctx, trace.id, trace.retrievalVersion, { m, t }))
+      const finding =
+        record && 'assessment' in record ? record.assessment?.diagnosis.findings[0] : undefined
+      i.plan = {
+        cause: finding
+          ? (finding.first ? nodeName(finding.first) : finding.kind) + ' · ' + finding.fact
+          : f?.failure || (e.annotation && '冻结标准与补充标注存在差异') || '待核查失败断言',
+        counter: finding?.upstream || '核对原答、原文及原始评分',
+        scope: '原任务及同库、同模板、同规则的相关样本',
+        acceptance: e.annotation
+          ? '复核标准覆盖范围并保留原判。'
+          : '同题复测与全量回归通过，无新增高风险。',
+      }
+    }
     if (e.exercise && e.initial) i.baseline = { run: e.initial.run, by: r, passed: ['B01'] }
-    else if (e.batch) i.baseline = baseline(e.batch.task, r)
-    log(i, r, '登记' + o.kind + ' · ' + edition(i.original) + ' · ' + o.ref)
+    else if (e.batch && !i.drill) i.baseline = baseline(e.batch.task, r)
+    log(
+      i,
+      r,
+      '登记' +
+        (i.drill ? i.drill.sample + ' 隔离演练' : o.kind) +
+        ' · ' +
+        edition(i.original) +
+        ' · ' +
+        o.ref,
+    )
     await t('meta').put([i, ...all], index(m))
     return i.id
   })
@@ -438,6 +582,15 @@ function clean(m: Meta, value: string) {
     '请先脱敏，移除个人信息和敏感内容',
   )
   return s
+}
+function cleanPlan(m: Meta, p: Plan, prev?: Plan): Plan {
+  const field = (key: keyof Plan) => (p[key] === prev?.[key] ? p[key] : clean(m, p[key]))
+  return {
+    cause: field('cause'),
+    counter: field('counter'),
+    scope: field('scope'),
+    acceptance: field('acceptance'),
+  }
 }
 function makeSet(name: string, v: Target, rows: Case[]): Dataset {
   return {
@@ -504,12 +657,14 @@ export const actIssue = (ctx: Context, id: string, rev: number, x: Command) =>
       i = all.find((x) => x.id === id)
     check(i && [i.owner, i.creator].includes(r))
     check(i.revision === rev, '问题单已更新，请刷新')
-    const { info, choices, current, docs, options, results, batch, retest } = await inspect(
-      m,
-      t,
-      r,
-      i,
-    )
+    const { info, choices, current, docs, options, results, batch, retest, audited } =
+      await inspect(m, t, r, i)
+    check(audited, '审计记录与回执不一致，请先核对回执')
+    if (i.drill)
+      check(
+        ['分派', '修订归因', '隔离风险', '对照执行', '相关回归', '关闭', '重开'].includes(x.op),
+        '隔离演练仅可执行对照操作',
+      )
     check(i.outcome ? x.op === '重开' : x.op !== '重开', '请检查关单状态')
     check(i.owner === r || x.op === '分派' || x.op === '重开', '仅处理人可执行')
     let text: string = x.op
@@ -517,6 +672,60 @@ export const actIssue = (ctx: Context, id: string, rev: number, x: Command) =>
     check(note || ['分派', '脱敏', '验证'].includes(x.op), '请填写操作理由')
     const c = await catalog(ctx, m, t)
     switch (x.op) {
+      case '修订归因':
+        i.plan = cleanPlan(m, x.plan, i.plan)
+        if (i.drill) i.drill.restart = i.drill.runs.length
+        text += ' · ' + note + ' · ' + i.plan.cause
+        break
+      case '隔离风险':
+        check(i.highRisk && !i.contained, '请检查风险范围')
+        if (!i.drill) {
+          const app = agents(m).find((a) => a.id === i.original.app)
+          const library = m.knowledge.libraries.find((l) => l.id === i.original.library)
+          check(
+            i.original.app ? app && access(app, r) >= 3 : library && libraryLevel(library, r) >= 5,
+            '请分派给有权限制回答的维护者',
+          )
+        }
+        i.contained = true
+        if (i.drill) i.drill.contained = true
+        text +=
+          ' · ' +
+          (i.drill ? '隔离演练输出，禁用错误来源' : '已限制原应用中受影响研究的对外交付') +
+          ' · ' +
+          note
+        break
+      case '对照执行':
+      case '相关回归': {
+        const d = i.drill
+        check(
+          d && batch && same(current, i.original) && current.revision === i.original.revision,
+          '原记录不再可比',
+        )
+        const { source } = await drillSource(m, t, i.creator, batch.task, i.source.ref, d.sample)
+        if (x.op === '相关回归') {
+          checkRelated(d, source)
+          const last = latestTrial(d)!
+          text += ' · ' + last.id + ' · 新增高风险 ' + last.regression!.risks.length + ' · ' + note
+        } else {
+          const run = recordTrial(d, source, x.input, note)
+          d.runs.push(run)
+          if (run.action === '重建对照') d.baseline = run.id
+          text =
+            run.action +
+            ' · ' +
+            run.standard +
+            ' · ' +
+            changeLabel(run.changes) +
+            ' · ' +
+            run.status +
+            ' · ' +
+            run.id +
+            ' · ' +
+            note
+        }
+        break
+      }
       case '分派':
         check(choices.includes(x.owner), '处理人无权查看原记录')
         check(!i.tests && !i.retest, '验证期间请由原处理人完成复测')
@@ -566,6 +775,7 @@ export const actIssue = (ctx: Context, id: string, rev: number, x: Command) =>
         break
       }
       case '变更': {
+        check(!i.highRisk || i.contained, '请先核对止损范围')
         const v = i.original
         let from = edition(v),
           to = edition(current)
@@ -642,6 +852,15 @@ export const actIssue = (ctx: Context, id: string, rev: number, x: Command) =>
         break
       }
       case '关闭': {
+        check(!i.highRisk || i.contained, '请先隔离高风险策略')
+        if (i.drill) {
+          const reason = blocker(i.drill)
+          check(!reason, reason)
+          i.drill.accepted = latestTrial(i.drill)!.id
+          i.outcome = i.drill.gap ? '仅补采已验收' : '演练已验收'
+          text += ' · ' + i.outcome + ' · ' + i.drill.accepted + ' · ' + note
+          break
+        }
         const f = i.fix
         check(f, '请先关联变更')
         if (f.kind === '模拟注入') {
@@ -660,7 +879,10 @@ export const actIssue = (ctx: Context, id: string, rev: number, x: Command) =>
           check(info.annotation === f.to)
           i.outcome = '重新标注'
         } else {
-          check(same(current, f.target), '修复版本已变化，需重新验证')
+          check(
+            same(current, f.target) && current.revision === f.target.revision,
+            '修复版本已变化，需重新验证',
+          )
           check(results && !results.reason, results?.reason || '请先完成复测与回归')
           // Seal both results in the approval transaction. Later retries require fresh runs.
           for (const runId of [i.tests!.single, i.tests!.full]) {
@@ -675,6 +897,12 @@ export const actIssue = (ctx: Context, id: string, rev: number, x: Command) =>
         break
       }
       case '重开':
+        if (i.drill) {
+          i.drill.restart = i.drill.runs.length
+          delete i.drill.accepted
+          delete i.drill.contained
+        }
+        if (i.drill) delete i.contained
         delete i.outcome
         delete i.retest
         delete i.tests
@@ -686,5 +914,13 @@ export const actIssue = (ctx: Context, id: string, rev: number, x: Command) =>
         throw Error('无效操作')
     }
     log(i, r, text)
+    if (x.op === '关闭' || x.op === '重开' || i.receipt) {
+      i.receipt = crypto.randomUUID()
+      await t('meta').put(
+        { ...i.events.at(-1), token: i.receipt, outcome: i.outcome, revision: i.revision },
+        receiptKey(m, i),
+      )
+    }
+    syncPaperHold(m, i)
     await t('meta').put(all, index(m))
   })

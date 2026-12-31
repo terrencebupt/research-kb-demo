@@ -1,3 +1,4 @@
+import { applyPaperOptions } from '../../domain/paperIntake'
 import { assetPath } from '../../infra/paths'
 import { fingerprintOf } from '../../domain/paperEvidence'
 import { pageLines, pageBody, parsePaper } from '../../domain/paperExtraction'
@@ -34,13 +35,19 @@ async function same(a: File, b: File) {
   const bytes = new Uint8Array(y)
   return new Uint8Array(x).every((v, i) => v === bytes[i])
 }
-export async function prepare(file: File, config?: Config, research = false) {
+export async function prepare(
+  file: File,
+  config?: Config,
+  research = false,
+  check?: (hash: string) => void,
+) {
   const ext = file.name.split('.').at(-1)!.toLowerCase()
   const pages: string[] = []
   let paper: PaperRecord | undefined
   if (ext === 'pdf') {
     const bytes = await file.arrayBuffer()
     const fingerprint = research ? await fingerprintOf(bytes) : ''
+    if (research) check?.(fingerprint)
     const layout: PaperPage[] = []
     const task = openPdf({ data: bytes })
     try {
@@ -63,7 +70,10 @@ export async function prepare(file: File, config?: Config, research = false) {
       }
       if (research) {
         const meta = await doc.getMetadata().catch(() => null)
-        paper = parsePaper(layout, (meta?.info ?? {}) as Record<string, unknown>, fingerprint)
+        paper = applyPaperOptions(
+          parsePaper(layout, (meta?.info ?? {}) as Record<string, unknown>, fingerprint),
+          config,
+        )
       }
     } catch {
       throw Error('无法读取 PDF，请检查是否损坏或加密')
@@ -99,7 +109,7 @@ export async function prepare(file: File, config?: Config, research = false) {
       parts.push({ page: start, text: pages.slice(start - 1, end).join('\n') })
   } else
     pages.forEach((body, index) => {
-      parts.push(...splitText(body, config, index + 1))
+      parts.push(...splitText(body, config, index + 1, !!paper))
     })
   const preview = fixture
     ? [parts[0], { page: 6, text: pages.slice(5, 10).join('\n') }]

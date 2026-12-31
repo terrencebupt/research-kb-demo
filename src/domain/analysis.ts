@@ -1,3 +1,4 @@
+import { canViewTurn } from './citations'
 import { bound, official, type Source } from './agents'
 import { beijing, historyOf, published, sizeText } from './documents'
 import { available, effective, itemLevel, libraryLevel, type Library } from './knowledge'
@@ -19,9 +20,11 @@ type Request = {
   org: string
   question: string
   hits: Source[]
+  paperHits?: Source[]
   cited: string[]
 }
 export type Upload = {
+  batch?: string
   at: string
   id: string
   user: string
@@ -46,7 +49,11 @@ export function analysis(m: Meta, l: Library, role: Role) {
     for (const t of a.turns) {
       if (
         !official(t) ||
-        (t.paper && t.paper.library !== l.id) ||
+        (t.paper &&
+          (t.paper.library !== l.id ||
+            t.paper.library === m.paperInstall?.library ||
+            !!a.preset ||
+            !canViewTurn(m, role, t, a))) ||
         t.state !== '已完成' ||
         !a.versions[t.version - 1] ||
         !bound(a.versions[t.version - 1].config).includes(l.id)
@@ -59,7 +66,9 @@ export function analysis(m: Meta, l: Library, role: Role) {
         user: roles[t.user],
         org: t.user === 'b' ? '机构乙' : '机构甲',
         question: t.question,
-        hits: t.candidates.filter(accessible),
+        // The paper planner saves selected anchors, not an unobserved retrieval pool.
+        hits: t.paper ? [] : t.candidates.filter(accessible),
+        paperHits: t.paper ? t.sources.filter(accessible) : undefined,
         cited: t.sources.filter(accessible).map((s) => s.item),
       })
     }
@@ -69,6 +78,7 @@ export function analysis(m: Meta, l: Library, role: Role) {
       uploads.push({
         id: d.id + '-v' + v.n,
         at: v.at,
+        batch: v.batch,
         user: v.editor,
         source: v.flowJob ? '知识加工' : '知识库',
         file: v.filename,
@@ -184,6 +194,7 @@ export function table(data: Data, tab: Tab, f: Filters) {
       const key = u.source + '/' + u.id
       if (ext && (!u.external || seen.has(key))) continue
       seen.add(key)
+      if (!ext && f.batch && f.batch !== u.batch) continue
       if (!ext && (!range(u.at) || !match('用户', u.user) || !match('来源', u.source))) continue
       if (!match('文件编号', u.id) || !match('文件名', u.file) || !match('状态', u.status)) continue
       rows.push([
@@ -233,7 +244,7 @@ export function table(data: Data, tab: Tab, f: Filters) {
             r.question,
             s.quote,
             String(s.page),
-            String(s.score),
+            s.paperRevision !== undefined ? '—' : String(s.score),
             s.title,
             r.at.replace('T', ' '),
             r.user,

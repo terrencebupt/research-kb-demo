@@ -2,7 +2,7 @@
 import { computed, ref, onUnmounted } from 'vue'
 import { useRouter } from 'vue-router'
 import { Sparkles, ArrowUpRight } from 'lucide-vue-next'
-import { categories } from '../../domain/agents'
+import { paperCategories as categories } from '../../domain/agents'
 import {
   daily,
   issues,
@@ -50,6 +50,9 @@ const link = (row: Row) => ({
   query: { origin: 'analysis', sample: p.sample, locate: row.feedback!.id, detail: row.answerId },
 })
 const actions: Record<string, string> = {
+  版本选择: '确认提问指定的稿别、发布时间和撤回状态，核实是否沿用了错误版本。',
+  依据不足: '核查当前可见资料能否支撑该观点，必要时补充证据或先澄清。',
+  错引: '按反馈中的观点和引用编号核对原稿、页码和原文行。',
   知识缺失:
     '先核对文档范围、准入状态与生效时间，再决定补库或调整应用。用原问题重新提问并核对版本与引用。',
   缺失或不完整: '逐项对照材料清单与切片边界，补查遗漏条件。复测包含多个条件的问题。',
@@ -58,7 +61,7 @@ const actions: Record<string, string> = {
   其他: '补查用户说明和原回答，记录可复现的场景。复测后请提问人重新评价。',
 }
 type Suggestion = { scope: string; signature: string; items: { id: string; types: string[] }[] }
-const storage = ['ais.ops.advice', ctx.epoch, ctx.role, p.sample].join('/')
+const storage = ['ais.ops.advice', ctx.epoch, ctx.role, p.sample || p.q.scope].join('/')
 const saved = ref<Suggestion[]>(JSON.parse(sessionStorage.getItem(storage) ?? '[]'))
 const permitted = computed(() =>
   saved.value.filter((item) =>
@@ -69,6 +72,7 @@ const selected = ref(0)
 const current = computed(() => permitted.value[selected.value])
 const scope = computed(() =>
   [
+    p.sample || p.q.scope,
     p.q.from + ' 至 ' + p.q.to,
     p.data.apps.find((a) => a.id === p.q.app)?.name || '全部应用',
     cats.join('、') || '全部分类',
@@ -150,6 +154,9 @@ const related = (id: string) => p.data.rows.find((r) => r.answerId === id)!
         {{ active.day }}　{{ active.q }} 次问答 · {{ active.f }} 条反馈 · 满意度
         {{ active.satisfaction }}
       </p>
+      <p v-if="!rows.some((r) => r.feedback)" class="caption">
+        当前范围暂无反馈，无法计算满意度趋势。
+      </p>
       <div class="chart">
         <div v-for="n in [0, 0.5, 1]" :key="n" class="guide" :style="{ bottom: n * 100 + '%' }">
           <span>{{ n * peak }}</span><span>{{ n * 100 }}%</span>
@@ -221,7 +228,7 @@ const related = (id: string) => p.data.rows.find((r) => r.answerId === id)!
           <span class="track"><i :style="{ width: a.f ? a.satisfaction : '0%' }" /></span>
           <small class="caption">{{ a.q }} 问 · {{ a.f }} 评</small>
         </button>
-        <p v-if="!rank.length" class="empty">暂无正式回答</p>
+        <p v-if="!rank.length" class="empty">暂无匹配回答</p>
       </div>
     </section>
   </div>
@@ -250,6 +257,25 @@ const related = (id: string) => p.data.rows.find((r) => r.answerId === id)!
       >
         {{ c }} {{ issues(negative, [c]).length }}
       </button>
+      <RouterLink
+        v-if="cats.length && problems.length"
+        class="text-action"
+        :to="{
+          path: '/operation/feedback',
+          query: {
+            sample,
+            origin: 'analysis',
+            scope: q.scope,
+            app: q.app,
+            reason: cats.join(','),
+            from: q.from,
+            to: q.to,
+            term: q.word,
+            type: '点踩',
+          },
+        }"
+        >查看匹配明细 · {{ problems.length }} ↗</RouterLink
+      >
     </div>
     <div class="split sep">
       <div class="stack">

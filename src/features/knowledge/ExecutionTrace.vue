@@ -1,9 +1,22 @@
 <script setup lang="ts">
+import TraceWorkbench from './TraceWorkbench.vue'
+import type { TraceView } from '../../domain/traceProjection'
+import RetrievalTrace from './RetrievalTrace.vue'
 import { modelState, type Execution } from '../../domain/paperExecution'
-defineProps<{ run: Execution }>()
+defineProps<{ run: Execution; explorer?: TraceView; step?: number }>()
+const emit = defineEmits<{ select: [number]; evidence: [string] }>()
 </script>
 <template>
+  <TraceWorkbench
+    v-if="explorer"
+    :run="run"
+    :view="explorer"
+    :step="step ?? 1"
+    @select="emit('select', $event)"
+    @evidence="emit('evidence', $event)"
+  />
   <section
+    v-else
     class="execution"
     :data-execution="run.id"
     :data-answer-id="run.answerId"
@@ -19,6 +32,9 @@ defineProps<{ run: Execution }>()
     <div>
       执行 ID <code>{{ run.id }}</code>
     </div>
+    <RetrievalTrace v-if="run.retrievalVersion" :run="run" />
+    <small v-else>未采集分阶段检索快照，无法据此判断原始召回。</small>
+    <RetrievalTrace v-if="run.retrievalVersion" :run="run" generation />
     <details>
       <summary>执行轨迹 · {{ run.nodes.length }} 个节点</summary>
       <p>

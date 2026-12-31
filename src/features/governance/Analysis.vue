@@ -4,13 +4,14 @@ import { useRoute, useRouter } from 'vue-router'
 import { Download, RefreshCw } from 'lucide-vue-next'
 import { tabs, type Tab, type Filters } from '../../domain/analysis'
 import { readAnalysis } from '../../application/service'
+import { canOpenReceipts, receiptPath, receiptVersions } from '../../domain/processing'
 import { useLibrary } from '../knowledge/library'
 import Pager from './Pager.vue'
 import SurfaceLayer from '../../ui/SurfaceLayer.vue'
 import ReportLayout from './ReportLayout.vue'
 import './governance.css'
 import type { LibraryView } from '../../domain/knowledge'
-defineProps<{ library: LibraryView }>()
+const props = defineProps<{ library: LibraryView }>()
 const descriptions: Record<Tab, string> = {
   visits: '按提问人、机构和时间查看问答访问记录与引用情况。',
   chunks: '按所属文档查看知识片段的命中与引用情况。',
@@ -30,6 +31,15 @@ const applied: Filters = Object.fromEntries(
     ([, v]) => typeof v === 'string',
   ),
 ) as Filters
+const batches = computed(() =>
+  tab === 'uploads' && !applied.sample && canOpenReceipts(props.library, s.data)
+    ? new Map(
+        receiptVersions(props.library)
+          .filter(({ v }) => v.upload ?? v.n === v.source)
+          .map(({ i, v }) => [i.id + '-v' + v.n, v.batch!]),
+      )
+    : new Map<string, string>(),
+)
 const draft = ref<Filters>({ ...applied }),
   error = ref(''),
   failure = ref(''),
@@ -144,6 +154,12 @@ async function exportRows() {
       <div>
         <h1>{{ tabs[tab][0] }}</h1>
         <p class="caption">{{ descriptions[tab] }}</p>
+        <p
+          class="caption"
+          v-if="!applied.sample && library.research && ['chunks', 'visits'].includes(tab)"
+        >
+          论文仅统计可定位到对应文档修订和切片的已选证据，同轮同片去重。示范库问答不计入业务访问。
+        </p>
       </div>
       <button class="icon-btn push" aria-label="刷新统计" title="刷新统计" @click="refresh++">
         <RefreshCw />
@@ -174,6 +190,13 @@ async function exportRows() {
         :aria-label="label"
         v-model="draft[label]"
       />
+      <input
+        v-if="batches.size"
+        v-model="draft.batch"
+        class="field search-filter"
+        aria-label="加工批次"
+        placeholder="加工批次"
+      />
       <button class="action solid">查询</button
       ><button class="action" type="button" @click="search({})">重置</button>
     </form>
@@ -192,11 +215,21 @@ async function exportRows() {
           <thead>
             <tr>
               <th v-for="col in result.header" :key="col">{{ col }}</th>
+              <th v-if="batches.size">加工批次</th>
             </tr>
           </thead>
           <tbody>
             <tr v-for="(record, i) in result.rows.slice((page - 1) * 20, page * 20)" :key="i">
               <td v-for="(v, k) in record" :key="k" :title="v">{{ v }}</td>
+              <td v-if="batches.size">
+                <RouterLink
+                  class="text-action"
+                  v-if="batches.has(record[0])"
+                  :title="batches.get(record[0])"
+                  :to="receiptPath(library.id, undefined, undefined, batches.get(record[0]))"
+                  >{{ batches.get(record[0])?.slice(0, 8) }} · 同批回执</RouterLink
+                ><span v-else>—</span>
+              </td>
             </tr>
           </tbody>
         </table>

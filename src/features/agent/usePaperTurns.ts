@@ -36,6 +36,7 @@ export function usePaperTurns(
   )
   function switchLibrary(e: Event) {
     const library = (e.target as HTMLSelectElement).value
+    if (pending.value) cancel()
     void router.push(
       library
         ? { path: '/knowledge/assistant', query: { library } }
@@ -45,16 +46,8 @@ export function usePaperTurns(
   const preset = !p.debug && p.app.preset === 'papers' ? openPreset() : undefined
   const requested = !p.debug && typeof route.query.library === 'string' ? route.query.library : ''
   const libraryKey = storageKey + '.library'
-  const saved =
-    !p.debug && !preset && p.app.researchLibraries.length
-      ? sessionStorage.getItem(libraryKey)
-      : null
-  const chosen = ref(
-    requested ||
-      (saved === '' || (saved && p.app.researchLibraries.includes(saved))
-        ? saved
-        : p.app.researchLibraries[0] || ''),
-  )
+  const saved = !p.debug && !preset ? sessionStorage.getItem(libraryKey) : null
+  const chosen = ref(requested || (saved ?? p.app.researchLibraries[0] ?? ''))
   const research = computed(() =>
     p.debug
       ? undefined
@@ -148,7 +141,7 @@ export function usePaperTurns(
   const pendingQuestion = ref('')
   function resume() {
     const last = turns.value.at(-1)
-    if (last && !preset && p.app.researchLibraries.length) {
+    if (last && !preset && p.app.researchLibraries.length && (!chosen.value || research.value)) {
       // A revoked paper turn is redacted. Do not silently resume it in ordinary chat.
       if (last.paper) chosen.value = last.paper.library
       else if (last.answer !== unavailableAnswer) chosen.value = ''
@@ -222,11 +215,18 @@ export function usePaperTurns(
       const drafts = group?.editions.filter((e) => e.fields.kind === '预印本') ?? []
       const options: string[] = []
       if (last.paper.record?.review.pair?.category === '显著性变化') options.push('为什么不一样？')
-      if (drafts.length) options.push('只看最早版本')
-      if (drafts.some((e) => /[-_.]v3\.pdf$/i.test(e.name))) options.push('那 v3 呢？')
       if (group?.editions.some((e) => e.results?.outcomes.some((o) => /crp/i.test(o.endpoint))))
         options.push('那 CRP 呢？')
+      if (drafts.length) options.push('只看最早版本')
+      if (drafts.some((e) => /[-_.]v3\.pdf$/i.test(e.name))) options.push('那 v3 呢？')
       if (options.length) return options.filter((q) => q !== last.question).slice(0, 3)
+    }
+    if (endpoint?.includes('mortality') && last.paper.facts.some((f) => f.metric === 'HR')) {
+      return (
+        last.paper.facts.length === 1
+          ? ['出处在哪？', '那绝对风险差呢？']
+          : ['只看正式版的 HR', '那死亡人数呢？']
+      ).filter((q) => q !== last.question)
     }
     if (research.value && !shelf.value) return []
     if (research.value && shelf.value)
@@ -283,7 +283,7 @@ export function usePaperTurns(
           },
         },
         ctrl.signal,
-        () => waitForReply(started, ctrl.signal),
+        remote.value ? undefined : () => waitForReply(started, ctrl.signal),
       )
       if (ctrl.signal.aborted) return
       pendingQuestion.value = ''
