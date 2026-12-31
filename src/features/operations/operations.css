@@ -50,7 +50,19 @@
   border-color: #bdcffc;
 }
 .ops .op-grid {
+  width: 100%;
   min-width: 1296px;
+  table-layout: fixed;
+}
+.ops .op-grid th {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.ops .op-grid :is(td, th):nth-child(2) {
+  width: 180px;
+}
+.ops .op-grid :is(td, th):last-child {
+  width: 72px;
 }
 .ops .op-grid :is(th, td) {
   padding-inline: 12px;

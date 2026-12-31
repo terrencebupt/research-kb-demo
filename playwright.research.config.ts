@@ -6,7 +6,7 @@ export default defineConfig({
   testDir: 'tests/research-ui',
   workers: 1,
   timeout: 30000,
-  use: { ...base.use, baseURL },
+  use: { ...base.use, baseURL, actionTimeout: 8000 },
   webServer: {
     command: 'node scripts/serve.mjs',
     env: { AIS_PREVIEW_PORT: String(port) },

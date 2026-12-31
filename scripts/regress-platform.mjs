@@ -1,6 +1,6 @@
 // Run each existing browser suite with its own port, retaining the original test settings.
 import { spawn, spawnSync } from 'node:child_process'
-import { mkdir, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { createWriteStream } from 'node:fs'
 import { resolve } from 'node:path'
 const suites = [
@@ -78,6 +78,38 @@ async function run() {
     const code = await new Promise((done) => child.on('close', done))
     output.end()
     console.log(name, code === 0 ? 'PASS' : 'FAIL')
+    const report = await readFile(resolve(root, name + '.json'), 'utf8')
+      .then(JSON.parse)
+      .catch(() => null)
+    if (report) {
+      const { expected, unexpected, skipped, flaky } = report.stats
+      console.log('P32_TOTAL', name, expected, unexpected, skipped, flaky)
+      function inspect(s) {
+        for (const spec of s.specs || [])
+          for (const t of spec.tests) {
+            const problem = t.results.at(-1)?.error
+            if (!problem) continue
+            const location = problem.stack
+              ?.split('\n')
+              .find((l) => l.includes('/tests/'))
+              ?.split('/tests/')
+              .at(-1)
+            console.log(
+              'P32_FAIL',
+              name,
+              spec.file,
+              spec.line,
+              location || '',
+              problem.message
+                ?.replace(/\u001b\[[0-9;]*m/g, '')
+                .replace(/\s+/g, ' ')
+                .slice(0, 460),
+            )
+          }
+        for (const sub of s.suites || []) inspect(sub)
+      }
+      inspect(report)
+    }
     results.push({ name, code })
   }
 }

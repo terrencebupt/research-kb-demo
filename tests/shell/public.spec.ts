@@ -219,7 +219,8 @@ test('未授权直达、未知地址和阅读者菜单', async ({ page }) => {
   }
   await page.goto('/missing')
   await link(page, '返回首页').click()
-  await expect(page.locator('nav a')).toHaveCount(4)
+  await expect(page.locator('.rail nav a')).toHaveCount(5)
+  await expect(link(page, '评测中心')).toBeVisible()
   await button(page, '用户菜单').click()
   await expect(page.getByRole('menuitem', { name: '管理中心' })).toHaveCount(0)
   await page.keyboard.press('Escape')
@@ -369,5 +370,6 @@ test('退出确认、选择身份及返回首页', async ({ page }) => {
   await page.getByLabel('演示身份').selectOption('b')
   await button(page, '进入知识管理平台').click()
   await expect(page.locator('h1')).toContainText('阅读用户')
-  await expect(page.locator('nav a')).toHaveCount(4)
+  await expect(page.locator('.rail nav a')).toHaveCount(5)
+  await expect(link(page, '评测中心')).toBeVisible()
 })

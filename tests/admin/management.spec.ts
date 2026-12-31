@@ -422,7 +422,7 @@ test('X10 J04 实际向量调用重放、跨日补录与统计口径隔离', asy
   await shot(p, 'bills')
   await p.goto('/setting/overview')
   await expect(main(p)).toContainText('0.18')
-  await p.goto('/operation/model-monitor')
+  await p.goto('/operation/model-monitor?group=统计样例')
   await expect(p.locator('.op-cards .metric')).toHaveText(['450', '5', '280', '1'])
   await expect(p.getByRole('region', { name: '调用明细' })).toContainText('0.16 元')
 })

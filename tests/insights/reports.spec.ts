@@ -249,7 +249,7 @@ test('V59 J04 实际发布 v2 → 唯一 C5 → 提交验收 → 重算', async 
   const stats = async (updated: boolean) => {
     await p.goto(sample)
     await cards(p, ['4', '4', '2', '50%'])
-    await p.goto(monitor)
+    await p.goto(monitor + '?group=统计样例')
     await cards(p, updated ? ['450', '5', '280', '1'] : ['400', '4', '300', '1'])
     await expect(details(p)).toContainText(updated ? '0.16 元' : '0.15 元')
     if (updated) {

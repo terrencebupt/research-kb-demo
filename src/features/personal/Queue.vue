@@ -116,7 +116,13 @@ const jobs = computed(() => {
   }
   return result
 })
-const tab = ref(jobs.value[0]?.tab ?? 0),
+const tab = ref(
+    jobs.value.some((j) => j.tab === 0)
+      ? 0
+      : jobs.value.some((j) => j.tab === 2)
+        ? 2
+        : (jobs.value[0]?.tab ?? 0),
+  ),
   selected = ref(''),
   info = ref('')
 const shown = computed(() => jobs.value.filter((j) => j.tab === tab.value)),

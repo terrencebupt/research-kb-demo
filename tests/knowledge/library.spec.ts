@@ -17,6 +17,10 @@ const shot = async (p: Page, name: string) => {
 const goto = async (p: Page, path = '') => {
   await p.goto('/knowledge' + path)
   await expect(p.locator('main')).toBeVisible()
+  if (path === '' && (await p.getByRole('link', { name: '从空库上传' }).isVisible())) {
+    await expect(p.getByRole('link', { name: '公开论文示范库', exact: true })).toBeVisible()
+    await expect(p.locator('.import-state')).toHaveCount(0, { timeout: 30000 })
+  }
 }
 async function more(p: Page, label: string, action: string) {
   await btn(p, '更多操作 ' + label).click()
@@ -40,7 +44,8 @@ test('K01 范围、排序、类型和桌面坐标', async ({ page: p, browser })
   const cards = p.locator('.card'),
     measurements = []
   await goto(p)
-  await expect(cards).toHaveCount(3)
+  await expect(cards).toHaveCount(4)
+  await expect(cards.filter({ hasNotText: '公开论文示范库' })).toHaveCount(3)
   for (const [width, height] of [
     [1512, 729],
     [1512, 785],
@@ -74,9 +79,9 @@ test('K01 范围、排序、类型和桌面坐标', async ({ page: p, browser })
     JSON.stringify({ chrome: browser.version(), measurements }, null, 2),
   )
   for (const [label, count] of [
-    ['我的知识库', 2],
+    ['我的知识库', 3],
     ['已归档知识库', 1],
-    ['全部知识库', 3],
+    ['全部知识库', 4],
   ] as const) {
     await btn(p, label).click()
     await expect(cards).toHaveCount(count)
@@ -88,7 +93,7 @@ test('K01 范围、排序、类型和桌面坐标', async ({ page: p, browser })
   for (const [type, count] of [
     ['数据库直连', 0],
     ['结构化知识库', 1],
-    ['通用知识库', 2],
+    ['通用知识库', 3],
   ] as const) {
     await btn(p, type).click()
     await expect(cards).toHaveCount(count)
@@ -108,7 +113,8 @@ test('K02 分类去重与标签交集、取消、清空和建库同步', async (
   await btn(p, '标签').click()
   await p.getByLabel('财务', { exact: true }).check()
   await btn(p, '取消').click()
-  await expect(p.locator('.card')).toHaveCount(3)
+  await expect(p.locator('.card')).toHaveCount(4)
+  await expect(p.locator('.card').filter({ hasNotText: '公开论文示范库' })).toHaveCount(3)
   await btn(p, '标签').click()
   await p.getByLabel('财务', { exact: true }).check()
   await btn(p, '查询').click()
@@ -182,7 +188,8 @@ test('K04–06 默认值、离开、校验、提交失败和重试去重', async
   await p.locator('#kb-intro').fill('临时简介')
   await btn(p, '返回知识库').click()
   await btn(p, '放弃更改').click()
-  await expect(p.locator('.card')).toHaveCount(3)
+  await expect(p.locator('.card')).toHaveCount(4)
+  await expect(p.locator('.card').filter({ hasNotText: '公开论文示范库' })).toHaveCount(3)
   await link(p, '创建知识库').click()
   await name.fill('  ')
   await btn(p, '提交').click()

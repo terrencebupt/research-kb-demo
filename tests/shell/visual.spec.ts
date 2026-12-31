@@ -95,6 +95,10 @@ for (const [width, height] of sizes) {
       for (const [name, path, ready] of pages) {
         await p.goto(path)
         await expect(el(ready)).toBeVisible()
+        if (name === 'libraries') {
+          await expect(p.getByRole('link', { name: '公开论文示范库', exact: true })).toBeVisible()
+          await expect(p.locator('.import-state')).toHaveCount(0, { timeout: 30000 })
+        }
         await p.evaluate(() => document.fonts.ready)
         for (const wide of [false, true]) {
           const rail = wide ? 280 : 49,

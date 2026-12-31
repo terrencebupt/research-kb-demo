@@ -1140,6 +1140,7 @@ it.runIf(process.env.AIS_P6_DIR)(
         ),
       ).toEqual(['A01'])
       const original = structuredClone(current)
+      const faults: unknown[] = []
       for (const [code, reason] of [
         ['F01', '跨稿件错引'],
         ['F02', '同稿错指标'],
@@ -1167,12 +1168,56 @@ it.runIf(process.env.AIS_P6_DIR)(
         }
         const restored = await ev.runExperiment(ctx, run.id, code, true)
         expect(restored.copy).toEqual(v.original)
+        faults.push({
+          code,
+          reason,
+          errors: v.copy.errors,
+          check: v.copy.check,
+          restored: restored.copy.errors,
+        })
       }
       expect((await ev.readReport(ctx, run.id)).current).toEqual(original)
       expect(rows.find((x) => x.paper?.id === 'A02')?.paper?.targets?.[0].reference).toContain(
         'anchor=294&',
       )
       expect(rows.find((x) => x.paper?.id === 'A01')?.paper?.review?.revision).toBe('P12.1')
+      const { previousBad } = await import('../../src/domain/paperBench')
+      const subset = run.rows.filter((r) => previousBad.includes(r.id))
+      expect(subset.map((r) => r.id).sort()).toEqual([...previousBad].sort())
+      expect(subset.every((r) => r.status === '通过')).toBe(true)
+      const controls = d.rows.filter((r) => r.trial?.difference === 'none')
+      expect(controls.length).toBeGreaterThan(0)
+      if (process.env.AIS_P32_CAPTURE === '1') {
+        const { mkdir, writeFile } = await import('node:fs/promises')
+        const report = {
+          mode: '本地核验 · 冻结回归',
+          policy: run.policy,
+          library,
+          version: d.version,
+          sources: papers.map(({ name, fingerprint }) => ({ name, fingerprint })),
+          metrics: v.cards.map(({ metric, ratio }) => ({ metric, ratio })),
+          previousBad,
+          controls: controls.map((r) => r.id),
+          faults,
+          rows: run.rows.map((r, j) => {
+            const o = rows[j],
+              a = latest(r)!
+            return {
+              id: r.id,
+              question: d.rows.find((x) => x.id === r.id)?.question,
+              status: r.status,
+              checks: a.checks,
+              answer: o.text,
+              trace: o.trace.id,
+              steps: o.trace.nodes.map((n) => [n.name, n.state]),
+              citations: o.paper?.verification?.checks,
+              dispute: o.paper?.review?.revision,
+            }
+          }),
+        }
+        await mkdir('artifacts/p32', { recursive: true })
+        await writeFile('artifacts/p32/regression.json', JSON.stringify(report, null, 2) + '\n')
+      }
     } finally {
       mock.mockRestore()
     }

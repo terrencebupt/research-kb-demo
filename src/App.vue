@@ -20,12 +20,27 @@ async function enter() {
 }
 const { job, install } = useInstall()
 watch(
-  () =>
-    job.value && /^\/(home|knowledge|flow)(\/|$)/.test(router.currentRoute.value.path)
-      ? session.data?.context.epoch + '-' + session.data?.context.session
-      : undefined,
-  (key) => {
-    if (key && job.value?.files.some((p) => !p.item && !p.error)) void install()
+  () => {
+    const path = router.currentRoute.value.path
+    const task = job.value
+    // Visiting an unrelated document or flow must never start a six-file import.
+    if (
+      !task ||
+      !(
+        path === '/home' ||
+        path === '/knowledge' ||
+        (task.library && path.startsWith('/knowledge/' + task.library + '/'))
+      )
+    )
+      return
+    return session.data?.context.epoch + '-' + session.data?.context.session
+  },
+  (key, _, onCleanup) => {
+    if (!key) return
+    const frame = requestAnimationFrame(() => {
+      if (job.value?.files.some((p) => !p.item && !p.error)) void install()
+    })
+    onCleanup(() => cancelAnimationFrame(frame))
   },
   { immediate: true },
 )
