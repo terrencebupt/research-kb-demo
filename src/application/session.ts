@@ -90,7 +90,12 @@ export const useSession = defineStore('session', () => {
       Math.min(2147483647, Math.max(5, next - Date.now())),
     )
   }
-  async function refresh(mask = false) {
+  let latestRead: Promise<void>
+  function refresh(mask = false) {
+    latestRead = readSnapshot(mask)
+    return latestRead
+  }
+  async function readSnapshot(mask: boolean) {
     const id = ++request
     if (mask) blocked.value = true
     try {
@@ -207,7 +212,14 @@ export const useSession = defineStore('session', () => {
     sessionStorage.setItem('ais.role', next)
     data.value = undefined
     notice.value = ''
-    await refresh(true)
+    // A focus event or another tab can supersede the identity read before
+    // login. Wait for that read, without reviving a hidden or replaced tab.
+    let pending = refresh(true)
+    await pending
+    while (role.value === next && !data.value && pending !== latestRead) {
+      pending = latestRead
+      await pending
+    }
   }
   function poll() {
     window.setInterval(() => void refresh(), 1500)

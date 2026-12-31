@@ -270,7 +270,14 @@ test('U19–20 X13 表单放弃确认、跨标签退出及任务所有者隔离'
   await click(p, '进入知识管理平台')
   await menu(p, '任务队列')
   await expect(p.getByRole('dialog')).not.toContainText('批次 T')
+  // Start a concurrent refresh in the same event turn as the identity change.
+  await other.evaluate(() =>
+    document.addEventListener('submit', () => window.dispatchEvent(new Event('focus')), {
+      once: true,
+    }),
+  )
   await click(other, '进入知识管理平台')
+  await expect(other.locator('.home-banner')).toBeVisible()
   await menu(other, '任务队列')
   await expect(other.getByRole('dialog')).toContainText('批次 T')
 })

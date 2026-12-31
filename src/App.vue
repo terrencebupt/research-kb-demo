@@ -14,8 +14,10 @@ watch(
   (role) => (selected.value = role),
 )
 async function enter() {
-  await session.choose(selected.value)
-  if (session.data && !session.data.active) await session.act({ kind: 'login' })
+  const intended = selected.value
+  await session.choose(intended)
+  if (session.role !== intended || session.data?.context.role !== intended) return
+  if (!session.data.active) await session.act({ kind: 'login' })
   if (session.data?.active) await router.replace('/home')
 }
 const { job, install } = useInstall()
