@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { onBeforeUnmount, onMounted, ref } from 'vue'
 
-const props = defineProps<{ remote?: boolean }>()
+const props = defineProps<{ remote?: boolean; generating?: boolean }>()
 const composing = ref(false)
 let timer: number | undefined
 onMounted(() => {
@@ -13,7 +13,15 @@ onBeforeUnmount(() => window.clearTimeout(timer))
 
 <template>
   <div class="ag-thinking" role="status" aria-live="polite" aria-atomic="true">
-    <span>{{ remote ? '正在核验证据' : composing ? '正在整理回答' : '正在核对资料' }}</span>
+    <span>{{
+      generating
+        ? '正在生成并核对引用'
+        : remote
+          ? '正在核验证据'
+          : composing
+            ? '正在整理回答'
+            : '正在核对资料'
+    }}</span>
     <span class="dots" aria-hidden="true"><i></i><i></i><i></i></span>
   </div>
 </template>

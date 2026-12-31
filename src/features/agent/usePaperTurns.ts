@@ -134,7 +134,7 @@ export function usePaperTurns(
       },
     })
   }
-  const remote = ref(false),
+  const remote = ref<boolean | 'generate'>(false),
     work = ref(''),
     failure = ref('')
   const pending = shallowRef<AbortController>()
@@ -273,7 +273,8 @@ export function usePaperTurns(
           library: selectedLibrary.value,
           work: work.value,
           previous: prior(turns.value.length),
-          remote: remote.value,
+          remote: !!remote.value,
+          generate: remote.value === 'generate',
           agent: {
             id,
             version: p.app.version,

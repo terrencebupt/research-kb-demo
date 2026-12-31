@@ -77,6 +77,7 @@ watch(retrievalOnly, (only) => {
 })
 const online = computed(() => !isPages && !reuse.value && d.value.kind === '科研')
 const remote = ref(false),
+  generate = ref(false),
   approved = ref(false)
 watch(
   [dataset, mode],
@@ -97,6 +98,12 @@ watch(
   },
   { immediate: true },
 )
+watch(remote, () => {
+  generate.value = false
+})
+watch(generate, () => {
+  approved.value = false
+})
 const limited = ref(false),
   selection = ref<string[]>([]),
   search = ref('')
@@ -131,6 +138,7 @@ function start() {
       target: target.value,
       mode: mode.value,
       remote: remote.value,
+      generate: remote.value && generate.value,
       rules: [...rules.value],
       source: source.value,
       inject: inject.value,
@@ -282,10 +290,17 @@ function start() {
       <label v-if="online" class="check"
         ><input type="checkbox" v-model="remote" />使用服务端模型核验（严格模式）</label
       >
-      <template v-if="remote">
+      <template v-if="remote"
+        ><label
+          >模型职责<select v-model="generate" aria-label="模型职责">
+            <option :value="false">证据审核（规则成文）</option>
+            <option :value="true">受约束生成（逐段校验）</option>
+          </select></label
+        >
         <p>
-          预计调用 0–{{ rows.length }}
-          次，仅发送题目及匹配证据。费用按服务商实际用量结算，当前无单价。失败不会自动降级，重试另计。
+          预计调用 0–{{ rows.length }} 次，仅发送题目及匹配证据{{
+            generate ? '和核准表达' : ''
+          }}。费用按服务商实际用量结算，当前无单价。失败不会自动降级，重试另计。
         </p>
         <label class="check"
           ><input type="checkbox" v-model="approved" />已了解费用并授权本次调用</label

@@ -26,6 +26,7 @@ export const types = ['LLM', 'Embedding', 'Rerank', '其它']
 export const behaviors = ['生成', '向量化', '重排', '其它']
 export const states = ['成功', '失败', '超时', '进行中']
 export type Call = {
+  purpose?: '受约束生成' | '证据审核'
   executionId?: string
   origin?: Execution['origin']
   error?: string
@@ -53,6 +54,7 @@ export function executionCall(e: Execution, app: string | null): Call | undefine
     message: e.answerId ?? e.id,
     app,
     executionId: e.id,
+    purpose: c.purpose,
     origin: e.origin,
     error: e.error,
     name: c.model || '未上报模型',

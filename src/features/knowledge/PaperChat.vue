@@ -19,7 +19,7 @@ const { shelf, error } = usePapers(props)
 const works = computed(() => (shelf.value ? paperWorks(shelf.value) : []))
 const work = ref(String(route.query.work || ''))
 const prompts = computed(() => (shelf.value ? paperPrompts(shelf.value, work.value) : []))
-const remote = ref(false),
+const remote = ref<boolean | 'generate'>(false),
   question = ref(''),
   failure = ref(''),
   body = ref<HTMLDivElement>()
@@ -81,7 +81,8 @@ async function ask() {
         work: work.value,
         question: q,
         previous,
-        remote: remote.value,
+        remote: !!remote.value,
+        generate: remote.value === 'generate',
       },
       ctrl.signal,
       remote.value ? undefined : () => waitForReply(started, ctrl.signal),
@@ -148,9 +149,14 @@ async function ask() {
         <select aria-label="回答模式" v-model="remote" :disabled="!!pending">
           <option :value="false">本地核验</option>
           <option v-if="!isPages" :value="true">DeepSeek 证据审核</option>
+          <option v-if="!isPages" value="generate">DeepSeek 受约束生成</option>
         </select>
       </div>
-      <small v-if="remote">发送问题、候选结论及对应原文摘录至模型服务。请确认材料可外发。</small>
+      <small v-if="remote === 'generate'"
+        >问题、证据摘录和核准表达将发送给 DeepSeek，按调用计费。校验失败时使用本地回答。</small
+      ><small v-else-if="remote"
+        >发送问题、候选结论及对应原文摘录至模型服务。请确认材料可外发。</small
+      >
       <div v-if="prompts.length" class="suggestions" :class="{ compact: recent }">
         <button
           v-for="q in prompts"
@@ -162,7 +168,7 @@ async function ask() {
           {{ q }}
         </button>
       </div>
-      <ReplyProgress v-if="pending" :remote="remote" />
+      <ReplyProgress v-if="pending" :remote="!!remote" :generating="remote === 'generate'" />
       <div v-if="error || failure" role="alert">{{ error || failure }}</div>
       <small v-else-if="shelf && !works.length"
         >尚无可用的已发布论文。<RouterLink :to="'/knowledge/' + library.id"

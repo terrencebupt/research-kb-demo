@@ -49,8 +49,12 @@ const selection = computed(() => {
   if (!e) return ['未采集', '未采集', '未采集']
   const local = !e.request || e.request.upstream === '未调用'
   return [
-    e.selected?.join('、') || (local ? '未调用' : '未采集'),
-    e.restored?.join('、') || (e.restored ? '无需补齐' : local ? '无需补齐' : '未采集'),
+    e.request?.purpose === '受约束生成'
+      ? '使用冻结证据，无需模型选证'
+      : e.selected?.join('、') || (local ? '未调用' : '未采集'),
+    e.request?.purpose === '受约束生成'
+      ? '无需补齐'
+      : e.restored?.join('、') || (e.restored ? '无需补齐' : local ? '无需补齐' : '未采集'),
     task.value.inject === c.value.id
       ? task.value.exercise
         ? 'E1 已换为初稿，其他引用保留'
@@ -408,7 +412,7 @@ onBeforeUnmount(() => serial++)
           </summary>
           <p>
             {{ task.name }} · {{ item.report.legacy ? '科研批次' : 'v' + task.version }} ·
-            {{ task.remote ? '严格模型核验' : '无新增模型调用' }}
+            {{ task.generate ? '严格受约束生成' : task.remote ? '严格模型核验' : '无新增模型调用' }}
           </p>
           <p>库编号 {{ task.target.library }}</p>
           <p>

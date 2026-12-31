@@ -84,7 +84,8 @@ const review = computed(() => {
         question: turn.question,
         work: turn.paperWork,
         answer: turn.paper,
-        remote: !!turn.paper.selected.length,
+        remote:
+          !!turn.paper.selected.length || turn.paper.execution?.request?.upstream === '已响应',
         previous,
       },
     }

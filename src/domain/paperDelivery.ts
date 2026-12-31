@@ -15,7 +15,7 @@ export type Paragraph = {
 }
 export type Delivery = {
   version: '1.1'
-  method: '本地规则' | '模型审核证据，规则成文' | '历史回放'
+  method: '受约束生成' | '本地规则' | '模型审核证据，规则成文' | '历史回放'
   paragraphs: Paragraph[]
   governance?: string
   risks: string[]

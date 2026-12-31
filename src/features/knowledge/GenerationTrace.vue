@@ -87,8 +87,12 @@ function evidence(ids: string[]) {
           </template>
         </dl>
         <details v-if="n === 10 && g.raw">
-          <summary>规则原稿</summary>
+          <summary>{{ g.composition ? '模型草稿（脱敏）' : '规则原稿' }}</summary>
           <p>{{ g.raw }}</p>
+        </details>
+        <details v-if="n === 10 && g.composition?.baseline">
+          <summary>规则基线</summary>
+          <p>{{ g.composition.baseline }}</p>
         </details>
         <details v-if="n === 11 && g.final">
           <summary>实际交付全文</summary>

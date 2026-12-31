@@ -30,7 +30,10 @@ defineEmits<{ open: [c: Entry]; sort: [] }>()
           <td>
             {{ c.message }}
             <template v-if="c.executionId">
-              <small>{{ c.origin }} · 执行 {{ c.executionId }} {{ c.error }}</small>
+              <small
+                >{{ c.origin }}<template v-if="c.purpose"> · {{ c.purpose }}</template> · 执行
+                {{ c.executionId }} {{ c.error }}</small
+              >
               <RouterLink
                 v-if="c.link && c.origin === '正式'"
                 class="text-action"

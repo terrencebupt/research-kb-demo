@@ -1,5 +1,6 @@
 import { safeText } from '../domain/retrievalTrace'
-import { auditResponse, requestAudit, tick } from '../domain/generationTrace'
+import { outlineFor, validateDraft, type DraftCheck } from '../domain/paperGeneration'
+import { auditResponse, requestAudit, generationResponse, tick } from '../domain/generationTrace'
 import {
   beginExecution,
   finishExecution,
@@ -100,7 +101,8 @@ export function checkTransfer(m: Meta, x: Ask, answer: PaperAnswer) {
   if (hit?.input || (hit?.web && x.remote)) throw Error('该问题受限')
   if (
     x.remote &&
-    answer.facts.some((f) => sensitiveHit(m, [f.text, f.label, f.source.quote].join(' ')))
+    (answer.facts.some((f) => sensitiveHit(m, [f.text, f.label, f.source.quote].join(' '))) ||
+      (x.generate && sensitiveHit(m, JSON.stringify(outlineFor(answer)))))
   )
     throw Error('原文含受限词，请使用本地模式')
 }
@@ -162,14 +164,22 @@ export async function consult(
   }
   if (isPages) throw Error('在线体验仅支持浏览器本地核验')
   const prepare = tick()
+  const outline = x.generate ? outlineFor(a) : undefined
+  if (outline && !outline.length) throw Error('证据提纲不可用，未发起生成')
+  const operation = x.generate ? '受约束生成' : '模型核验'
+  let check: DraftCheck | undefined
   const request: NonNullable<Execution['request']> = {
     id: crypto.randomUUID(),
     ms: 0,
     upstream: '未知',
+    purpose: x.generate ? '受约束生成' : '证据审核',
   }
   e.request = request
-  const payload = JSON.stringify(modelInput(x.question, a))
-  requestAudit(e, x.question, a, prepare)
+  const payload = JSON.stringify({
+    ...modelInput(x.question, a),
+    ...(outline ? { mode: 'generate', outline } : {}),
+  })
+  requestAudit(e, x.question, a, prepare, outline)
   const auditStart = tick()
   let recorded = false
   const start = performance.now()
@@ -202,7 +212,7 @@ export async function consult(
       )
         request.model = body.model
       if (Number.isSafeInteger(body?.tokens) && body.tokens > 0) request.tokens = body.tokens
-      e.selected = safeOrder(body?.order)
+      if (!outline) e.selected = safeOrder(body?.order)
     }
     if (!res.ok) {
       const message: Record<number, string> = {
@@ -218,6 +228,21 @@ export async function consult(
       )
     }
     if (!body || !request.model) throw new ModelError('FORMAT', '响应格式异常')
+    if (outline && answer.delivery) {
+      if (body.finish !== 'stop') throw new ModelError('FORMAT', '未收到完整的生成正文')
+      check = validateDraft(a, outline, body.paragraphs)
+      if (!check.paragraphs)
+        throw new ModelError('UNSUPPORTED_DRAFT', check.error || '正文校验失败')
+      answer.delivery.paragraphs = check.paragraphs
+      answer.delivery.method = '受约束生成'
+      answer.model = request.model
+      answer.tokens = request.tokens ?? 0
+      answer.trace.push(check.repair || '模型正文已逐段核对证据与引用')
+      generationResponse(e, auditStart, check)
+      recorded = true
+      e.nodes.push({ name: operation, state: '完成', detail: answer.model })
+      return finishExecution(e, answer, x)
+    }
     const order = e.selected
     if (
       !order?.length ||
@@ -260,14 +285,17 @@ export async function consult(
     const error = err instanceof ModelError ? err : new ModelError('FORMAT', '响应格式异常')
     e.error = error.code
     e.state = '失败'
-    e.nodes.push({ name: '模型核验', state: '失败', detail: error.code })
+    e.nodes.push({ name: operation, state: '失败', detail: error.code })
     if (e.selected)
       e.nodes.push({ name: '原始选择', state: '拦截', detail: e.selected.join('、') || '空' })
     throw error
   } finally {
-    if (!recorded) auditResponse(e, auditStart)
+    if (!recorded) {
+      if (outline) generationResponse(e, auditStart, check)
+      else auditResponse(e, auditStart)
+    }
     request.ms = Math.round(performance.now() - start)
-    const step = e.nodes.find((n) => n.name === '模型核验')
+    const step = e.nodes.find((n) => n.name === operation)
     if (step) {
       step.input = a.facts.map((f) => f.id).join('、')
       step.ms = request.ms

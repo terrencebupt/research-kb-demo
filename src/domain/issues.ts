@@ -84,6 +84,7 @@ export function regression(issue: Issue, single: Run, full: Run, origin?: Run) {
         x.target.library !== origin.target.library ||
         x.source ||
         x.remote !== origin.remote ||
+        !!x.generate !== !!origin.generate ||
         (issue.source.kind === '评测' && JSON.stringify(x.rules) !== JSON.stringify(origin.rules)),
     )
   const before = new Set(issue.baseline!.passed)

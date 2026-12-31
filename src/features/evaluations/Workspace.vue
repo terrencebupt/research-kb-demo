@@ -784,7 +784,7 @@ function act(x: Action) {
           {{ book.libraries.find((l) => l.id === task!.target.library)?.name }} r{{
             task.target.revision
           }}
-          · {{ task.remote ? '严格模型核验' : '本次无模型调用' }}
+          · {{ task.generate ? '严格受约束生成' : task.remote ? '严格模型核验' : '本次无模型调用' }}
         </p>
         <p>
           {{ task.policy }} · {{ task.rules.join('、') }}

@@ -74,6 +74,7 @@ type Entry = Pick<
   | 'dataset'
   | 'revision'
   | 'remote'
+  | 'generate'
   | 'frozen'
   | 'retrievalOnly'
   | 'issueId'
@@ -282,6 +283,7 @@ export async function save(ctx: Context, t: WriteTable, c: Catalog, run: Run) {
     dataset,
     revision,
     remote,
+    generate: run.generate,
     caseIds: run.rows.map((r) => r.id),
     total: run.rows.length,
     done: run.rows.filter((v) => !['待运行', '运行中', '已取消'].includes(v.status)).length,
@@ -822,6 +824,7 @@ export function startTask(ctx: Context, s: Settings, request: string, approved =
       )
         throw Error('请选择有引用的题目')
     } else if ((s.mode === '知识调试') !== !target.app) throw Error('请选择相符的执行目标')
+    if (s.generate && !s.remote) throw Error('生成任务需要启用模型并确认费用')
     if (s.remote && (reuse || isPages || d.kind !== '科研' || !approved))
       throw Error('当前模式不可调用模型或费用未确认')
     if (s.mode === '模拟注入' && !s.rules.includes('引用'))
@@ -852,6 +855,7 @@ export function startTask(ctx: Context, s: Settings, request: string, approved =
       source: reuse ? s.source : undefined,
       inject: s.mode === '模拟注入' ? s.inject : undefined,
       remote: !!s.remote,
+      ...(s.generate ? { generate: true } : {}),
       rules: [...s.rules],
       dataset: s.dataset,
       target,
@@ -993,6 +997,7 @@ async function prepare(
           ' · ' +
           (qcase.trial?.remove.length ? '屏蔽 ' + qcase.trial.remove.join('、') : '无额外屏蔽'),
       )
+      if (run.generate) Object.assign(q, { generate: true })
       const plan = preset ? askPreset(shelf, q, record) : planPaper(shelf, name, q, record)
       transfer(plan, execution)
       const log = captureOf(plan)!

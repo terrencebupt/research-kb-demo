@@ -39,6 +39,7 @@ export type Execution = {
   final?: string[]
   error?: string
   request?: {
+    purpose?: '证据审核' | '受约束生成'
     id: string
     ms: number
     model?: string
@@ -118,7 +119,13 @@ export function finishExecution(e: Execution, a: PaperAnswer, x: Question) {
       e.restored.join('、') || '无需补齐',
       e.restored.length ? '完成' : '跳过',
     )
-  } else if (e.origin === '评测' || e.origin === '调试')
+  } else if (e.request?.purpose === '受约束生成')
+    finish(
+      '正文校验',
+      '冻结证据',
+      a.delivery?.method === '受约束生成' ? '已核对正文和引用' : '生成未通过，使用规则回答',
+    )
+  else if (e.origin === '评测' || e.origin === '调试')
     finish('证据补齐', '本地证据', '没有模型选证结果', '跳过')
   e.answerId = crypto.randomUUID()
   e.final = a.facts.map((f) => f.id)

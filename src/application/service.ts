@@ -1277,7 +1277,13 @@ export async function askPaper(
     })
   let stage: 'consult' | 'check' | 'save' = 'consult'
   try {
-    const answer = await (x.agent ? consultInteractive : consult)(plan, x, signal, fetch, execution)
+    const answer = await (x.agent || x.generate ? consultInteractive : consult)(
+      plan,
+      x,
+      signal,
+      fetch,
+      execution,
+    )
     // Wait outside IndexedDB. Do not publish a cancellable answer to other tabs.
     let presentationMs = 0
     if (!x.remote && beforeDelivery) {

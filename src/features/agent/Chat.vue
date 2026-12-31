@@ -734,7 +734,7 @@ async function rate(turn: string, positive: boolean, rev: number) {
           <div class="reply-heading">
             <span class="reply-icon"><Bot :size="17" /></span><b>{{ config.name }}</b>
           </div>
-          <ReplyProgress :remote="remote" />
+          <ReplyProgress :remote="!!remote" :generating="remote === 'generate'" />
         </div>
       </div>
       <footer v-if="!debug && chosen && !research" class="ag-compose">
@@ -747,7 +747,10 @@ async function rate(turn: string, positive: boolean, rev: number) {
               {{ q }}
             </button>
           </nav>
-          <small v-if="remote"
+          <small v-if="remote === 'generate'"
+            >将问题、证据摘录和核准表达发送给
+            DeepSeek，按调用计费。正文校验失败时使用本地回答。</small
+          ><small v-else-if="remote"
             >将问题与证据摘录发送给 DeepSeek，按调用计费。服务异常时使用本地核验。</small
           >
           <small role="alert" v-if="failure || shelfError"
@@ -796,6 +799,7 @@ async function rate(turn: string, positive: boolean, rev: number) {
               <select v-if="!isPages" aria-label="核验方式" v-model="remote" :disabled="busy">
                 <option :value="false">本地核验</option>
                 <option :value="true">DeepSeek 核验</option>
+                <option value="generate">DeepSeek 受约束生成</option>
               </select>
               <small v-else>本地核验</small>
             </template>

@@ -148,6 +148,7 @@ export function nodesFor(run: Execution, v: TraceView): TraceNode[] {
         '校验',
         '系统补齐',
         '撤回提示缺失',
+        ...(g?.composition ? ['结束原因', '正文比对', '提纲'] : []),
       ])
         delete fields[k]
     const input =

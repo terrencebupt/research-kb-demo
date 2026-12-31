@@ -408,7 +408,8 @@ async function download() {
           {{ data.current.legacy ? '科研批次' : 'v' + task.version }}</b
         >
         <span
-          >{{ task.target.label }} · r{{ task.target.revision }} · {{ task.policy }} ·
+          >{{ task.generate ? '受约束生成 · ' : task.remote ? '证据审核 · ' : ''
+          }}{{ task.target.label }} · r{{ task.target.revision }} · {{ task.policy }} ·
           {{ new Date(task.started).toLocaleString() }}</span
         >
         <RouterLink

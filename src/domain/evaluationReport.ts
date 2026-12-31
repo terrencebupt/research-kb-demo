@@ -270,7 +270,12 @@ export function delta(line: Line) {
   check('题目', (x) => x.question)
   check('执行目标', (x) => x.report.task.target)
   check('评分规则', (x) => [x.report.task.rules, x.report.task.policy])
-  check('模式', (x) => [x.report.task.mode, x.report.task.remote, x.report.task.inject])
+  check('模式', (x) => [
+    x.report.task.mode,
+    x.report.task.remote,
+    !!x.report.task.generate,
+    x.report.task.inject,
+  ])
   check('回答', (x) => x.attempt?.output?.text)
   check('引用', (x) => x.attempt?.output?.sources)
   check('治理状态', (x) => x.attempt?.output?.paper?.answer?.decision?.status)

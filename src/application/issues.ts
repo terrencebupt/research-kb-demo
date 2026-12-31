@@ -632,6 +632,7 @@ async function createTests(m: Meta, t: WriteTable, ctx: Context, i: Issue, c: Bo
       dataset: datasetKey(set),
       rules,
       remote: task.remote,
+      generate: task.generate,
       mode: v.app ? '重新执行' : '知识调试',
       name: set.name,
       version: 1,

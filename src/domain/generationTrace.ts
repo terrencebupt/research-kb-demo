@@ -1,3 +1,4 @@
+import { generationInstruction, type DraftCheck, type Outline } from './paperGeneration'
 import type { Execution } from './paperExecution'
 import type { PaperAnswer } from './paperQA'
 import type { Source } from './agents'
@@ -19,6 +20,7 @@ export type Generation = {
   version: '1.1'
   nodes: Partial<Record<StageNo, StageResult>>
   raw?: string
+  composition?: { baseline?: string; repair?: string; error?: string }
   final?: string
   reviewOrder?: string[]
   rules?: string[]
@@ -92,19 +94,54 @@ export function requestAudit(
   question: string,
   a: PaperAnswer,
   start: ReturnType<typeof tick>,
+  outline?: Outline,
 ) {
   const log = captureOf(e)
   if (!log || !e.request) return
   const prior = journal(log).nodes[9]
   phase(log, 9, start, {
     ...prior?.fields,
-    外部请求: '仅审核证据，不生成正文',
+    外部请求: outline ? '受约束生成' : '仅审核证据，不生成正文',
+    ...(outline ? { 正文来源: '模型按证据提纲成文', 提纲: JSON.stringify(outline) } : {}),
     请求编号: e.request.id,
-    指令: auditInstruction,
+    指令: outline ? generationInstruction : auditInstruction,
     问题: safeText(question),
-    参数: 'temperature 0 · max_tokens 512 · JSON · 非流式',
+    参数: outline
+      ? 'temperature 0 · max_tokens 2048 · JSON · 非流式'
+      : 'temperature 0 · max_tokens 512 · JSON · 非流式',
     证据包: a.facts.map((f) => safeText([f.id, f.label, f.text, f.source.quote].join(' · '))),
   })
+}
+export function generationResponse(
+  e: Execution,
+  start: ReturnType<typeof tick>,
+  check?: DraftCheck,
+) {
+  const log = captureOf(e),
+    req = e.request
+  if (!log || !req) return
+  const g = journal(log)
+  const prior = g.nodes[10]
+  g.composition = { baseline: g.raw, repair: check?.repair, error: check?.error || e.error }
+  g.raw = check?.draft
+  phase(
+    log,
+    10,
+    start,
+    {
+      生成请求: req.id,
+      模型: req.model,
+      上游: req.upstream,
+      HTTP: req.http,
+      实际用量: req.tokens,
+      规则耗时毫秒: prior?.ms,
+      原始观点: check?.paragraphs ? prior?.fields.原始观点 : undefined,
+      原稿校验: !!check?.paragraphs && !check.repair,
+      结束原因: check?.error || e.error || 'stop',
+    },
+    e.error ? '失败' : '完成',
+    check?.error || e.error,
+  )
 }
 export function auditResponse(
   e: Execution,
@@ -170,25 +207,32 @@ export function postProcess(
     {
       交付来源: a?.delivery?.method ?? '本地规则',
       正文比对:
-        g.raw === undefined
-          ? '未采集原稿'
-          : g.raw === g.final
-            ? '正文未改动'
-            : '正文有变化，见前后全文',
+        g.composition && !g.composition.error
+          ? g.composition.repair
+            ? '正文未改动，已恢复引用'
+            : '保留模型正文并绑定原文位置'
+          : g.raw === undefined
+            ? '未采集原稿'
+            : g.raw === g.final
+              ? '正文未改动'
+              : '正文有变化，见前后全文',
       校验: checked === undefined ? '未单独核验' : checked ? '正文与声明一致' : '正文与声明不一致',
       前后校验: compare,
       系统补齐: restored,
       重排涉及: changes,
       最终顺序: final,
-      处置:
-        run?.state === '降级'
+      处置: g.composition
+        ? run?.state === '降级'
+          ? '生成未通过，交付本地规则结果'
+          : g.composition.repair || '生成正文校验通过'
+        : run?.state === '降级'
           ? '审核异常，仅交付本地规则结果'
           : restored.length
             ? '恢复规则要求的遗漏证据'
             : '保留规则结果',
     },
     run?.state === '降级' ? '降级' : '完成',
-    run?.error,
+    g.composition?.error ?? run?.error,
   )
 }
 export function auditDelivery(

@@ -79,6 +79,7 @@ export type Settings = {
   rules: Dimension[]
   mode: Mode
   remote: boolean
+  generate?: boolean
   source?: string
   inject?: string
 }

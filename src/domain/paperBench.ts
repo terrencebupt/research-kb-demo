@@ -532,7 +532,9 @@ export function judge(
     landed: mapped.filter((x) => x.link).length,
     change: isPositive(c) ? pass : null,
     wrongVersion,
-    called: a.selected.length > 0,
+    called:
+      a.selected.length > 0 ||
+      (a.execution?.request?.purpose === '受约束生成' && a.execution.request.upstream === '已响应'),
     failed: false,
     answer: a,
     rawMissing,

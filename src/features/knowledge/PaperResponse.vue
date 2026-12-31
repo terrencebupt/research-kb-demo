@@ -164,7 +164,9 @@ function close(toClaim = false) {
     @keydown.esc.stop="close()"
   >
     <p v-if="answer.model === '本地降级'" role="status" class="fallback">
-      实时选证未完成，本次使用本地证据核验。可在核验过程中查看原因。
+      <template v-if="answer.execution?.request?.purpose === '受约束生成'"
+        >生成未通过，本次显示本地规则回答。可在核验过程中查看原因。</template
+      ><template v-else>实时选证未完成，本次使用本地证据核验。可在核验过程中查看原因。</template>
     </p>
     <PaperBody :answer="answer" :selected="source?.id" inline @inspect="inspect" />
     <p v-if="!answer.delivery" class="summary">
@@ -247,7 +249,11 @@ function close(toClaim = false) {
               {{ citations.length }} 条依据
             </p>
             <p v-if="answer.model === '本地降级'">
-              模型未返回可用的选证结果，回答依据已发布原文整理。
+              {{
+                answer.execution?.request?.purpose === '受约束生成'
+                  ? '模型正文未通过校验或请求失败，已保留原文依据。'
+                  : '模型未返回可用的选证结果，回答依据已发布原文整理。'
+              }}
             </p>
             <p v-if="canEvaluate">如需排查具体环节，请从“评测回答”进入评测中心。</p>
           </template>

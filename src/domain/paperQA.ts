@@ -20,6 +20,7 @@ export type Question = {
   work?: string
   previous?: PaperContext
   remote: boolean
+  generate?: boolean
 }
 export type Claim = {
   endpoint?: string

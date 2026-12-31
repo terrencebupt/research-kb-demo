@@ -71,7 +71,8 @@ const emit = defineEmits<{ select: [number]; evidence: [string] }>()
           <code>{{ e.fingerprint || '未采集原件指纹' }}</code>
         </p>
       </details>
-      <template v-if="run.request">
+      <template v-if="run.request"
+        ><small v-if="run.request.purpose">{{ run.request.purpose }}</small>
         <p>
           {{ run.request.upstream === '已响应' ? '调用' : '请求' }} ID
           <code>{{ run.request.id }}</code>
