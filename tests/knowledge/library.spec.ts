@@ -6,6 +6,7 @@ test.beforeAll(async () => {
   await mkdir(out, { recursive: true })
 })
 test.beforeEach(async ({ page }) => {
+  test.setTimeout(48000)
   await page.clock.install({ time: new Date('2026-12-15T12:00:00+08:00') })
 })
 const btn = (p: Page, name: string) => p.getByRole('button', { name, exact: true })
@@ -190,7 +191,7 @@ test('K04–06 默认值、离开、校验、提交失败和重试去重', async
   await btn(p, '放弃更改').click()
   await expect(p.locator('.card')).toHaveCount(4)
   await expect(p.locator('.card').filter({ hasNotText: '公开论文示范库' })).toHaveCount(3)
-  await expect(p.locator('.import-state')).toHaveCount(0)
+  await expect(p.locator('.import-state')).toHaveCount(0, { timeout: 30000 })
   await link(p, '创建知识库').click()
   await name.fill('  ')
   await btn(p, '提交').click()

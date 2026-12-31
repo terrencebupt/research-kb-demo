@@ -395,12 +395,22 @@ export function readAgentTurns(ctx: Context, id: string, purpose: 'export' | 'co
   })
 }
 // 搜索、打开及跨标签确认都以事务中的最新授权为准。
-export async function readCatalog({ context, authRevision, knowledge }: Snapshot) {
+export async function readCatalog({ context, authRevision, knowledge, installation }: Snapshot) {
   return transact('readonly', async (m) => {
     validate(m, context)
+    // During the first import, a document may publish between the two
+    // catalogue reads of one article. Only tolerate those additive writes.
+    // Recompute every hit from the current authorized catalogue below.
+    const changes = m.knowledge.accessRevision - knowledge.accessRevision
+    const additions =
+      installation &&
+      m.paperInstall &&
+      (!installation.library || installation.library === m.paperInstall.library)
+        ? (m.paperInstall.additions ?? 0) - installation.additions
+        : 0
     if (
       authRevision !== m.authRevision + (context.generation ?? 0) ||
-      knowledge.accessRevision !== m.knowledge.accessRevision
+      (changes !== 0 && !(changes > 0 && changes === additions))
     )
       throw new StaleSessionError('授权范围已更新')
     const hits = kbHits(m.knowledge, context.role)

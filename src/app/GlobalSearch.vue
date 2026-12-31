@@ -43,22 +43,6 @@ function close() {
   field.value = searchInput('')
 }
 watch([() => route.fullPath, () => searchScope(session.data)], close)
-// Background imports invalidate old hits, while the user's query stays active.
-watch(
-  () => session.data?.knowledge.accessRevision,
-  () => {
-    if (!show.value || composing) return invalidate()
-    const item = matches.value[active.value]
-    change(
-      term.value,
-      0,
-      item
-        ? { term: term.value, path: docPath(item), scroll: list.value?.scrollTop ?? 0 }
-        : undefined,
-    )
-  },
-  { flush: 'sync' },
-)
 onBeforeUnmount(invalidate)
 function highlight(index: number) {
   active.value = Math.max(0, Math.min(index, matches.value.length - 1))

@@ -164,9 +164,11 @@ test('T09 / T10 从空库到三份原件、治理、单题报告与跨标签撤�
   }
   await visit(p, lib + '/health/issues?view=papers')
   await p
-    .getByRole('link', { name: /查看详情 肺炎发生率.*正式版/ })
+    .getByRole('link', { name: /查看详情 肺炎发生率.*aimr-0125[.]pdf/ })
     .first()
     .click()
+  await expect(p.locator('.difference')).toContainText('0.039')
+  await expect(p.locator('.difference')).toContainText('0.112')
   await p.getByLabel('复核说明').fill('本库核验第 3、12、1 页')
   await click(p, '确认差异')
   await expect(p.locator('.timeline')).toContainText('本库核验')
