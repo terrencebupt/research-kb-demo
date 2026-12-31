@@ -16,6 +16,7 @@ import {
   citationAccess,
   canReadAnswer,
   canViewTurn,
+  turnSources,
   unavailableAnswer,
   type Citation,
 } from './citations'
@@ -294,14 +295,17 @@ function newJob(m: Meta, r: Role, name: string, source: Source, module: string, 
           throw Error('来源版本已变化，请重新申请')
         }
         if (t.answer !== answer) throw Error('原回答已变化，请重新申请')
-        return t.sources.map(({ library, item, v, summary, paperRevision, paperApp }) => ({
-          library,
-          item,
-          v,
-          summary,
-          ...(paperApp ? { paperApp } : {}),
-          ...(paperRevision !== undefined ? { paperRevision } : {}),
-        }))
+        return turnSources(t).map(
+          ({ library, item, v, summary, paperRevision, paperApp, paperArchive }) => ({
+            library,
+            item,
+            v,
+            summary,
+            ...(paperApp ? { paperApp } : {}),
+            ...(paperArchive ? { paperArchive } : {}),
+            ...(paperRevision !== undefined ? { paperRevision } : {}),
+          }),
+        )
       })
     }
     const answers = source.app

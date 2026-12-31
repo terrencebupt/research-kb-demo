@@ -27,6 +27,13 @@ const queue = chosen.length ? [...new Set(chosen)] : [...suites]
 const root = 'artifacts/platform'
 await mkdir(root, { recursive: true })
 const results = []
+// Home now installs the public library in every suite, including the original platform suites.
+if (
+  process.env.GITHUB_ACTIONS === 'true' &&
+  process.env.AIS_PAPER_DIR === 'artifacts/integration'
+) {
+  await import('./fetch-originals.mjs')
+}
 // Run the loopback HTTP suite alongside the research UI on the same runner.
 // Keep the browser results even when a server assertion fails.
 if (queue.includes('research')) {

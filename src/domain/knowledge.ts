@@ -420,7 +420,10 @@ export function kbHits(k: Knowledge, who: Role, day = beijing()): ArticleSummary
               id: i.id,
               scope: lib.name,
               title: v.title,
-              text: v.summary,
+              text:
+                lib.research && v.paperIndex
+                  ? [...Object.values(v.paperIndex), v.summary].join(' ')
+                  : v.summary,
               qa: i.kind === 'qa',
               similar: v.similar,
             },

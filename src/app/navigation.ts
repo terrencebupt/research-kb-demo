@@ -1,5 +1,6 @@
 import {
   House,
+  ClipboardCheck,
   Monitor,
   Bot,
   Database,
@@ -39,6 +40,8 @@ import {
   Package,
   type LucideIcon,
 } from 'lucide-vue-next'
+import { evaluationRoles } from '../domain/evaluationAccess'
+import { center } from './evaluationRoutes'
 import type { Role } from '../domain/model'
 
 export type Entry = {
@@ -141,6 +144,15 @@ export const main: Entry[] = [
     icon: MessageCircleQuestion,
     roles: ['a', 'editor'],
   },
+  {
+    pageId: 'P25',
+    workPackage: 'W08',
+    label: '评测中心',
+    path: center,
+    group: '知识治理',
+    icon: ClipboardCheck,
+    roles: evaluationRoles,
+  },
 ]
 import { adminGroups } from '../domain/permissions'
 export { adminGroups }
@@ -225,7 +237,13 @@ export function groups<T extends { group: string }>(rows: T[]) {
     items: rows.filter((item) => item.group === label),
   }))
 }
-export function canEnter(role: Role, menu: string, rights?: string[]) {
+export function canEnter(role: Role, menu: string, rights?: string[], hasTarget = true) {
+  if (menu === center)
+    return (
+      evaluationRoles.includes(role) &&
+      hasTarget &&
+      (!rights || rights.includes('agent.查看') || rights.includes('knowledge.查看'))
+    )
   if (menu === '/inbox') return true
   if (menu.startsWith('/setting/'))
     return (

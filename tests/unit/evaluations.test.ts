@@ -2,7 +2,13 @@ import { applyAgent } from '../../src/application/agents'
 import { failAnswer, pendingAnswers } from '../../src/application/agentAnswers'
 import { issueBoard, actIssue, registerIssue } from '../../src/application/issues'
 import type { Command, Origin } from '../../src/domain/issues'
-import { archiveBatches, readReport } from '../../src/application/evaluations'
+import {
+  createCitationExercise,
+  runExperiment,
+  archiveBatches,
+  readReport,
+  verifyEvaluationAccess,
+} from '../../src/application/evaluations'
 import {
   selectReport,
   exportReport,
@@ -11,6 +17,7 @@ import {
   executionDifference,
   compare,
 } from '../../src/domain/evaluationReport'
+import { experiments } from '../../src/domain/paperFaults'
 import { bench, injections } from '../../src/domain/paperBench'
 import { textOf } from '../../src/domain/paperQA'
 import { openPreset } from '../../src/application/researchPreset'
@@ -213,11 +220,17 @@ it('503 严格失败，单题重试保留记录，回放锁定重试前结果', 
   expect(next.rows).toHaveLength(20)
   expect(next.rows[0].attempts).toHaveLength(2)
   expect(latest(next.rows[0])?.output).toBeDefined()
+  const { readUsage } = await import('../../src/application/service')
   const confirmed = vi.mocked(fetch).mock.calls.length - 1
   const recorded = () => calls(m, 'a', '本地记录').rows.filter((c) => c.origin === '评测')
   expect(recorded()).toHaveLength(confirmed)
   vi.mocked(fetch).mockClear()
   expect((await finish(replay)).rows[0].status).toBe('失败')
+  const usage = await readUsage(ctx, '本地记录')
+  expect(usage.activity.filter((v) => v.kind === '请求失败')).toHaveLength(1)
+  expect(usage.activity.filter((v) => v.kind === '实时执行')).toHaveLength(confirmed)
+  expect(usage.activity.filter((v) => v.kind === '历史回放')).toHaveLength(20)
+  m.paperDebugCalls!.push(structuredClone(m.paperDebugCalls![0]))
   expect(recorded()).toHaveLength(confirmed)
   agents(m).find((a) => a.id === s.target.app)!.deleted = true
   expect(recorded()).toHaveLength(0)
@@ -272,6 +285,34 @@ it('科研模拟保留原始证据与轨迹，以副本实际缺失的引用触�
   expect((await getTask(ctx, base.id)).rows).toEqual(base.rows)
 })
 
+it('P30 按当前权限验证六类副本，清除故障后独立复跑，正式任务、会话与治理保持不变', async () => {
+  const s = await setup('20')
+  const run = await finish(await startTask(ctx, s, 'isolated'))
+  const before = structuredClone(m)
+  for (const x of experiments) {
+    const test = await runExperiment(ctx, run.id, x.code)
+    expect(test.copy.errors, x.code).toEqual([x.expected])
+    expect(test.original.errors).toEqual([])
+    if (x.code === 'F05') {
+      expect(test.copy.summary).toBe(test.original.summary)
+      expect(test.copy.check.declared).toEqual(test.original.check.declared)
+      expect(test.copy.check.actual?.page).toBe(21)
+    }
+    if (x.code === 'F04') {
+      expect(test.copy.summary).toContain('0.039')
+      expect(test.copy.withdrawal).toBeUndefined()
+    }
+    if (x.code === 'F06') expect(test.copy.check.actual).toBeUndefined()
+    const restored = await runExperiment(ctx, run.id, x.code, true)
+    expect(restored.copy).toEqual(test.original)
+    expect(restored.success).toBe(true)
+  }
+  expect(await getTask(ctx, run.id)).toEqual(run)
+  expect(m).toEqual(before)
+  expect(fetch).not.toHaveBeenCalled()
+  await expect(runExperiment({ ...ctx, role: 'editor' }, run.id, 'F05')).rejects.toThrow()
+  await expect(runExperiment(ctx, run.id, 'B01')).rejects.toThrow()
+})
 it('P21 对齐 70 题快照、逐条指标、屏蔽与追问条件，以及导出的实际对象', async () => {
   const s = await setup('70')
   const finished = await finish(await startTask(ctx, s, 'report'))
@@ -282,7 +323,7 @@ it('P21 对齐 70 题快照、逐条指标、屏蔽与追问条件，以及导�
     '137/137',
     '138/139',
     '147/147',
-    '0/70',
+    '0/66',
   ])
   for (const [i, l] of v.lines.entries()) {
     expect(l.item.question.trial).toEqual(bench[i])
@@ -322,7 +363,7 @@ it('P21 对齐 70 题快照、逐条指标、屏蔽与追问条件，以及导�
   })
   expect(selectReport(current, undefined, { metric: '版本不符', part: '命中' }).entries).toEqual([])
   expect(
-    selectReport(current, undefined, { search: '不存在' }).cards.every((c) => c.ratio === '未测'),
+    selectReport(current, undefined, { search: '不存在' }).cards.every((c) => c.ratio === '不适用'),
   ).toBe(true)
   expect(fetch).not.toHaveBeenCalled()
 })
@@ -352,7 +393,7 @@ it('P21 同题比较双向核对新增、修复、持续、均通过、不可比
   await expect(readReport(ctx, 'changed', 'base')).rejects.toThrow('不可用')
   expect(fetch).not.toHaveBeenCalled()
 })
-it('P21 保存科研批次不重跑历史，缺失明细显示未测，六个注入只改副本', async () => {
+it('P21 保存科研批次不重跑历史，缺失明细不补算，六个注入只改副本', async () => {
   const shelf = openPreset()
   const row = publicTrial(shelf, 'A01')
   delete row.proofs
@@ -372,7 +413,7 @@ it('P21 保存科研批次不重跑历史，缺失明细显示未测，六个注
   }
   await archiveBatches(ctx, [b])
   const { current } = await readReport(ctx, b.id)
-  expect(selectReport(current, undefined, {}).cards[2].ratio).toBe('未测')
+  expect(selectReport(current, undefined, {}).cards[2].ratio).toBe('不适用')
   expect(current.task.rows[0].attempts[0].output?.trace).toBeUndefined()
   expect(injections).toHaveLength(6)
   for (const f of injections) {
@@ -517,6 +558,8 @@ it('P22 正式反馈先改写复核，分派校验，知识修订全量新增退
       })
     }
   }
+  expect((await detail(id)).info.failed?.text).toBe('示例回答')
+  expect((await detail(id)).comparison?.run).toBe(tests.single)
   await expect(doIssue(id, close)).rejects.toThrow('未处置')
   const lost = (await detail(id)).results!.lost
   expect(lost.map((x) => x.id)).toEqual(['TR-02'])
@@ -565,4 +608,244 @@ it('P22 非注入失败与后续模拟分开登记，跨身份只允许被分派
   await expect(
     actIssue(editor, id, assigned.revision, { op: '分派', owner: 'a' }),
   ).rejects.toThrow()
+})
+
+it('P25 撤销应用或库内证据后，历史计数、任务详情、报告与导出前复查同步收回', async () => {
+  const settings = await setup()
+  const run = await finish(await startTask(ctx, settings, 'withdraw'))
+  const g = agents(m).find((a) => a.id === settings.target.app)!
+  expect((await workspace(ctx)).tasks.map((t) => t.id)).toEqual([run.id])
+  expect((await readReport(ctx, run.id)).target.app).toBe(g.id)
+  g.deleted = true
+  expect((await workspace(ctx)).tasks).toEqual([])
+  await expect(getTask(ctx, run.id)).rejects.toThrow()
+  await expect(readReport(ctx, run.id)).rejects.toThrow()
+  g.deleted = false
+  const l = m.knowledge.libraries.find((l) => l.id === 'A')!
+  const doc = l.items.find((i) => i.id === 'X')!
+  doc.state = '已删除'
+  const book = await workspace(ctx)
+  expect(book.datasets).toHaveLength(0)
+  expect(book.tasks).toHaveLength(0)
+  await expect(readReport(ctx, run.id)).rejects.toThrow()
+  expect(fetch).not.toHaveBeenCalled()
+})
+
+it('P25 冻结归档按目标授权读取，撤销示范应用后不再计数或允许导出', async () => {
+  const shelf = openPreset()
+  const b: Batch = {
+    id: 'p25',
+    ids: ['B01'],
+    owner: ctx.role,
+    started: 1,
+    rows: [publicTrial(shelf, 'B01')],
+    remote: false,
+    library: presetId,
+    policy: 'P6.1',
+    revision: shelf.revision,
+    sources: [],
+    access: 0,
+  }
+  await archiveBatches(ctx, [b])
+  const a = agents(m).find((a) => a.preset === 'papers')!
+  expect((await workspace(ctx)).archives.map((v) => v.id)).toEqual(['p25'])
+  const report = await readReport(ctx, b.id)
+  expect(report.current.task.rows[0].id).toBe('B01')
+  expect(report.target.app).toBe(a.id)
+  await verifyEvaluationAccess(ctx, presetId, a.id)
+  a.deleted = true
+  expect((await workspace(ctx)).archives).toHaveLength(0)
+  await expect(verifyEvaluationAccess(ctx, presetId, a.id)).rejects.toThrow()
+  await expect(readReport(ctx, b.id)).rejects.toThrow()
+  expect(fetch).not.toHaveBeenCalled()
+})
+
+it('P29 指定题号、刷新后继续、子集回放、失败来源及处理状态均按题号定位', async () => {
+  const settings = await setup()
+  for (const caseIds of [[], ['TR-02', 'TR-02'], ['missing']])
+    await expect(startTask(ctx, { ...settings, caseIds }, 'bad')).rejects.toThrow()
+  const task = await startTask(ctx, { ...settings, caseIds: ['TR-03', 'TR-02'] }, 'part')
+  const paused = await updateTask(ctx, task.id, task.revision, { op: '暂停' })
+  expect(await getTask(ctx, task.id)).toEqual(paused)
+  const run = await finish(await updateTask(ctx, task.id, paused.revision, { op: '继续' }))
+  expect(run.rows.map((r) => [r.id, r.status])).toEqual([
+    ['TR-02', '通过'],
+    ['TR-03', '通过'],
+  ])
+  await expect(
+    startTask(ctx, { ...settings, mode: '回放评分', source: task.id, caseIds: ['TR-01'] }, 'wrong'),
+  ).rejects.toThrow('范围')
+  const copy = await finish(
+    await startTask(
+      ctx,
+      { ...settings, mode: '模拟注入', source: task.id, caseIds: ['TR-03'], inject: 'TR-03' },
+      'copy',
+    ),
+  )
+  const out = latest(copy.rows[0])!.output!
+  expect(out.text).toEqual(latest(run.rows[1])?.output?.text)
+  expect(out.trace).toEqual(latest(run.rows[1])?.output?.trace)
+  expect(out.checksTrace?.parent).toBe(out.trace.id)
+  expect(out.sources).toEqual([])
+  await registerIssue(ctx, {
+    kind: '评测',
+    run: copy.id,
+    row: 'TR-03',
+    ref: latest(copy.rows[0])!.id,
+  })
+  const { current, previous } = await readReport(ctx, 'copy', 'part')
+  expect(compare(current, previous).map((l) => l.change)).toEqual(['新增失败', '不可比'])
+  const scope = { faultType: '引用不符', result: '未通过', progress: '待处理' }
+  expect(selectReport(current, previous, scope).entries.map((x) => x.id)).toEqual(['TR-03'])
+  expect(exportReport(current, previous, scope).rows[0].question).toBe(sampleCases[2].question)
+  expect(fetch).not.toHaveBeenCalled()
+})
+it('P29 科研题仅跑 B01 且可按稿别和题号下钻，旧对照缺题不合并', async () => {
+  const settings = await setup('20')
+  const run = await finish(await startTask(ctx, { ...settings, caseIds: ['B01'] }, 'b'))
+  const { current } = await readReport(ctx, run.id)
+  for (const edition of ['正式版', '预印本', '撤回声明']) {
+    const view = selectReport(current, undefined, { edition, search: 'b01', metric: '原文落点' })
+    expect(view.entries.map((x) => x.id)).toEqual(['B01', 'B01', 'B01'])
+    expect(view.visible[0].item.question.id).toBe('B01')
+  }
+  expect(run.rows.map((r) => r.status)).toEqual(['通过'])
+  const nodes = latest(run.rows[0])!.output!.trace.nodes
+  for (const name of [
+    '可用范围',
+    '召回',
+    '稿件对齐',
+    '治理决定',
+    '选证',
+    '证据补齐',
+    '引用绑定',
+    '评分',
+  ]) {
+    const step = nodes.find((x) => x.name === name)
+    expect(step?.input, name).toBeTruthy()
+    expect(step?.ms, name).toBeGreaterThanOrEqual(0)
+  }
+  expect(fetch).not.toHaveBeenCalled()
+})
+
+it('P30 取消与未完成只报进度，失败保留在计划分母，筛选和导出同步', async () => {
+  const s = await setup('20')
+  const run = await startTask(ctx, s, 'progress')
+  await stepTask(ctx, run.id, run.revision)
+  const { current } = await readReport(ctx, run.id)
+  for (const state of ['运行中', '已取消', '已暂停', '待评审', '已完成'] as const) {
+    current.task.state = state
+    const exported = exportReport(current, undefined, {})
+    expect(exported.metrics).toEqual([])
+    expect(exported.progress).toMatchObject({ done: 1, planned: 20, complete: false })
+  }
+  const done = await finish(await getTask(ctx, run.id))
+  const completed = { ...current, task: done }
+  done.rows[1] = { id: 'A02', status: '失败', attempts: [] }
+  const report = exportReport(completed, undefined, { metric: '执行失败', part: '命中' })
+  expect(report.progress).toMatchObject({ failed: 1, planned: 20, complete: true })
+  expect(report.metrics[0].ratio).toBe('18/20')
+  expect(report.objects).toEqual([{ id: 'A02', label: 'A02', hit: true }])
+  expect(report.rows.map((x) => x.id)).toEqual(['A02'])
+})
+it('P30 只按有要求且可判定的题计错稿，缺引、无法验证和多链接按各自对象计数', async () => {
+  const run = await finish(await startTask(ctx, await setup('20'), 'checks'))
+  const { current } = await readReport(ctx, run.id)
+  function output(id: string) {
+    return latest(current.task.rows.find((v) => v.id === id)!)!.output!
+  }
+  const ratio = (metric: string, search = '') =>
+    selectReport(current, undefined, { metric, search }).active!.ratio
+  expect(ratio('版本不符')).toBe('0/18')
+  expect(ratio('版本不符', 'X01')).toBe('不适用')
+  expect(ratio('差异漏报', 'A01')).toBe('0/1')
+  expect(ratio('差异误报', 'A01')).toBe('不适用')
+  output('A03').sources = []
+  const unresolved = output('A04').paper!.verification!.checks[0]
+  unresolved.error = '无法验证'
+  expect(ratio('缺引', 'A03')).toBe('1/1')
+  expect(ratio('原文落点', 'A03')).toBe('不适用')
+  expect(ratio('引用正确', 'A03')).toBe('0/1')
+  expect(ratio('无法验证', 'A04')).toBe('1/1')
+  expect(ratio('引用正确', 'A04')).toBe('0/1')
+  expect(ratio('原文落点', 'A04')).toBe('0/1')
+  for (const x of output('B01').paper!.verification!.checks.slice(0, 2)) {
+    x.foreign = true
+    x.error = '实际目标错'
+  }
+  expect(ratio('版本不符')).toBe('1/16')
+  expect(ratio('引用正确', 'B01')).toBe('1/3')
+  expect(ratio('原文落点', 'B01')).toBe('1/3')
+  output('A05').sources.pop()
+  expect(ratio('引用正确', 'A05')).toBe('1/2')
+  expect(ratio('原文落点', 'A05')).toBe('2/2')
+  output('A05').paper!.difference = 'method'
+  output('B01').paper!.difference = 'none'
+  output('B01').trace.restored = ['E1', 'E2']
+  output('B03').paper!.verification!.missedWithdrawal = true
+  expect(ratio('系统补齐')).toBe('2 次')
+  expect(ratio('差异误报')).toBe('1/3')
+  expect(ratio('差异漏报')).toBe('1/6')
+  expect(ratio('漏报撤回', 'B03')).toBe('1/1')
+})
+
+it('P31 T07 只换 E1，登记去重、关联变更、原配置单题复测和重开，失败原件保持只读', async () => {
+  const s = await setup('20')
+  const base = await finish(await startTask(ctx, { ...s, caseIds: ['B01'] }, 'original'))
+  const origin = point(base, 'B01')
+  await expect(createCitationExercise(ctx, base.id, 'stale')).rejects.toThrow()
+  const failed = await createCitationExercise(ctx, base.id, origin.ref)
+  const p = latest(failed.rows[0])!.output!
+  expect(p.sources.map((x) => x.page)).toEqual([12, 12, 1])
+  expect(p.text).toBe(latest(base.rows[0])!.output!.text)
+  expect(p.paper?.verification?.checks.map((x) => x.error)).toEqual([
+    '跨稿件错引',
+    undefined,
+    undefined,
+  ])
+  expect(failed.rows[0].status).toBe('未通过')
+  expect(latest(failed.rows[0])!.checks.检索).toBe(true)
+  const { current, previous } = await readReport(ctx, failed.id, base.id)
+  expect(executionDifference(compare(current, previous)[0])).toContain('引用绑定')
+  expect(selectReport(current, previous, { faultType: '检索未命中' }).entries).toHaveLength(0)
+  await expect(
+    updateTask(ctx, failed.id, failed.revision, { op: '重试', id: 'B01' }),
+  ).rejects.toThrow('锁定')
+  const source = point(failed, 'B01')
+  const id = await registerIssue(ctx, source)
+  expect(await registerIssue(ctx, source)).toBe(id)
+  const original = await detail(id)
+  expect(original.issue.responsibility).toBe('引用定位')
+  expect(original.issue.baseline?.run).toBe(base.id)
+  expect(original.info.initial?.matches).toBe(3)
+  expect(original.info.failed?.matches).toBe(2)
+  await doIssue(id, { op: '变更', kind: '模拟注入', note: '恢复正式版原行' })
+  await expect(doIssue(id, close)).rejects.toThrow('三条引用')
+  const issue = await doIssue(id, { op: '验证' })
+  await expect(doIssue(id, close)).rejects.toThrow('三条引用')
+  const abandoned = await getTask(ctx, issue.retest!.run)
+  await updateTask(ctx, abandoned.id, abandoned.revision, { op: '取消' })
+  await expect(doIssue(id, close)).rejects.toThrow('三条引用')
+  const next = await doIssue(id, { op: '验证' })
+  const run = await finish(await getTask(ctx, next.retest!.run))
+  expect(run.target).toEqual(base.target)
+  expect(run.rules).toEqual(base.rules)
+  expect(latest(run.rows[0])?.output?.trace.id).not.toBe(p.trace.id)
+  expect((await detail(id)).retest?.summary.matches).toBe(3)
+  expect((await doIssue(id, close)).outcome).toBe('模拟恢复')
+  expect((await getTask(ctx, run.id)).sealed).toBe(true)
+  const tracked = async () => (await readReport(ctx, run.id)).current.tracking?.[0]
+  expect(await tracked()).toMatchObject({ state: '已关闭', related: id })
+  await doIssue(id, { op: '重开', note: '重新核查原图' })
+  expect((await detail(id)).issue.retest).toBeUndefined()
+  expect(await tracked()).toMatchObject({ state: '待处理', related: id })
+  expect(await getTask(ctx, base.id)).toEqual(base)
+  expect(await getTask(ctx, failed.id)).toEqual(failed)
+  const { readUsage } = await import('../../src/application/service')
+  const usage = await readUsage(ctx, '本地记录')
+  expect(usage.activity.map((v) => v.kind).sort()).toEqual(
+    ['本地核验', '本地核验', '模拟故障'].sort(),
+  )
+  expect(usage.rows).toEqual([])
+  expect(fetch).not.toHaveBeenCalled()
 })

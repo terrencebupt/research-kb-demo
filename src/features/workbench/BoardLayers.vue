@@ -9,10 +9,16 @@ const { task, taskId, removeType, removing, selected, remove, issue } = props.to
   <SurfaceLayer v-if="task?.task" mode="drawer" title="待办详情" :width="430" @close="taskId = ''">
     <div class="stack">
       <div class="fields">
-        <span class="tag-small">{{ task.task.status }}</span><strong>{{ task.title }}</strong>
+        <span class="tag-small">{{ task.task.paperState ?? task.task.status }}</span><strong>{{
+          task.title
+        }}</strong>
       </div>
       <p>{{ task.task.detail }}</p>
       <dl>
+        <template v-if="task.task.paperState"
+          ><dt>问题编号</dt>
+          <dd>{{ task.task.id }}</dd></template
+        >
         <dt>发起人</dt>
         <dd>{{ person(task.author) }}</dd>
         <dt>当前处理人</dt>

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useSession } from '../../application/session'
 import ExecutionTrace from '../knowledge/ExecutionTrace.vue'
 import { computed, shallowRef, ref, nextTick, watch } from 'vue'
 import { X, BookOpen, ClipboardCheck } from 'lucide-vue-next'
@@ -12,8 +13,15 @@ const props = defineProps<{
   answer: PaperAnswer
   canEvaluate: boolean
   active: boolean
+  audit?: boolean
 }>()
 const emit = defineEmits<{ evaluate: []; inspect: [] }>()
+const session = useSession()
+const issue = computed(() =>
+  session.data?.paperIssues?.find(
+    (i) => i.issueId === props.answer.decision?.issueId && i.library === props.answer.library,
+  ),
+)
 const library = computed(() =>
   props.answer.library === presetId ? undefined : props.answer.library,
 )
@@ -81,6 +89,9 @@ function close() {
 </script>
 <template>
   <div class="paper-response" @keydown.esc="close">
+    <p v-if="answer.model === '本地降级'" role="status" class="fallback">
+      实时选证未完成，本次使用本地证据核验。可在核验过程中查看原因。
+    </p>
     <p class="summary">
       <template v-for="(part, j) in parts(answer)" :key="j">
         <button
@@ -128,7 +139,10 @@ function close() {
         </div>
       </template>
       <template #tools>
-        <details>
+        <RouterLink v-if="issue && !audit" class="text-action" :to="issue.path"
+          >查看治理记录</RouterLink
+        >
+        <details v-if="!audit">
           <summary>核验过程</summary>
           <p>{{ answer.model }} {{ answer.tokens ? ' · ' + answer.tokens + ' tokens' : '' }}</p>
           <p v-for="line in answer.trace" :key="line">{{ line }}</p>
@@ -163,10 +177,18 @@ function close() {
       <p v-if="retracted(source)" class="withdrawn">
         此稿已撤回，数据仅供追溯。请核对正式版和作者声明。
       </p>
-      <blockquote>{{ source.source.quote }}</blockquote>
       <OriginalEvidence
-        :key="[source.source.item, source.source.index, source.id, source.metric].join('/')"
+        :key="
+          [
+            answer.execution?.id,
+            source.source.item,
+            source.source.index,
+            source.id,
+            source.metric,
+          ].join('/')
+        "
         :claim="source"
+        :answer-id="answer.execution?.answerId"
         :edition="paper"
         :library="library"
         :revision="shelf.revision"
@@ -236,12 +258,18 @@ function close() {
 .facts span span {
   color: #a0440f;
 }
+.fallback {
+  color: #915009;
+  font-size: 13px;
+  line-height: 1.6;
+}
 .summary {
   font-size: 16px;
   line-height: 1.9;
   font-weight: 400;
 }
 .summary strong {
+  white-space: nowrap;
   font-weight: 600;
 }
 .cite {
@@ -324,7 +352,7 @@ summary:hover {
   margin-left: 8px;
   color: var(--secondary);
 }
-blockquote {
+.reader :deep(blockquote) {
   margin: 9px 0 0;
   padding: 9px 12px;
   background: var(--soft);
@@ -362,6 +390,11 @@ blockquote {
     grid-template-columns: 78px minmax(0, 1fr);
     gap: 5px;
     font-size: 13px;
+  }
+  .fallback {
+    color: #915009;
+    font-size: 13px;
+    line-height: 1.6;
   }
   .summary {
     font-size: 15px;

@@ -2,7 +2,7 @@ import { access, agents, official, type Agent, type Turn } from '../domain/agent
 import { roles, stamp, type Meta, type Role } from '../domain/model'
 import { resolveFeedback, type Resolution } from '../domain/feedback'
 import { examples, exampleTurns } from '../domain/operationSamples'
-import { viewTurn, canInspectAgent as authorized } from './agentAnswers'
+import { viewTurn, canListPaperTurn, canInspectAgent as authorized } from './agentAnswers'
 import { usable } from './agentSources'
 
 export type OperationCommand = Resolution & {
@@ -63,13 +63,28 @@ export function operationView(m: Meta, r: Role, sample = '', now = Date.now()) {
   const rows = apps.flatMap((a) => {
     const rounds = new Map<string, number>()
     return turns(a, sample).flatMap((t) => {
-      if (!valid(t) || seen.has(t.answerId!)) return []
+      if (!valid(t) || seen.has(t.answerId!) || !canListPaperTurn(m, r, a, t)) return []
       seen.add(t.answerId!)
       const group = JSON.stringify([t.user, t.thread, t.channel])
       const round = (rounds.get(group) ?? 0) + 1
       rounds.set(group, round)
       const y = sample && t.sources[0]?.item === 'Y'
       const safe = y && sample !== '来源失效' && usable(m, r, 'B') ? t : viewTurn(m, r, t, a)
+      const paper = safe.paper
+      // A parent is an independent historical record. Never broaden permissions via its child.
+      const parent =
+        paper?.execution?.parent &&
+        a.turns.find(
+          (v) =>
+            v.id === paper.execution?.parent &&
+            v.thread === t.thread &&
+            v.channel === t.channel &&
+            v.user === t.user &&
+            v.paper?.library === paper.library &&
+            valid(v) &&
+            canListPaperTurn(m, r, a, v),
+        )
+      const previous = parent ? viewTurn(m, r, parent, a) : undefined
       const hidden = t.sources.length > 0 && !safe.sources.length
       const config = t.debug ?? a.versions[t.version - 1]?.config
       const f = official(t) ? safe.feedback : undefined
@@ -86,6 +101,29 @@ export function operationView(m: Meta, r: Role, sample = '', now = Date.now()) {
           answerId: t.answerId!,
           execution: sample ? undefined : (safe.paper?.execution ?? safe.localExecution),
           question: safe.question,
+          research: paper
+            ? {
+                library: paper.library,
+                revision: paper.revision,
+                mode:
+                  paper.model === '本地降级'
+                    ? '本地降级'
+                    : paper.execution?.request?.upstream === '已响应' || paper.selected.length
+                      ? '实时模型'
+                      : '本地核验',
+                previous: previous?.paper
+                  ? { question: previous.question, turn: previous.id, answerId: previous.answerId! }
+                  : undefined,
+                parent: !!paper.execution?.parent,
+                inherited: paper.basis?.inherited,
+                range: paper.basis?.range,
+                decision: paper.decision && {
+                  status: paper.decision.status,
+                  category: paper.decision.category,
+                  issueId: paper.decision.issueId,
+                },
+              }
+            : undefined,
           time: t.time,
           channel: t.channel,
           formal: official(t),
@@ -98,19 +136,29 @@ export function operationView(m: Meta, r: Role, sample = '', now = Date.now()) {
           code: r === 'a' ? 'DEMO-' + code : 'DEMO-***',
           number: r === 'a' ? 'U' + code : 'U***',
           org: t.user === 'b' ? '机构乙' : '机构甲',
-          topic:
-            ['归档', '住宿', '出差申请', '会议室', '报销'].find((k) => safe.question.includes(k)) ??
-            '',
+          topic: paper
+            ? '科研论文'
+            : (['归档', '住宿', '出差申请', '会议室', '报销'].find((k) =>
+                safe.question.includes(k),
+              ) ?? ''),
           answer: safe.answer,
-          sources: safe.sources.map(({ title, scope, v, page, index, quote, path }) => ({
-            title,
-            scope,
-            v,
-            page,
-            index,
-            quote,
-            path,
-          })),
+          sources: safe.sources.map(
+            ({ title, scope, v, page, index, quote, path, anchorStart }) => {
+              const fact = paper?.facts.find(
+                (c) => c.source.path === path && c.source.index === index,
+              )
+              return {
+                title,
+                scope,
+                v,
+                page,
+                index,
+                quote,
+                path,
+                ...(fact ? { claim: fact.id, label: fact.label, anchorStart } : {}),
+              }
+            },
+          ),
           retrieval: hidden
             ? '来源不可访问'
             : safe.sources.length

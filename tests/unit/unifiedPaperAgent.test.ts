@@ -125,6 +125,9 @@ it('降级和纯本地保留原回答，不冒充成功调用，不重复写入�
   const rows = operationView(m, 'a').rows.filter((r) => r.app === id)
   expect(rows).toHaveLength(2)
   expect(rows[1].answer).toContain('0.023')
+  expect(rows.map((r) => r.research?.mode)).toEqual(['本地降级', '本地核验'])
+  const { activityKind } = await import('../../src/domain/consumption')
+  expect(rows.map((r) => activityKind(r.execution!))).toEqual(['问答降级', '本地核验'])
   expect(rows.every((r) => !r.message)).toBe(true)
   expect(calls(m, 'a', '本地记录').rows.filter((r) => r.app === id)).toHaveLength(0)
 })
@@ -187,4 +190,24 @@ it('同一会话两个并发请求只有一条落库，后到的回答不能覆�
   } finally {
     tx.mockRestore()
   }
+})
+
+it('P31 运营追问只回查同用户、同应用和同会话内有权限的上轮', async () => {
+  const { m, plan, app } = setup()
+  const first = await consultInteractive(await plan(x), x)
+  saveQuestion(m, 'a', x, first)
+  const t = app().turns[0]
+  const next = {
+    ...x,
+    question: '那预印本呢？',
+    previous: first.scope,
+    agent: { ...x.agent!, parent: t.id },
+  }
+  const second = await consultInteractive(await plan(next), next)
+  saveQuestion(m, 'a', next, second)
+  const last = () => operationView(m, 'a').rows.find((r) => r.turn === app().turns[1].id)!
+  expect(last().round).toBe(2)
+  expect(last().research?.previous?.question).toBe(t.question)
+  agents(m).find((a) => a.id === id)!.turns[0].thread = 'changed'
+  expect(last().research?.previous).toBeUndefined()
 })

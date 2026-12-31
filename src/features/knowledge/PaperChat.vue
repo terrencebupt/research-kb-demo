@@ -100,7 +100,13 @@ async function ask() {
       <RouterLink class="text-action" :to="'/knowledge/' + library.id + '/papers'"
         ><BookOpen :size="15" /> 论文版本</RouterLink
       >
-      <RouterLink class="action" :to="'/knowledge/' + library.id + '/evaluation'"
+      <RouterLink
+        class="action"
+        v-if="s.data?.evaluation.sources.some((t) => !t.app && t.library === library.id)"
+        :to="{
+          path: '/operation/evaluations',
+          query: { library: library.id, from: 'debug', mode: 'debug' },
+        }"
         >评测中心</RouterLink
       ><button class="action" @click="clear"><Plus :size="14" />新会话</button>
       <RouterLink
@@ -156,8 +162,8 @@ async function ask() {
       }}</small>
       <div v-if="error || failure" role="alert">{{ error || failure }}</div>
       <small v-else-if="shelf && !works.length"
-        >尚无可用的已发布论文。<RouterLink to="/knowledge/research"
-          >先体验公开案例</RouterLink
+        >尚无可用的已发布论文。<RouterLink :to="'/knowledge/' + library.id"
+          >查看本库资料</RouterLink
         ></small
       >
       <div class="input">
@@ -178,12 +184,7 @@ async function ask() {
           "
         />
         <button v-if="pending" type="button" class="action" @click="pending.abort()">停止</button>
-        <button
-          v-else
-          type="submit"
-          class="action primary"
-          :disabled="!question.trim() || !works.length"
-        >
+        <button v-else type="submit" class="action primary" :disabled="!question.trim() || !shelf">
           <Send :size="14" />发送
         </button>
       </div>

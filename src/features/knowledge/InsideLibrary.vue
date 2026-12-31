@@ -6,7 +6,6 @@ import LibraryHome from './LibraryHome.vue'
 import FolderPage from './FolderPage.vue'
 import BasicSettings from './BasicSettings.vue'
 import AccessEditor from './AccessEditor.vue'
-const Evaluation = defineAsyncComponent(() => import('./PaperEvaluation.vue'))
 const PaperShelf = defineAsyncComponent(() => import('./PaperShelf.vue'))
 const Health = defineAsyncComponent(() => import('../governance/Health.vue'))
 const Analysis = defineAsyncComponent(() => import('../governance/Analysis.vue'))
@@ -37,12 +36,7 @@ onMounted(() => {
   </div>
   <template v-if="!lib"><Article v-if="route.params.item" /><Directory v-else /></template>
   <div v-else class="kb">
-    <Evaluation
-      v-if="lib.research && lib.level >= 5 && route.path.endsWith('/evaluation')"
-      :library="lib"
-      :key="lib.id"
-    />
-    <PaperShelf v-else-if="lib.research && route.path.endsWith('/papers')" :library="lib" />
+    <PaperShelf v-if="lib.research && route.path.endsWith('/papers')" :library="lib" />
     <Health v-else-if="route.path.includes('/health')" :library="lib" />
     <Analysis v-else-if="route.path.includes('/analysis/')" :library="lib" />
     <ConnectionPage

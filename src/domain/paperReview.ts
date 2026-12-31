@@ -68,7 +68,10 @@ function compare(shelf: Shelf, a: PaperAnswer) {
     right = column(r, f.right!, studies)
   if (!left.claims.length || !right.claims.length) return
   const base = {
-    columns: [left, right],
+    columns: [left, right].sort(
+      (a, b) =>
+        Number(b.edition.fields.kind === '正式版') - Number(a.edition.fields.kind === '正式版'),
+    ),
     endpoint: endpointName(f.endpoint),
     relation: relation.label,
     status: f.status,

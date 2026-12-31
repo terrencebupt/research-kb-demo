@@ -22,6 +22,8 @@ import {
 } from 'lucide-vue-next'
 import { useRouter } from 'vue-router'
 import { tableHistory } from '../../app/pageHistory'
+import InstallProgress from './InstallProgress.vue'
+import { useInstall } from './useInstall'
 import { useSession } from '../../application/session'
 import { types, members, type LibraryView } from '../../domain/knowledge'
 import { capacity, useCopy, useFollowing } from './library'
@@ -34,6 +36,7 @@ import Lifecycle from './Lifecycle.vue'
 const router = useRouter(),
   s = useSession(),
   k = computed(() => s.data!.knowledge)
+const { job, label, ask } = useInstall()
 const scopes = ['全部知识库', '我的知识库', '已归档知识库', '回收站']
 const icons = [LibraryBig, UserRound, Archive, Trash2]
 const scope = ref(0),
@@ -64,7 +67,9 @@ const cards = computed(() =>
         (!category.value || category.value === l.category) &&
         (!type.value || l.type === type.value) &&
         (!selected.value.length || l.tags.some((t) => selected.value.includes(t))) &&
-        l.name.toLowerCase().includes(term.value.toLowerCase()),
+        (l.name + (l.research ? ' ' + l.intro : ''))
+          .toLowerCase()
+          .includes(term.value.toLowerCase()),
     )
     .sort(
       (a, b) =>
@@ -253,17 +258,27 @@ watch(
           </button>
           <RouterLink
             class="action"
-            to="/knowledge/assistant"
+            v-if="s.data?.evaluation.preset !== 'none'"
+            :to="job?.library ? ask : '/knowledge/assistant'"
             aria-label="科研助手"
-            title="公开论文示范库 · 只读摘录"
+            :title="job?.library ? '使用库内已发布文档' : '历史案例 · 只读摘录'"
           >
-            科研助手<span class="caption">公开示范 · 只读</span>
+            科研助手<span class="caption">{{ job?.library ? '库内问答' : '历史摘录 · 只读' }}</span>
           </RouterLink>
-          <RouterLink class="action" to="/knowledge/research"><BookOpen />科研案例</RouterLink>
+          <RouterLink
+            v-if="s.data?.evaluation.presetEvidence"
+            class="action"
+            to="/knowledge/research"
+            ><BookOpen />科研案例</RouterLink
+          >
+          <RouterLink v-if="s.role === 'a'" class="action" to="/knowledge/create?template=research"
+            >从空库上传</RouterLink
+          >
           <RouterLink v-if="s.role === 'a'" class="action primary" to="/knowledge/create"
             ><Plus />创建知识库</RouterLink
           >
         </div>
+        <InstallProgress v-if="!scope && !term" />
         <div class="grid">
           <div class="card" v-for="l in cards.slice((page - 1) * 24, page * 24)" :key="l.id">
             <div class="fields head">
@@ -272,7 +287,7 @@ watch(
               /></span>
               <RouterLink
                 v-if="l.state === '使用中'"
-                :to="'/knowledge/' + l.id + '/home'"
+                :to="'/knowledge/' + l.id + (l.research ? '/0/folder' : '/home')"
                 class="title cut"
                 :title="l.name"
                 >{{ l.name }}</RouterLink><strong v-else class="title cut">{{ l.name }}</strong>
@@ -307,7 +322,9 @@ watch(
             <div class="fields">
               <span v-if="l.followed" class="followed">已关注</span
               ><span class="tag-small">{{ l.research ? '科研论文' : l.type }}</span
-              ><span class="caption cut">{{ l.config?.embedding ?? '本地数据源' }}</span>
+              ><span class="caption cut">{{
+                l.id === job?.library ? label : (l.config?.embedding ?? '本地数据源')
+              }}</span>
             </div>
             <div class="caption cut">
               {{ members[(l.creator ?? l.owner) as keyof typeof members] }} 创建于
@@ -544,5 +561,35 @@ aside {
 .foot button {
   font-size: 12px;
   white-space: nowrap;
+}
+@media (max-width: 800px) {
+  .columns {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 14px;
+  }
+  .columns aside {
+    border: 0;
+    display: flex;
+    align-items: center;
+    overflow: auto;
+    gap: 6px;
+    padding: 0;
+  }
+  .columns aside > * {
+    flex: none;
+  }
+  .list {
+    width: calc(100% - 24px);
+    padding-block: 16px;
+  }
+  .resources .toolbar {
+    margin-bottom: 12px;
+  }
+  .query {
+    width: 100%;
+  }
+  .resources .push {
+    margin: 0;
+  }
 }
 </style>

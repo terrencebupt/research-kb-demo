@@ -62,4 +62,38 @@ aside .plain {
     grid-template-columns: 210px minmax(0, 1fr);
   }
 }
+@media (max-width: 800px) {
+  .report {
+    grid-template-columns: minmax(0, 1fr);
+    align-content: start;
+  }
+  .report aside {
+    position: static;
+    height: auto;
+    border-right: 0;
+    border-bottom: 1px solid var(--line);
+    padding: 12px;
+  }
+  .report aside h2,
+  .report aside .caption {
+    display: none;
+  }
+  .report aside .plain {
+    margin: 0 0 8px;
+  }
+  .report aside .tabs {
+    display: flex;
+    flex-direction: row;
+    gap: 4px;
+    overflow-x: auto;
+  }
+  .report aside .tabs :deep(a) {
+    white-space: nowrap;
+    padding: 8px 10px;
+  }
+  .report .inner {
+    padding: 14px;
+    min-width: 0;
+  }
+}
 </style>

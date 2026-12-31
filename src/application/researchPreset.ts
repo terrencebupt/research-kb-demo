@@ -21,15 +21,24 @@ export function openPreset(): Shelf {
     if (e.results.reason) e.results.reason = row(e.results.reason)
     if (e.results.withdrawal) e.results.withdrawal = row(e.results.withdrawal)
   }
-  const shelf = { ...data, findings: deriveFindings(data.editions, data.history) }
+  const shelf = { ...data, archive: [], findings: deriveFindings(data.editions, data.history) }
   if (shelf.editions.length !== 6 || paperWorks(shelf).length !== 2)
     throw Error('示范库版本关联异常')
   return shelf
 }
-export function askPreset(s: Shelf, input: Omit<Question, 'remote' | 'library'>) {
+export function askPreset(
+  s: Shelf,
+  input: Omit<Question, 'remote' | 'library'>,
+  record?: import('../domain/paperExecution').RecordStep,
+) {
   const question = input.question.trim()
   if (!question || question.length > 500) throw Error('请输入 1 至 500 字的问题')
-  const a = planPaper(s, presetName, { ...input, question, library: presetId, remote: false })
+  const a = planPaper(
+    s,
+    presetName,
+    { ...input, question, library: presetId, remote: false },
+    record,
+  )
   for (const f of a.facts) {
     const x = f.source
     const row = s.editions.find((e) => e.id === x.item)?.anchors[x.index]

@@ -1,6 +1,6 @@
 import { transact, type ReadTable, type WriteTable } from '../infra/database'
 import { validate, type Context } from './service'
-import { canInspectAgent } from './agentAnswers'
+import { canInspectAgent, viewTurn, canListPaperTurn } from './agentAnswers'
 import { agents, official } from '../domain/agents'
 import { canViewTurn } from '../domain/citations'
 import { roles, type Meta, type Role } from '../domain/model'
@@ -9,6 +9,7 @@ import { paperShelf } from './paperLinks'
 import { sensitiveHit } from '../domain/system'
 import { catalog, targets, key, dataset, save } from './evaluations'
 import {
+  latest,
   scoreCase,
   parseCases,
   datasetKey,
@@ -20,6 +21,7 @@ import {
 } from '../domain/evaluations'
 import type { Snapshot } from '../domain/evaluationReport'
 import {
+  responsibilities,
   identity,
   edition,
   baseline,
@@ -29,6 +31,7 @@ import {
   type Command,
 } from '../domain/issues'
 
+import { canReadSnapshot, canReadStandard } from './evaluations'
 type Table = ReadTable | WriteTable
 type Book = Awaited<ReturnType<typeof catalog>>
 const index = (m: Meta) => [m.epoch, 'evaluationIssues']
@@ -70,13 +73,47 @@ function permitted(m: Meta, r: Role, v: Target) {
   )
   if (!current) return false
   if (current.scope === v.scope) return true
-  if (v.kind === '科研') return false
+  if (v.kind === '科研') return canReadSnapshot(current, v)
   // A newer library may add items. It must not expose a removed or inaccessible source.
   const [, before, owner] = JSON.parse(v.scope),
     [, after, now] = JSON.parse(current.scope)
   return owner === now && before.every((id: string) => after.includes(id))
 }
+function attemptSummary(task: Run, row: string, ref?: string) {
+  const r = task.rows.find((x) => x.id === row)
+  const a = r && (ref ? r.attempts.find((v) => v.id === ref) : latest(r))
+  const out = a?.output,
+    paper = out?.paper,
+    checks = paper?.verification?.checks
+  const trace = out?.checksTrace || out?.trace || a?.failure
+  const failure = trace?.nodes.find((x) => x.state === '失败' || x.state === '拦截')
+  return {
+    run: task.id,
+    status:
+      ref && a && r && a !== latest(r)
+        ? a.error
+          ? ('失败' as const)
+          : ('未通过' as const)
+        : r?.status,
+    ref: a?.id,
+    text: out?.text || a?.error,
+    governance: paper?.answer?.decision?.status,
+    failure: failure ? failure.name + ' · ' + failure.detail : a?.error,
+    matches: checks?.filter((v, j) => !v.error && out?.sources[j]?.path === v.actual?.path).length,
+    total: checks?.length,
+    links: out?.sources.map((v, j) => ({
+      name: paper?.answer?.facts[j]?.id || String(j + 1),
+      title: v.title,
+      page: v.page,
+      v: v.v,
+      error: checks?.[j]?.error,
+    })),
+  }
+}
 type Evidence = {
+  exercise?: boolean
+  initial?: ReturnType<typeof attemptSummary>
+  failed?: ReturnType<typeof attemptSummary>
   target: Target
   question: string
   detail: string
@@ -99,7 +136,11 @@ async function evidence(
   if (o.kind === '评测') {
     const batch = await snapshot(m, t, creator, o.run)
     const { task, dataset: d } = batch
-    check(permitted(m, r, task.target) && (!original || same(original, task.target)))
+    check(
+      canReadStandard(m, r, d) &&
+        permitted(m, r, task.target) &&
+        (!original || same(original, task.target)),
+    )
     const i = task.rows.findIndex((x) => x.id === o.row),
       row = task.rows[i]
     const a = row?.attempts.find((x) => x.id === o.ref)
@@ -113,26 +154,47 @@ async function evidence(
     )
     const simulation = task.mode === '模拟注入' && task.inject === o.row
     let restored: string | undefined
+    let initial: ReturnType<typeof attemptSummary> | undefined
     if (simulation) {
       const base = await snapshot(m, t, creator, task.source!)
-      const original = base.task.rows[i]?.attempts.find((x) => x.id === task.sourceAttempts?.[i])
+      const original = base.task.rows
+        .find((r) => r.id === o.row)
+        ?.attempts.find((x) => x.id === task.sourceAttempts?.[i])
       check(same(task.target, base.task.target) && original)
-      if (original.output?.sources.length && scoreCase(d.rows[i], original.output, ['引用']).引用)
+      if (task.exercise) initial = attemptSummary(base.task, o.row, original.id)
+      if (
+        original.output?.sources.length &&
+        scoreCase(
+          d.rows.find((q) => q.id === o.row)!,
+          original.output,
+          ['引用'],
+        ).引用
+      )
         restored = base.task.id + ' / ' + original.id
     }
     return {
       target: task.target,
       batch,
-      question: d.rows[i].question,
+      question: d.rows.find((q) => q.id === o.row)!.question,
       detail: a.error || a.output?.text || '未通过',
       simulation,
+      exercise: !!task.exercise,
+      initial,
+      failed: attemptSummary(task, o.row, a.id),
       restored,
       annotation: !simulation ? a.output?.paper?.review?.revision : undefined,
     }
   }
   const app = agents(m).find((a) => a.id === o.app)
   const turn = app?.turns.find((x) => x.id === o.turn)
-  check(app && turn && official(turn) && canInspectAgent(app, r) && canViewTurn(m, r, turn, app))
+  check(
+    app &&
+      turn &&
+      official(turn) &&
+      canListPaperTurn(m, r, app, turn) &&
+      canInspectAgent(app, r) &&
+      canViewTurn(m, r, turn, app),
+  )
   const library = turn.paper?.library || turn.sources[0]?.library
   const target =
     original ??
@@ -149,8 +211,28 @@ async function evidence(
   if (o.kind === '反馈') {
     const f = turn.feedback
     check(turn.state === '已完成' && turn.answerId && f && f.id === o.ref && !f.positive)
+    const safe = viewTurn(m, r, turn, app)
+    const trace = safe.paper?.execution ?? safe.localExecution
+    const failure = trace?.nodes.find((n) => ['失败', '拦截', '降级'].includes(n.state))
     return {
       ...common,
+      failed: {
+        run: turn.answerId,
+        status: undefined,
+        ref: turn.id,
+        text: safe.answer,
+        governance: safe.paper?.decision?.status,
+        failure: failure && failure.name + ' · ' + failure.detail,
+        matches: undefined,
+        total: undefined,
+        links: safe.sources.map((s, j) => ({
+          name: safe.paper?.facts[j]?.id || String(j + 1),
+          title: s.title,
+          page: s.page,
+          v: s.v,
+          error: undefined,
+        })),
+      },
       answer: turn.answerId,
       detail: f.categories.join('、') + ' ' + f.note,
       simulation: false,
@@ -194,7 +276,7 @@ async function inspect(m: Meta, t: Table, r: Role, i: Issue) {
       !x.issueId,
   )
   const test = i.tests
-  let results
+  let results, comparison
   if (test) {
     check(i.fix && permitted(m, r, i.fix.target))
     const one = await snapshot(m, t, test.by, test.single),
@@ -205,13 +287,57 @@ async function inspect(m: Meta, t: Table, r: Role, i: Issue) {
         same(one.task.target, i.fix.target) &&
         same(all.task.target, i.fix.target),
     )
+    check(canReadStandard(m, r, one.dataset) && canReadStandard(m, r, all.dataset))
+    comparison = attemptSummary(
+      one.task,
+      i.source.kind === '评测' ? i.source.row : one.task.rows[0].id,
+    )
     results = regression(i, one.task, all.task)
   }
-  return { issue: i, info, choices, current, docs, options, results, batch }
+  let retest
+  if (i.retest) {
+    check(i.fix && info.exercise && batch && permitted(m, r, i.fix.target))
+    const { task, dataset: d } = await snapshot(m, t, i.retest.by, i.retest.run)
+    const q = d.rows.find((q) => q.id === 'B01')
+    const sameQuestion =
+      JSON.stringify(q) === JSON.stringify(batch.dataset.rows.find((q) => q.id === 'B01'))
+    check(
+      task.issueId === i.id &&
+        task.id !== batch.task.id &&
+        !task.source &&
+        !task.remote &&
+        same(task.target, i.original) &&
+        task.rows.length === 1 &&
+        task.rows[0].id === 'B01',
+    )
+    const comparable =
+      sameQuestion &&
+      task.policy === batch.task.policy &&
+      JSON.stringify(task.rules) === JSON.stringify(batch.task.rules)
+    const summary = attemptSummary(task, 'B01')
+    const passed =
+      comparable &&
+      task.state === '已完成' &&
+      summary.status === '通过' &&
+      summary.matches === 3 &&
+      summary.total === 3
+    retest = { summary, passed, comparable, state: task.state }
+  }
+  return { issue: i, info, choices, current, docs, options, results, batch, retest, comparison }
 }
-export const issueBoard = (ctx: Context, id = '', origin?: Origin) =>
+export const issueBoard = (
+  ctx: Context,
+  id = '',
+  origin?: Origin,
+  scope: { library?: string; app?: string } = {},
+) =>
   transact('readonly', async (m, t) => {
-    const all = await list(m, t, ctx)
+    const matches = (target: Target) =>
+      (!scope.library || scope.library === target.library) &&
+      (!scope.app || scope.app === target.app)
+    if (scope.library || scope.app)
+      check(targets(m, ctx.role).targets.some(matches), '原对象不可用')
+    const all = (await list(m, t, ctx)).filter((i) => matches(i.original))
     const rows: { id: string; state: string; label: string; owner?: Role }[] = []
     let detail: Omit<Awaited<ReturnType<typeof inspect>>, 'batch'> | undefined
     const selected = origin ? all.find((x) => identity(x.source) === identity(origin))?.id : id
@@ -221,9 +347,19 @@ export const issueBoard = (ctx: Context, id = '', origin?: Origin) =>
         const v = await inspect(m, t, ctx.role, i)
         rows.push({
           id: i.id,
-          label: i.source.kind + ' · ' + edition(i.original),
+          label: [i.responsibility, i.source.kind, edition(i.original)].filter(Boolean).join(' · '),
           owner: i.owner,
-          state: i.outcome || i.fix?.kind || '待处理',
+          state:
+            i.outcome ||
+            (v.retest
+              ? v.retest.passed
+                ? '待确认关闭'
+                : v.retest.state === '运行中'
+                  ? '复测中'
+                  : '复测未通过'
+              : v.info.exercise && i.fix
+                ? '待复测'
+                : i.fix?.kind || '待处理'),
         })
         if (i.id === selected)
           detail = {
@@ -234,6 +370,8 @@ export const issueBoard = (ctx: Context, id = '', origin?: Origin) =>
             docs: v.docs,
             options: v.options,
             results: v.results,
+            retest: v.retest,
+            comparison: v.comparison,
           }
       } catch {
         rows.push({ id: i.id, label: '原记录、权限或材料已变化，禁止关单', state: '不可用' })
@@ -242,10 +380,14 @@ export const issueBoard = (ctx: Context, id = '', origin?: Origin) =>
     if (selected && !detail) check(false, '原记录、权限或材料已变化，禁止关单')
     const preview =
       origin && !selected ? await evidence(m, t, ctx.role, ctx.role, origin) : undefined
+    if (preview) check(matches(preview.target), '原对象不可用')
     return {
       rows,
       detail,
-      preview: preview && { question: preview.question, detail: preview.detail },
+      preview: preview && {
+        question: preview.question,
+        detail: preview.exercise ? preview.failed?.failure : preview.detail,
+      },
     }
   })
 function log(i: Issue, r: Role, text: string) {
@@ -268,12 +410,20 @@ export const registerIssue = (ctx: Context, o: Origin) =>
       source: o,
       original: e.target,
       creator: r,
+      responsibility: e.exercise
+        ? '引用定位'
+        : e.annotation
+          ? '标注复核'
+          : e.simulation
+            ? '引用定位'
+            : undefined,
       owner: r,
       revision: 0,
       events: [],
       decisions: {},
     }
-    if (e.batch) i.baseline = baseline(e.batch.task, r)
+    if (e.exercise && e.initial) i.baseline = { run: e.initial.run, by: r, passed: ['B01'] }
+    else if (e.batch) i.baseline = baseline(e.batch.task, r)
     log(i, r, '登记' + o.kind + ' · ' + edition(i.original) + ' · ' + o.ref)
     await t('meta').put([i, ...all], index(m))
     return i.id
@@ -354,7 +504,12 @@ export const actIssue = (ctx: Context, id: string, rev: number, x: Command) =>
       i = all.find((x) => x.id === id)
     check(i && [i.owner, i.creator].includes(r))
     check(i.revision === rev, '问题单已更新，请刷新')
-    const { info, choices, current, docs, options, results, batch } = await inspect(m, t, r, i)
+    const { info, choices, current, docs, options, results, batch, retest } = await inspect(
+      m,
+      t,
+      r,
+      i,
+    )
     check(i.outcome ? x.op === '重开' : x.op !== '重开', '请检查关单状态')
     check(i.owner === r || x.op === '分派' || x.op === '重开', '仅处理人可执行')
     let text: string = x.op
@@ -364,7 +519,12 @@ export const actIssue = (ctx: Context, id: string, rev: number, x: Command) =>
     switch (x.op) {
       case '分派':
         check(choices.includes(x.owner), '处理人无权查看原记录')
-        check(!i.tests, '验证期间请由原处理人完成复测')
+        check(!i.tests && !i.retest, '验证期间请由原处理人完成复测')
+        if (x.responsibility !== undefined) {
+          check(responsibilities.includes(x.responsibility), '请选择有效的责任环节')
+          i.responsibility = x.responsibility
+          text += ' · ' + x.responsibility
+        }
         i.owner = x.owner
         text += ' · ' + roles[x.owner]
         break
@@ -426,6 +586,12 @@ export const actIssue = (ctx: Context, id: string, rev: number, x: Command) =>
             '尚未检测到对应的新发布版本',
           )
         }
+        if (info.exercise) {
+          check(same(current, i.original), '资料或应用版本已变化，请重新建立演练')
+          from = 'B01 / E1 · 初稿第 12 页'
+          to = 'B01 / E1 · 正式版第 3 页'
+        }
+        delete i.retest
         i.fix = { kind: x.kind, target: current, from, to, note }
         delete i.tests
         i.decisions = {}
@@ -433,6 +599,38 @@ export const actIssue = (ctx: Context, id: string, rev: number, x: Command) =>
         break
       }
       case '验证':
+        if (info.exercise) {
+          check(
+            batch && info.restored && i.fix?.kind === '模拟注入' && same(current, i.original),
+            '请关联原配置和正确引用',
+          )
+          check(!retest || ['已完成', '已取消'].includes(retest.state), '请先完成上次复测')
+          const q = batch.dataset.rows.find((q) => q.id === 'B01')
+          check(q?.trial)
+          const set = makeSet('同题复测 · B01 · ' + i.id.slice(0, 8), i.original, [q])
+          c.datasets.unshift(set)
+          const task: Run = {
+            id: crypto.randomUUID(),
+            name: set.name,
+            dataset: datasetKey(set),
+            target: i.original,
+            policy: batch.task.policy,
+            mode: i.original.app ? '重新执行' : '知识调试',
+            rules: batch.task.rules,
+            version: set.version,
+            issueId: i.id,
+            remote: false,
+            caseIds: ['B01'],
+            revision: 1,
+            state: '运行中',
+            started: Date.now(),
+            rows: [{ id: 'B01', status: '待运行', attempts: [] }],
+          }
+          i.retest = { run: task.id, by: r }
+          await save(ctx, t, c, task)
+          text += ' · B01 原题原配置 · ' + task.id
+          break
+        }
         await createTests(m, t, ctx, i, c)
         text += ' · 同题 ' + i.tests!.single + ' · 全量 ' + i.tests!.full
         break
@@ -447,7 +645,16 @@ export const actIssue = (ctx: Context, id: string, rev: number, x: Command) =>
         const f = i.fix
         check(f, '请先关联变更')
         if (f.kind === '模拟注入') {
-          check(info.restored && f.to === '恢复 · ' + info.restored)
+          if (info.exercise) {
+            check(
+              same(current, i.original) && info.restored && retest?.passed && i.retest?.by === r,
+              '需按原配置复测通过且三条引用全部匹配',
+            )
+            const task: Run = await read(m, t, r, 'run/' + i.retest.run)
+            task.sealed = true
+            task.revision++
+            await save(ctx, t, c, task)
+          } else check(info.restored && f.to === '恢复 · ' + info.restored)
           i.outcome = '模拟恢复'
         } else if (f.kind === '标注争议') {
           check(info.annotation === f.to)
@@ -469,6 +676,7 @@ export const actIssue = (ctx: Context, id: string, rev: number, x: Command) =>
       }
       case '重开':
         delete i.outcome
+        delete i.retest
         delete i.tests
         delete i.fix
         i.decisions = {}

@@ -11,6 +11,11 @@ const p = defineProps<{ row: Row; sample: string; feedback: boolean }>()
 const emit = defineEmits<{ close: [] }>()
 const s = useSession(),
   f = computed(() => p.row.feedback)
+const governance = computed(() =>
+  s.data?.paperIssues.find(
+    (v) => v.library === p.row.research?.library && v.issueId === p.row.research?.decision?.issueId,
+  ),
+)
 const revision = ref(f.value?.revision),
   action = ref<Resolution['action']>(),
   note = ref(''),
@@ -79,6 +84,37 @@ const linked = computed(() => {
         }}<span class="caption push">{{ displayTime(row.time) }}</span>
       </div>
       <p class="caption">会话 {{ row.thread }} · 第 {{ row.round }} 轮 · {{ row.name }}</p>
+      <div v-if="row.research" class="stack sep">
+        <div class="fields">
+          <b>{{ row.research.mode }}</b> · 资料 r{{ row.research.revision }} ·
+          {{ row.research.range || '当前问题' }} <span v-if="row.research.inherited">承接上轮</span>
+        </div>
+        <p v-if="row.research.mode === '本地降级'" class="hint">
+          实时选证未完成，本次按本地证据回答。
+        </p>
+        <RouterLink
+          v-if="row.research.previous"
+          class="text-action"
+          :to="{
+            path: '/operation/history',
+            query: {
+              detail: row.research.previous.answerId,
+              locate: locationKey({ ...row, ...row.research.previous }),
+            },
+          }"
+          >上轮 · {{ row.research.previous.question }} ↗</RouterLink
+        >
+        <p v-else-if="row.research.parent" class="caption">上轮记录已不可用</p>
+        <div v-if="row.research.decision" class="fields">
+          <span
+            >回答时治理 · {{ row.research.decision.category }} ·
+            {{ row.research.decision.status }}</span
+          >
+          <RouterLink v-if="governance" class="text-action" :to="governance.path"
+            >当前治理 · {{ governance.status }} ↗</RouterLink
+          >
+        </div>
+      </div>
       <h2>{{ row.question }}</h2>
       <p class="hint quote">{{ row.answer }}</p>
       <ExecutionTrace v-if="row.execution" :run="row.execution" />
@@ -97,6 +133,12 @@ const linked = computed(() => {
           >
         </div>
         <template v-for="x in row.sources" :key="x.path + x.index">
+          <span class="caption" v-if="x.claim"
+            >{{ x.claim }} · {{ x.label }}
+            <template v-if="x.anchorStart !== undefined"
+              >· 行起点 {{ x.anchorStart }}</template
+            ></span
+          >
           <a
             v-if="x.path?.startsWith('https://')"
             :href="x.path"
@@ -120,7 +162,7 @@ const linked = computed(() => {
           v-if="!sample && row.formal && f && !f.positive"
           class="text-action"
           :to="{
-            path: '/agent/evaluations/issues',
+            path: '/operation/evaluations/issues',
             query: { app: row.app, turn: row.turn, ref: f.id },
           }"
           >跟踪问题</RouterLink

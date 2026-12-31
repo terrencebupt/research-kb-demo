@@ -29,6 +29,9 @@ const columns: Record<string, (r: Row) => string> = p.feedback
       反馈详情: (r) => r.question,
       反馈标识: (r) => r.feedback!.id,
       反馈来源: (r) => r.channel,
+      轮次: (r) => String(r.round),
+      反馈原因: (r) =>
+        [...(r.feedback?.categories ?? []), r.feedback?.note].filter(Boolean).join(' · ') || '—',
       提问人: (r) => r.name,
       提问时间: (r) => displayTime(r.time),
       首次评价时间: (r) => displayTime(r.feedback!.at),

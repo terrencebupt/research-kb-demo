@@ -67,7 +67,7 @@ const results = computed(() => {
   const { term, from, to } = applied.value
   return source.filter(
     (row) =>
-      [row.title, row.task?.detail ?? ''].some((v) =>
+      [row.title, row.task?.detail ?? '', row.task?.paperState ? row.task.id : ''].some((v) =>
         v.toLowerCase().includes(term.toLowerCase()),
       ) &&
       (!from || (row.at.slice(0, 10) >= from && row.at.slice(0, 10) <= to)),
@@ -217,7 +217,7 @@ onMounted(async () => {
               ><td>{{ person(r.author) }}</td>
               <td>{{ person(r.task.assignee) }}</td>
               <td>
-                <span class="tag-small">{{ r.task.status }}</span>
+                <span class="tag-small">{{ r.task.paperState ?? r.task.status }}</span>
               </td>
               <td>{{ r.at }}</td></template
             >

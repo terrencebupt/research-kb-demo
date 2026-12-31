@@ -1,5 +1,4 @@
-import { presetAgentId } from '../domain/paperSources'
-import { isPages } from '../infra/paths'
+import { center, legacyEvaluation, issuesPath } from './evaluationRoutes'
 import type { RouteRecordRaw } from 'vue-router'
 import { admin, main, modules, modulePath, libraryNav } from './navigation'
 const directory = () => import('../features/DirectoryPage.vue')
@@ -27,6 +26,14 @@ function route(
     name: pageId + ':' + path,
     path,
     component,
+    beforeEnter:
+      path === center ||
+      path === '/knowledge/assistant' ||
+      path === '/agent/:appId/chat' ||
+      path.startsWith('/demo/apps/:appId/use') ||
+      path.startsWith('/demo/apps/:appId/channel/')
+        ? legacyEvaluation
+        : undefined,
     meta: {
       title,
       pageId,
@@ -47,34 +54,38 @@ const settings = (path: string, title: string, parent = path) =>
   route('/setting/' + path, title, '/setting/' + parent, 'admin', systemPage)
 const lab = { lab: true }
 export const routes: RouteRecordRaw[] = [
-  { path: '/', redirect: isPages ? '/agent/' + presetAgentId + '/chat' : '/home' },
+  { path: '/', redirect: '/home' },
   ...main.map(({ path, label }) =>
     route(
       path,
       label,
       path,
       'main',
-      path === '/operation/knowledge-assets'
-        ? () => import('../features/insights/Assets.vue')
-        : path === '/operation/model-monitor'
-          ? () => import('../features/insights/Monitor.vue')
-          : ['/operation/feedback-analysis', '/operation/feedback', '/operation/history'].includes(
-                path,
-              )
-            ? () => import('../features/operations/Operations.vue')
-            : path === '/knowledge-health/analytics'
-              ? () => import('../features/governance/Dashboard.vue')
-              : path === '/agent'
-                ? () => import('../features/agent/List.vue')
-                : path === '/home'
-                  ? () => import('../features/HomePage.vue')
-                  : path === '/knowledge'
-                    ? list
-                    : path === '/flow'
-                      ? () => import('../features/flow/FlowList.vue')
-                      : path === '/workbench'
-                        ? () => import('../features/workbench/WorkbenchPage.vue')
-                        : directory,
+      path === center
+        ? () => import('../features/evaluations/Workspace.vue')
+        : path === '/operation/knowledge-assets'
+          ? () => import('../features/insights/Assets.vue')
+          : path === '/operation/model-monitor'
+            ? () => import('../features/insights/Monitor.vue')
+            : [
+                  '/operation/feedback-analysis',
+                  '/operation/feedback',
+                  '/operation/history',
+                ].includes(path)
+              ? () => import('../features/operations/Operations.vue')
+              : path === '/knowledge-health/analytics'
+                ? () => import('../features/governance/Dashboard.vue')
+                : path === '/agent'
+                  ? () => import('../features/agent/List.vue')
+                  : path === '/home'
+                    ? () => import('../features/HomePage.vue')
+                    : path === '/knowledge'
+                      ? list
+                      : path === '/flow'
+                        ? () => import('../features/flow/FlowList.vue')
+                        : path === '/workbench'
+                          ? () => import('../features/workbench/WorkbenchPage.vue')
+                          : directory,
     ),
   ),
   route('/inbox', '站内信', '/inbox', 'main', () => import('../features/personal/Inbox.vue')),
@@ -137,7 +148,7 @@ export const routes: RouteRecordRaw[] = [
     'library',
     () => import('../features/knowledge/LayoutEditor.vue'),
   ),
-  route(library + '/evaluation', '科研评测中心', '/knowledge', 'library', inside),
+  { path: library + '/evaluation', redirect: (to) => legacyEvaluation(to)! },
   route(library + '/papers', '论文版本', '/knowledge', 'library', inside),
   route(library + '/db-home', '数据库直连', '/knowledge', 'library', inside),
   route(library + '/map-index', '地图索引', '/knowledge', 'library', inside),
@@ -213,27 +224,17 @@ export const routes: RouteRecordRaw[] = [
     'editor',
     () => import('../features/agent/Editor.vue'),
   ),
+  ...['/agent/evaluations', '/agent/evaluations/report/:run', '/agent/evaluations/issues'].map(
+    (path): RouteRecordRaw => ({ path, redirect: (to) => legacyEvaluation(to)! }),
+  ),
   route(
-    '/agent/evaluations/report/:run',
+    center + '/report/:run',
     '评测报告',
-    '/agent',
+    center,
     'main',
     () => import('../features/evaluations/Report.vue'),
   ),
-  route(
-    '/agent/evaluations/issues',
-    '问题跟踪',
-    '/agent',
-    'main',
-    () => import('../features/evaluations/Issues.vue'),
-  ),
-  route(
-    '/agent/evaluations',
-    '评测工作区',
-    '/agent',
-    'main',
-    () => import('../features/evaluations/Workspace.vue'),
-  ),
+  route(issuesPath, '问题跟踪', center, 'main', () => import('../features/evaluations/Issues.vue')),
   route(
     '/agent/:appId/chat',
     '应用首页',

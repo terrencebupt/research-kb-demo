@@ -4,13 +4,29 @@ import { useRoute, useRouter } from 'vue-router'
 import { ArrowLeft, RefreshCw } from 'lucide-vue-next'
 import { useSession } from '../../application/session'
 import { issueBoard, registerIssue, actIssue } from '../../application/issues'
-import { edition, type Command, type Origin, type Repair } from '../../domain/issues'
+import { stepTask } from '../../application/evaluations'
+import {
+  responsibilities,
+  type Responsibility,
+  edition,
+  type Command,
+  type Origin,
+  type Repair,
+} from '../../domain/issues'
 import { roles, type Role } from '../../domain/model'
 import { editPath, usePath } from '../agent/shared'
 const s = useSession(),
   route = useRoute(),
   router = useRouter()
-const path = '/agent/evaluations/issues'
+import {
+  center,
+  issuesPath as path,
+  reportPath,
+  reportFilters,
+  reportFilterKeys,
+  checkedQuery,
+  invalidLocation,
+} from '../../app/evaluationRoutes'
 const arg = (key: string) => String(route.query[key] ?? '')
 const source = computed<Origin | undefined>(() =>
   arg('run')
@@ -34,17 +50,34 @@ const error = ref(''),
   evidence = ref(''),
   base = ref(''),
   owner = ref<Role>('a'),
+  responsibility = ref<Responsibility>(),
   note = ref(''),
   kind = ref<Repair>('策略修订')
-const link = (id: string) => ({ path, query: { id } })
-const run = (id: string) => ({ path: '/agent/evaluations', query: { taskId: id } })
+const link = (id: string, keepFilters = false) => ({
+  path,
+  query: {
+    id,
+    library: route.query.library,
+    app: route.query.app,
+    ...(keepFilters ? reportFilters(route.query) : {}),
+  },
+})
+const run = (id: string) => ({ path: center, query: { taskId: id } })
 const back = computed(() => {
   const o = i.value?.source,
     v = d.value?.info
   if (!o || !v) return undefined
   if (o.kind === '评测')
     return i.value!.creator === s.role
-      ? { path: '/agent/evaluations/report/' + o.run, query: { case: o.row } }
+      ? {
+          path: reportPath(o.run),
+          query: {
+            case: o.row,
+            library: route.query.library,
+            app: route.query.app,
+            ...reportFilters(route.query),
+          },
+        }
       : undefined
   if (o.kind === '反馈')
     return { path: '/operation/feedback', query: { locate: o.ref, detail: v.answer } }
@@ -63,12 +96,46 @@ async function load() {
   question.value = expected.value = evidence.value = note.value = base.value = error.value = ''
   if (!s.data) return
   try {
-    const value = await issueBoard(s.data.context, arg('id'), source.value)
+    const q = checkedQuery(route.query)
+    if (
+      Object.keys(q).some(
+        (k) =>
+          ![
+            'library',
+            'app',
+            'id',
+            'turn',
+            'run',
+            'row',
+            'ref',
+            'failure',
+            ...(q.run || q.id ? reportFilterKeys : []),
+          ].includes(k),
+      ) ||
+      (q.id && (q.turn || q.run)) ||
+      (q.run && (!q.ref || !q.row || q.turn)) ||
+      (q.turn && (!q.app || !q.ref)) ||
+      (q.failure && (!q.turn || q.failure !== '1')) ||
+      (q.row && !q.run) ||
+      (q.ref && !q.turn && !q.run)
+    )
+      throw Error(invalidLocation)
+    const value = await issueBoard(s.data.context, arg('id'), source.value, {
+      library: q.library,
+      app: q.app,
+    })
     if (seq !== n) return
-    data.value = value
+    if (
+      q.id &&
+      Object.keys(reportFilters(route.query)).length &&
+      value.detail?.issue.source.kind !== '评测'
+    )
+      throw Error(invalidLocation)
+    data.value = { ...value, rows: value.rows.filter((row) => row.state !== '不可用') }
     const v = value.detail
     if (!v) return
     owner.value = v.issue.owner
+    responsibility.value = v.issue.responsibility
     kind.value = v.info.simulation ? '模拟注入' : v.info.annotation ? '标注争议' : '策略修订'
     question.value = v.issue.draft?.question || ''
     expected.value = v.issue.draft?.expected || ''
@@ -97,9 +164,16 @@ async function submit(cmd?: Command) {
   try {
     if (!cmd) {
       const id = await registerIssue(s.data.context, source.value!)
-      if (seq === n) await router.replace(link(id))
+      if (seq === n) await router.replace(link(id, true))
     } else {
-      await actIssue(s.data.context, i.value!.id, i.value!.revision, cmd)
+      const ctx = s.data.context,
+        issue = i.value!
+      const drill = cmd.op === '验证' && d.value?.info.exercise
+      await actIssue(ctx, issue.id, issue.revision, cmd)
+      if (drill) {
+        const next = (await issueBoard(ctx, issue.id)).detail?.issue.retest
+        if (next && next.by === ctx.role) await stepTask(ctx, next.run, 1)
+      }
       if (seq === n) await load()
     }
   } catch (e) {
@@ -115,7 +189,24 @@ async function submit(cmd?: Command) {
 <template>
   <div class="issues stack">
     <header class="line">
-      <RouterLink to="/agent/evaluations" aria-label="返回评测工作区" class="icon-btn"
+      <RouterLink
+        :to="
+          data && source?.kind === '评测'
+            ? {
+                path: reportPath(source.run),
+                query: {
+                  case: source.row,
+                  library: route.query.library,
+                  app: route.query.app,
+                  ...reportFilters(route.query),
+                },
+              }
+            : data
+              ? { path: center, query: { library: route.query.library, app: route.query.app } }
+              : center
+        "
+        aria-label="返回评测工作区"
+        class="icon-btn"
         ><ArrowLeft
       /></RouterLink>
       <h1>问题跟踪</h1>
@@ -143,14 +234,15 @@ async function submit(cmd?: Command) {
           <h2>登记{{ source?.kind }}问题</h2>
           <b>{{ data.preview.question }}</b>
           <p>{{ data.preview.detail }}</p>
-          <small>仅关联原记录。提问经过脱敏和复核后才能入集。</small>
+          <small v-if="source?.kind === '评测'">保留原任务和本次失败记录，另建复测任务。</small>
+          <small v-else>仅关联原记录。提问经过脱敏和复核后才能入集。</small>
           <button class="action primary" :disabled="busy" @click="submit()">登记问题</button>
         </article>
         <template v-else-if="i && d">
           <article class="panel stack">
             <div class="line">
               <h2>{{ i.source.kind }} · {{ i.id.slice(0, 8) }}</h2>
-              <strong>{{ i.outcome || i.fix?.kind || '待处理' }}</strong>
+              <strong>{{ data.rows.find((row) => row.id === i?.id)?.state }}</strong>
               <RouterLink v-if="back" :to="back">查看原记录 ↗</RouterLink>
             </div>
             <small
@@ -163,15 +255,28 @@ async function submit(cmd?: Command) {
               <p>{{ d.info.detail }}</p>
             </details>
             <div class="line">
+              责任环节
+              <select
+                aria-label="责任环节"
+                v-model="responsibility"
+                :disabled="!!i.outcome || !!i.tests || !!i.retest"
+              >
+                <option :value="undefined" disabled>请选择责任环节</option>
+                <option v-for="x in responsibilities" :key="x">{{ x }}</option>
+              </select>
               处理人
-              <select v-model="owner" aria-label="处理人" :disabled="!!i.outcome || !!i.tests">
+              <select
+                v-model="owner"
+                aria-label="处理人"
+                :disabled="!!i.outcome || !!i.tests || !!i.retest"
+              >
                 <option v-for="r in d.choices" :key="r" :value="r">{{ roles[r] }}</option>
               </select>
               <button
-                v-if="!i.outcome && !i.tests"
-                :disabled="busy || owner === i.owner"
+                v-if="!i.outcome && !i.tests && !i.retest"
+                :disabled="busy || (owner === i.owner && responsibility === i.responsibility)"
                 class="action"
-                @click="submit({ op: '分派', owner })"
+                @click="submit({ op: '分派', owner, responsibility })"
               >
                 分派
               </button>
@@ -214,9 +319,7 @@ async function submit(cmd?: Command) {
                   </option>
                 </select></label
               >
-              <RouterLink v-if="!base" to="/agent/evaluations"
-                >请先在原版本完成基线评测 ↗</RouterLink
-              >
+              <RouterLink v-if="!base" :to="center">请先在原版本完成基线评测 ↗</RouterLink>
               <input
                 :disabled="busy"
                 v-model="note"
@@ -239,19 +342,87 @@ async function submit(cmd?: Command) {
               </button>
             </template>
           </article>
+          <article v-if="d.info.failed" class="panel stack">
+            <h2>{{ d.info.exercise ? 'B01 · E1 引用定位演练' : '原答与复测' }}</h2>
+            <p v-if="d.info.exercise">
+              正式版第 3 页的 E1 被替换为初稿第 12
+              页。核对原文后填写处理意见，关联变更并执行原题复测。
+            </p>
+            <div class="comparison">
+              <section
+                v-for="(v, j) in [d.info.initial, d.info.failed, d.retest?.summary ?? d.comparison]"
+                :key="j"
+                v-show="v"
+              >
+                <template v-if="v">
+                  <b>{{
+                    ['原始任务', i.source.kind === '反馈' ? '原问答' : '失败记录', '同题复测'][j]
+                  }}</b>
+                  <strong :class="{ bad: v.status === '未通过' || v.status === '失败' }">{{
+                    v.total ? '匹配 ' + v.matches + '/' + v.total : (v.status ?? '用户反馈')
+                  }}</strong>
+                  <small>{{ v.run.slice(0, 8) }}{{ v.status ? ' · ' + v.status : '' }}</small>
+                  <small v-if="v.governance">治理 · {{ v.governance }}</small>
+                  <p v-if="v.failure" class="bad">{{ v.failure }}</p>
+                  <div v-for="x in v.links" :key="x.name" :class="{ bad: x.error }">
+                    {{ x.name }} · {{ x.title }} v{{ x.v }} · 第 {{ x.page }} 页
+                  </div>
+                  <details v-if="v.text">
+                    <summary>查看原答</summary>
+                    <p>{{ v.text }}</p>
+                  </details>
+                  <RouterLink
+                    v-if="
+                      i.source.kind === '评测' &&
+                      (j === 2 ? (i.retest?.by ?? i.tests?.by) : i.creator) === s.role
+                    "
+                    :to="{ path: reportPath(v.run), query: { case: i.source.row } }"
+                    >查看报告 ↗</RouterLink
+                  >
+                </template>
+              </section>
+            </div>
+            <p v-if="d.comparison && i.source.kind === '反馈'">
+              脱敏后题干和复核标准已变化，仅供对照，不可直接比较评分。
+            </p>
+            <p v-else-if="d.retest && !d.retest.comparable" class="bad">
+              题目、标准或评分口径已变化，不可直接比较。
+            </p>
+            <p v-else-if="d.retest && !d.retest.passed">复测尚未通过，问题继续跟踪。</p>
+            <RouterLink
+              v-if="i.retest?.by === s.role && d.retest?.state === '运行中'"
+              :to="run(i.retest.run)"
+              >继续复测 ↗</RouterLink
+            >
+            <RouterLink
+              v-if="
+                i.source.kind === '评测' &&
+                i.creator === s.role &&
+                (i.retest?.by ?? i.tests?.by) === s.role
+              "
+              :to="{
+                path: reportPath(i.retest?.run ?? i.tests!.single),
+                query: { case: i.source.row, other: i.source.run },
+              }"
+              >并排查看回答、证据和执行节点 ↗</RouterLink
+            >
+          </article>
           <article class="panel stack">
             <div class="line">
               <h2>修订与验证</h2>
               <small>当前 {{ edition(d.current) }}</small>
             </div>
             <p v-if="i.reviewed">已复核入集 · {{ i.draft?.question }}</p>
-            <p v-if="i.baseline">
+            <p v-if="d.info.initial">
+              基线 {{ d.info.initial.run.slice(0, 8) }} · B01 原题通过 · 正式评分保留
+            </p>
+            <p v-else-if="i.baseline">
               基线 {{ i.baseline.run.slice(0, 8) }} · 原通过 {{ i.baseline.passed.length }} 题
             </p>
             <p v-if="i.fix">
               {{ i.fix.kind }} · {{ i.fix.from }} → {{ i.fix.to }}<br />{{ i.fix.note }}
             </p>
-            <p v-if="d.info.simulation">
+            <p v-if="d.info.simulation && !d.info.exercise">
               {{
                 d.info.restored ? '已找到未注入的成功记录' : '请返回原记录并原题重试'
               }}。仅记模拟恢复。
@@ -276,7 +447,7 @@ async function submit(cmd?: Command) {
               <div v-for="row in d.results.lost" :key="row.attempt" class="line">
                 <RouterLink
                   :to="{
-                    path: '/agent/evaluations/report/' + i.tests.full,
+                    path: reportPath(i.tests.full),
                     query: { case: row.id },
                   }"
                   >{{ row.id }}</RouterLink
@@ -308,7 +479,10 @@ async function submit(cmd?: Command) {
                 重开问题
               </button>
               <template v-else>
-                <div class="line" v-if="i.baseline || d.info.simulation">
+                <div
+                  class="line"
+                  v-if="(i.baseline || d.info.simulation) && !(d.info.exercise && i.fix)"
+                >
                   <select v-model="kind" aria-label="变更类型">
                     <option v-if="d.info.simulation">模拟注入</option>
                     <template v-else
@@ -337,6 +511,14 @@ async function submit(cmd?: Command) {
                 </div>
                 <div v-if="i.fix" class="line">
                   <button
+                    v-if="d.info.exercise && !d.retest?.passed"
+                    class="action primary"
+                    :disabled="busy || d.retest?.state === '运行中'"
+                    @click="submit({ op: '验证' })"
+                  >
+                    恢复 E1 并复测
+                  </button>
+                  <button
                     v-if="['策略修订', '知识修订'].includes(i.fix.kind)"
                     class="action"
                     :disabled="busy"
@@ -350,6 +532,7 @@ async function submit(cmd?: Command) {
                       busy ||
                       !note.trim() ||
                       !!d.results?.reason ||
+                      (d.info.exercise && !d.retest?.passed) ||
                       (!i.tests && ['策略修订', '知识修订'].includes(i.fix.kind))
                     "
                     @click="submit({ op: '关闭', note })"
@@ -379,6 +562,31 @@ async function submit(cmd?: Command) {
   </div>
 </template>
 <style scoped>
+.comparison {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 205px), 1fr));
+  gap: 12px;
+}
+.comparison section {
+  background: #f5f8fc;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 14px;
+  display: grid;
+  align-content: start;
+  gap: 8px;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.comparison strong {
+  font-size: 19px;
+  color: #12684f;
+}
+.comparison .bad,
+.bad {
+  color: #ae381d;
+}
+
 .issues {
   max-width: 1250px;
   margin: auto;

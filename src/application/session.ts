@@ -235,6 +235,11 @@ export const useSession = defineStore('session', () => {
     notify('数据库已升级，请刷新页面', true)
   })
   return {
+    async submitPaper(ctx: Context, command: import('./paperInstall').InstallCommand) {
+      await execute(ctx, { kind: 'paperInstall', command })
+      broadcast('document')
+      await refresh()
+    },
     async syncAgent() {
       broadcast('agent')
       await refresh(true)

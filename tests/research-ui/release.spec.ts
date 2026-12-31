@@ -1,3 +1,4 @@
+import { openPaperReport } from './evaluationFixture'
 import { test, expect, type Page } from '@playwright/test'
 const button = (p: Page, name: string) => p.getByRole('button', { name, exact: true })
 const field = (p: Page) => p.getByRole('textbox', { name: '科研问题' })
@@ -77,8 +78,7 @@ for (const width of [1440, 390]) {
     await expect(panel).toContainText('此稿已撤回')
     await button(page, '关闭出处').press('Enter')
     await expect(panel).toHaveCount(0)
-    await page.goto('/knowledge/assistant?view=evaluation')
-    await button(page, '查看评测报告').press('Enter')
+    await openPaperReport(page, true)
     const row = page.locator('.entry[data-id="A01"]')
     await expect(row).toBeVisible()
     await fits(page)

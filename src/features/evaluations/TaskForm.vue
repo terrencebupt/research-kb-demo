@@ -14,10 +14,24 @@ import type { Book } from '../../application/evaluations'
 const p = defineProps<{ book: Book; initial: string; busy: boolean }>()
 const emit = defineEmits<{ start: [Settings, boolean] }>()
 const query = useRoute().query
-const dataset = ref(p.initial || datasetKey(p.book.datasets[0]))
+const library = ref(
+  p.book.datasets.find((d) => datasetKey(d) === p.initial)?.library || p.book.datasets[0].library,
+)
+const sets = computed(() => p.book.datasets.filter((d) => d.library === library.value))
+const dataset = ref(p.initial || datasetKey(sets.value[0]))
+watch(library, () => {
+  dataset.value = datasetKey(sets.value[0])
+  mode.value = p.book.targets.some((t) => t.library === library.value && t.app)
+    ? '重新执行'
+    : '知识调试'
+})
 const d = computed(() => p.book.datasets.find((v) => datasetKey(v) === dataset.value)!)
 const lib = computed(() => p.book.libraries.find((l) => l.id === d.value.library))
-const mode = ref<Mode>(query.mode === 'debug' ? '知识调试' : '重新执行')
+const mode = ref<Mode>(
+  query.mode === 'debug' || !p.book.targets.some((t) => t.library === library.value && t.app)
+    ? '知识调试'
+    : '重新执行',
+)
 const reuse = computed(() => ['回放评分', '模拟注入'].includes(mode.value))
 const targets = computed(() =>
   p.book.targets.filter(
@@ -34,6 +48,7 @@ const past = computed(() =>
       ['已完成', '待评审'].includes(t.state) &&
       t.mode !== '模拟注入' &&
       t.target.app === target.value?.app &&
+      t.target.scope === target.value?.scope &&
       t.target.version === target.value?.version,
   ),
 )
@@ -62,11 +77,32 @@ watch(
   },
   { immediate: true },
 )
+const limited = ref(false),
+  selection = ref<string[]>([]),
+  search = ref('')
+const available = computed(() => {
+  const ids = reuse.value ? past.value.find((x) => x.id === source.value)?.caseIds : undefined
+  return d.value.rows.filter((q) => !ids || ids.includes(q.id))
+})
+const rows = computed(() =>
+  available.value.filter((q) => !limited.value || selection.value.includes(q.id)),
+)
+watch([dataset, source, mode], () => {
+  selection.value = []
+  limited.value = false
+  search.value = ''
+  inject.value = ''
+})
+watch([rows, target], () => {
+  approved.value = false
+  if (!rows.value.some((r) => r.id === inject.value)) inject.value = ''
+})
 function start() {
   emit(
     'start',
     {
       dataset: dataset.value,
+      caseIds: rows.value.map((r) => r.id),
       target: target.value,
       mode: mode.value,
       remote: remote.value,
@@ -83,9 +119,13 @@ function start() {
   <section class="panel stack">
     <h2>新建任务</h2>
     <label
-      >题集版本<select v-model="dataset">
-        <option v-for="item in book.datasets" :key="datasetKey(item)" :value="datasetKey(item)">
-          {{ item.name }} · v{{ item.version }} · {{ item.rows.length }} 题
+      >评测知识库<select v-model="library">
+        <option
+          v-for="l in book.libraries.filter((l) => book.datasets.some((d) => d.library === l.id))"
+          :key="l.id"
+          :value="l.id"
+        >
+          {{ l.name }} · {{ l.docs.length }} 份
         </option>
       </select></label
     >
@@ -111,6 +151,16 @@ function start() {
         >资料快照<span>{{ lib?.name }} · r{{ lib?.revision }}</span></label
       >
     </div>
+    <label
+      >题集版本<select v-model="dataset">
+        <option v-for="item in sets" :key="datasetKey(item)" :value="datasetKey(item)">
+          {{ item.name }} · v{{ item.version }} · {{ item.rows.length }} 题
+        </option>
+      </select></label
+    >
+    <p v-if="!lib?.docs.length" role="alert">
+      当前范围没有可用资料。请先发布所需原件，执行仅使用当前库。
+    </p>
     <p v-if="!targets.length">
       没有可用的执行目标。请发布绑定该资料的对话智能体，或选择有调试权限的知识库。
     </p>
@@ -126,12 +176,36 @@ function start() {
       <label v-if="mode === '模拟注入'"
         >移除副本中的引用<select v-model="inject">
           <option disabled value="">选择原回答有引用的题目</option>
-          <option v-for="q in d.rows" :key="q.id" :value="q.id">
-            {{ q.id }} · {{ q.question }}
-          </option>
+          <option v-for="q in rows" :key="q.id" :value="q.id">{{ q.id }} · {{ q.question }}</option>
         </select></label
       >
     </template>
+    <div class="line">
+      <strong>执行范围</strong>
+      <button class="action" :aria-pressed="!limited" @click="limited = false">全部题目</button>
+      <button class="action" :aria-pressed="limited" @click="limited = true">指定题目</button>
+      <span>已选 {{ rows.length }} / {{ available.length }} 题</span>
+    </div>
+    <section class="range" v-if="limited">
+      <input
+        v-model="search"
+        type="search"
+        placeholder="搜索题号或问题，例如 B01"
+        aria-label="选择题号"
+      />
+      <div>
+        <label
+          v-for="q in available.filter((q) =>
+            (q.id + ' ' + q.question).toLowerCase().includes(search.trim().toLowerCase()),
+          )"
+          :key="q.id"
+          class="check"
+        >
+          <input type="checkbox" :value="q.id" v-model="selection" />{{ q.id }}　{{ q.question }}
+        </label>
+      </div>
+      <small v-if="selection.length">{{ rows.map((q) => q.id).join('、') }}</small>
+    </section>
     <div class="line">
       <strong>评分规则</strong
       ><label class="check" v-for="r in dimensions" :key="r"
@@ -142,7 +216,9 @@ function start() {
       {{
         d.kind === '制度'
           ? '检索核对候选版本，回答需包含全部关键词，引用核对证据版本与原文。'
-          : '按科研题包核对观点覆盖、稿别与原文落点。'
+          : d.rows[0].review
+            ? '按人工审核的必答词、禁答词、文件版本及引用位置核对。'
+            : '按科研题包核对观点覆盖、稿别与原文落点。'
       }}所有已选项均通过才记为通过。
     </p>
     <div class="callout stack">
@@ -151,7 +227,7 @@ function start() {
       >
       <template v-if="remote">
         <p>
-          预计调用 0–{{ d.rows.length }}
+          预计调用 0–{{ rows.length }}
           次，仅发送题目及匹配证据。费用按服务商实际用量结算，当前无单价。失败不会自动降级，重试另计。
         </p>
         <label class="check"
@@ -171,7 +247,15 @@ function start() {
     <div class="line">
       <button
         class="action primary"
-        :disabled="busy || !rules.length || !target || (reuse && !source) || (remote && !approved)"
+        :disabled="
+          busy ||
+          !rows.length ||
+          (mode === '模拟注入' && !inject) ||
+          !rules.length ||
+          !target ||
+          (reuse && !source) ||
+          (remote && !approved)
+        "
         @click="start"
       >
         开始评测
@@ -179,3 +263,29 @@ function start() {
     </div>
   </section>
 </template>
+
+<style scoped>
+.range {
+  display: grid;
+  gap: 8px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  min-width: 0;
+}
+.range > div {
+  max-height: 190px;
+  overflow: auto;
+}
+.range .check {
+  white-space: normal;
+  padding: 8px 0;
+  line-height: 1.6;
+}
+.range input[type='checkbox'] {
+  flex-shrink: 0;
+}
+.range small {
+  overflow-wrap: anywhere;
+}
+</style>

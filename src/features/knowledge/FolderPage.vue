@@ -20,6 +20,9 @@ import {
   type LibraryView,
   type ItemView,
 } from '../../domain/knowledge'
+import InstallProgress from './InstallProgress.vue'
+import { available, effective } from '../../domain/knowledge'
+import { published } from '../../domain/documents'
 import { useSession } from '../../application/session'
 import { tableHistory } from '../../app/pageHistory'
 import { sizeOf, sizeText, periodText } from '../../domain/documents'
@@ -74,6 +77,22 @@ const writable = computed(
     props.library.type === '通用知识库' &&
     (dir.value?.access ?? props.library.level) >= 4,
 )
+const metadata = (i: ItemView) =>
+  props.library.research ? i.versions?.at(-1)?.paperIndex : undefined
+const rangeInfo = computed(() => {
+  const docs = props.library.items.filter(
+    (i) => available(props.library, i) && i.versions?.at(-1)?.format === 'pdf',
+  )
+  const live = docs.filter((i) => {
+    const v = published(i)
+    return v?.publishedAt && effective(v) && !stale(props.library, i)
+  })
+  return {
+    docs: docs.length,
+    live: live.length,
+    chunks: live.reduce((total, i) => total + published(i)!.count, 0),
+  }
+})
 const root = '/knowledge/' + props.library.id
 const cache = tableHistory('folder'),
   saved = cache.saved
@@ -142,8 +161,14 @@ const rows = computed(() => {
         : i.parent === parent &&
           i.state !== '已删除' &&
           (q.status === '全部' || i.state === q.status)) &&
-      [i.name, ...(i.versions?.at(-1)?.similar ?? [])].some((t) =>
-        t.toLowerCase().includes(q.term.toLowerCase()),
+      [
+        i.name,
+        ...(metadata(i) ? [i.versions?.at(-1)?.filename, ...Object.values(metadata(i)!)] : []),
+        ...(i.versions?.at(-1)?.similar ?? []),
+      ].some((t) =>
+        String(t ?? '')
+          .toLowerCase()
+          .includes(q.term.toLowerCase()),
       ) &&
       (!q.editor || [i.author, i.editor].some((n) => n.includes(q.editor))) &&
       (q.process === '全部' || q.process === i.process) &&
@@ -175,6 +200,10 @@ watch([page, committed, sort], () => (selected.value = []))
 watch(shown, (items) => {
   selected.value = selected.value.filter((id) => items.some((i) => i.id === id))
 })
+function filterTopic(topic: string) {
+  draft.value.term = topic
+  submit()
+}
 function submit() {
   for (const [label, from, to] of ranges)
     if (draft.value[from] && draft.value[to] && draft.value[from] > draft.value[to]) {
@@ -279,7 +308,7 @@ onBeforeUnmount(() =>
 )
 </script>
 <template>
-  <div class="inner stack">
+  <div class="inner stack" :class="{ 'papers-folder': library.research }">
     <div class="fields">
       <h1 v-if="trash">回收区</h1>
       <template v-else
@@ -291,17 +320,60 @@ onBeforeUnmount(() =>
         >
       </template>
     </div>
+    <template v-if="library.research && !trash">
+      <div class="line paper-heading">
+        <div>
+          <h2>{{ library.name }}</h2>
+          <div class="caption">
+            科研论文 · {{ rangeInfo.docs }} 份 PDF　有效发布 {{ rangeInfo.live }} 份　{{
+              rangeInfo.chunks
+            }}
+            个切片
+          </div>
+        </div>
+        <div class="fields">
+          <RouterLink class="action" :to="root + '/papers'">论文版本</RouterLink>
+          <RouterLink class="action" v-if="library.level >= 4" :to="'/flow?library=' + library.id"
+            >加工记录</RouterLink
+          >
+          <RouterLink
+            class="action"
+            v-if="s.data?.governance.some((g) => g.id === library.id)"
+            :to="root + '/health/issues?view=papers'"
+            >知识健康</RouterLink
+          >
+          <RouterLink class="action primary" :to="'/knowledge/assistant?library=' + library.id"
+            >在智能体中提问</RouterLink
+          >
+        </div>
+      </div>
+      <InstallProgress v-if="library.id === s.data?.installation?.library" />
+    </template>
     <form class="stack" @submit.prevent="submit">
       <div class="fields">
         <input
           class="field"
           style="width: 215px"
           type="search"
-          placeholder="文档名称"
+          :placeholder="library.research ? '研究、题名、作者或 DOI' : '文档名称'"
           :aria-label="library.sample ? '搜索名称' : '文档名称'"
           v-model="draft.term"
         />
         <button class="action"><Search />查询</button>
+        <template v-if="library.research && !trash">
+          <button
+            v-for="topic in ['', '穿心莲提取物', '四药联合'].filter(
+              (t) => !t || library.items.some((i) => metadata(i)?.topic === t),
+            )"
+            :key="topic"
+            type="button"
+            class="action"
+            :class="{ primary: committed.term === topic }"
+            @click="filterTopic(topic)"
+          >
+            {{ topic || '全部研究' }}
+          </button>
+        </template>
         <button
           v-if="!trash"
           type="button"
@@ -463,6 +535,21 @@ onBeforeUnmount(() =>
                   :size="16"
                 /><span class="cut">{{ i.name }}</span></button
               ><small v-if="i.state === '已归档'"> 已归档</small>
+              <div v-if="metadata(i)" class="caption edition" :title="metadata(i)?.title">
+                {{ metadata(i)?.topic }} {{ metadata(i)?.edition || metadata(i)?.kind }} ·
+                {{ metadata(i)?.date || '日期待核验' }} · 修订 {{ i.versions?.at(-1)?.n }}
+              </div>
+              <div
+                class="fields"
+                v-if="metadata(i) && i.state === '使用中' && i.versions?.at(-1)?.publishedAt"
+              >
+                <RouterLink class="text-action" :to="root + '/' + i.id + '/chunk'"
+                  >{{ i.versions?.at(-1)?.count }} 个切片</RouterLink
+                >
+                <RouterLink class="text-action" :to="root + '/papers?item=' + i.id"
+                  >对照稿件</RouterLink
+                >
+              </div>
             </td>
             <td>
               <TaskControl :item="i" :library="library" /><small
@@ -578,6 +665,19 @@ onBeforeUnmount(() =>
   </div>
 </template>
 <style scoped>
+.paper-heading,
+.paper-heading .fields {
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.paper-heading h2 {
+  margin: 0 0 6px;
+}
+.edition {
+  white-space: normal;
+  line-height: 1.6;
+  margin: 4px 0;
+}
 .subtle .field {
   width: 158px;
 }
@@ -646,5 +746,36 @@ td .cut {
 #columns label {
   display: block;
   padding: 5px;
+}
+@media (min-width: 1160px) {
+  .papers-folder td:nth-child(2) {
+    min-width: 255px;
+  }
+}
+@media (max-width: 800px) {
+  .kb .papers-folder {
+    padding: 14px 12px;
+  }
+  .papers-folder .push {
+    margin-left: 0;
+  }
+  .papers-folder .action {
+    padding-inline: 9px;
+  }
+  .papers-folder td:nth-child(2) {
+    min-width: 205px;
+  }
+  .papers-folder td {
+    padding: 8px 6px;
+  }
+  .papers-folder td .cut {
+    max-width: 176px;
+  }
+  .papers-folder .folder-table {
+    overflow: auto;
+  }
+  .papers-folder .edition {
+    font-size: 12px;
+  }
 }
 </style>

@@ -9,7 +9,7 @@ import { askPaper } from '../../application/service'
 import { openPreset, presetId } from '../../application/researchPreset'
 import { usePapers } from '../knowledge/usePapers'
 import { paperWorks, paperPrompts } from '../../domain/paperQA'
-import type { Sample } from '../../domain/paperAudit'
+import { center } from '../../app/evaluationRoutes'
 import { readLegacyQuestions } from '../../application/researchThreads'
 
 // The platform owns thread selection, input, feedback and history. This adapter only
@@ -36,7 +36,11 @@ export function usePaperTurns(
   )
   function switchLibrary(e: Event) {
     const library = (e.target as HTMLSelectElement).value
-    void router.push({ path: '/knowledge/assistant', query: library ? { library } : {} })
+    void router.push(
+      library
+        ? { path: '/knowledge/assistant', query: { library } }
+        : '/agent/research-papers/chat',
+    )
   }
   const preset = !p.debug && p.app.preset === 'papers' ? openPreset() : undefined
   const requested = !p.debug && typeof route.query.library === 'string' ? route.query.library : ''
@@ -84,34 +88,28 @@ export function usePaperTurns(
       )
     : []
   const selectedLibrary = computed(() => (preset ? presetId : research.value?.id))
-  const canEvaluate = computed(() =>
-    preset ? p.app.level >= 2 : (research.value?.level ?? 0) >= 5,
+  const canEvaluate = computed(
+    () =>
+      !p.debug &&
+      !!selectedLibrary.value &&
+      !!s.data?.evaluation?.sources.some(
+        (v) =>
+          v.app === p.app.id &&
+          v.library === selectedLibrary.value &&
+          (preset || (research.value?.level ?? 0) >= 5),
+      ),
   )
-  const evaluating = ref(paperMode.value && canEvaluate.value && route.query.view === 'evaluation')
-  const evaluationDenied = computed(
-    () => paperMode.value && !canEvaluate.value && route.query.view === 'evaluation',
-  )
-  function closeEvaluation() {
-    evaluating.value = false
-    sample.value = undefined
-    if (route.query.view === 'evaluation')
-      void router.replace({
-        path: route.path,
-        query: { ...route.query, view: undefined, answer: undefined },
-      })
-  }
-  const sample = shallowRef<Sample>()
   function prior(i: number) {
     const a = turns.value[i - 1]?.paper
     if (
       a?.facts.length &&
       a.library === selectedLibrary.value &&
-      a.revision === shelf.value?.revision
+      (a.record || a.revision === shelf.value?.revision)
     )
       return a.scope
   }
-  const target = typeof route.query.answer === 'string' ? route.query.answer : undefined
-  if (target && route.query.view === 'evaluation') {
+  const target = route.query.answer
+  if (typeof target === 'string') {
     const found = p.app.turns.find(
       (t) =>
         t.user === s.role &&
@@ -124,61 +122,25 @@ export function usePaperTurns(
       remember()
     }
   }
-  function evaluate(i?: number, replay = false) {
+  function evaluate(i?: number) {
     if (!canEvaluate.value || !shelf.value || busy.value) return
-    sample.value = undefined
-    if (i !== undefined) {
-      const turn = turns.value[i]
-      if (
-        !turn?.paper ||
-        turn.paper.library !== selectedLibrary.value ||
-        turn.paper.revision !== shelf.value.revision
-      )
-        return
-      if (!replay && turn.answerId) {
-        void router.replace({
-          path: route.path,
-          query: {
-            ...route.query,
-            library: preset ? undefined : turn.paper.library,
-            view: 'evaluation',
-            answer: turn.answerId,
-          },
-        })
-        return
-      }
-      sample.value = {
-        question: turn.question,
-        work: turn.paperWork,
-        previous: prior(i),
-        answer: turn.paper,
-        remote: !!turn.paper.selected.length,
-      }
-    }
-    evaluating.value = true
+    const turn = i === undefined ? undefined : turns.value[i]
+    if (i !== undefined && (!turn?.answerId || turn.paper?.library !== selectedLibrary.value))
+      return
+    void router.push({
+      path: center,
+      query: {
+        panel: preset ? 'research' : undefined,
+        tab: preset ? undefined : 'answers',
+        library: selectedLibrary.value,
+        app: id,
+        from: 'chat',
+        answer: turn?.answerId,
+        sdk: p.channel === 'SDK' ? '1' : undefined,
+        preview: p.channel === '预览' ? '1' : undefined,
+      },
+    })
   }
-  watch(
-    shelf,
-    (active) => {
-      if (!target || route.query.view !== 'evaluation' || !active) return
-      const index = turns.value.findIndex((t) => t.answerId === target)
-      if (index >= 0) evaluate(index, true)
-    },
-    { immediate: true, flush: 'sync' },
-  )
-  const replayMissing = computed(
-    () => !!target && route.query.view === 'evaluation' && !!shelf.value && !sample.value,
-  )
-  watch(
-    () => [sample.value?.answer?.execution?.id, turns.value, canEvaluate.value] as const,
-    ([id, rows, allowed]) => {
-      if (id && (!allowed || !rows.some((t) => t.paper?.execution?.id === id))) {
-        sample.value = undefined
-        evaluating.value = false
-      }
-    },
-    { flush: 'sync' },
-  )
   const remote = ref(false),
     work = ref(''),
     failure = ref('')
@@ -226,8 +188,6 @@ export function usePaperTurns(
     ([next, version], [previous, oldVersion]) => {
       if (next && !previous && version === oldVersion) return
       cancel()
-      sample.value = undefined
-      evaluating.value = false
     },
     { flush: 'sync' },
   )
@@ -242,7 +202,7 @@ export function usePaperTurns(
     change()
   }
   const suggested = computed(() => {
-    if (research.value && shelf.value) return paperPrompts(shelf.value, work.value).slice(0, 4)
+    if (research.value) return shelf.value ? paperPrompts(shelf.value, work.value).slice(0, 4) : []
     const list = [
       '穿心莲提取物能显著降低肺炎发生率吗？',
       '四药联合治疗能显著降低 28 天死亡率吗？',
@@ -257,6 +217,18 @@ export function usePaperTurns(
     if (!last?.paper || last.paper.library !== selectedLibrary.value) return []
     const endpoint = last.paper.scope?.endpoint
     if (!last.paper.facts.length) return suggested.value.slice(0, 2)
+    if (research.value && endpoint?.toLowerCase() === 'pneumonia') {
+      const group = works.value.find((w) => w.id === last.paper?.scope?.work)
+      const drafts = group?.editions.filter((e) => e.fields.kind === '预印本') ?? []
+      const options: string[] = []
+      if (last.paper.record?.review.pair?.category === '显著性变化') options.push('为什么不一样？')
+      if (drafts.length) options.push('只看最早版本')
+      if (drafts.some((e) => /[-_.]v3\.pdf$/i.test(e.name))) options.push('那 v3 呢？')
+      if (group?.editions.some((e) => e.results?.outcomes.some((o) => /crp/i.test(o.endpoint))))
+        options.push('那 CRP 呢？')
+      if (options.length) return options.filter((q) => q !== last.question).slice(0, 3)
+    }
+    if (research.value && !shelf.value) return []
     if (research.value && shelf.value)
       return paperPrompts(shelf.value, last.paper.scope?.work)
         .filter((q) => q !== last.question)
@@ -278,8 +250,7 @@ export function usePaperTurns(
       turns.value.some((t) => t.state === '等待中') ||
       !q ||
       !selectedLibrary.value ||
-      !shelf.value ||
-      !works.value.length
+      !shelf.value
     )
       return
     if (turns.value.length >= 50) {
@@ -344,11 +315,6 @@ export function usePaperTurns(
     legacy,
     selectedLibrary,
     canEvaluate,
-    evaluating,
-    evaluationDenied,
-    replayMissing,
-    closeEvaluation,
-    sample,
     evaluate,
     remote,
     work,

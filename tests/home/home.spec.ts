@@ -48,7 +48,7 @@ test('A01 根地址、品牌和首页回顶、刷新复位', async ({ page }) =>
   await expect(button(page, '展开')).toBeVisible()
   await expect(dialog(page)).toHaveCount(0)
 })
-test('A02 鼠标、键盘收展与 11 项提示', async ({ page }) => {
+test('A02 鼠标、键盘收展与 12 项提示', async ({ page }) => {
   await home(page)
   for (let i = 0; i < 3; i++) {
     await button(page, '展开').click()
@@ -76,6 +76,7 @@ test('A02 鼠标、键盘收展与 11 项提示', async ({ page }) => {
     '反馈分析',
     '反馈明细',
     '问答明细',
+    '评测中心',
   ]
   for (const [index, name] of names.entries()) {
     const item = page.locator('nav a').nth(index)
@@ -146,6 +147,7 @@ test('A04 两处空态、缺图保留占位和说明', async ({ page }) => {
     page
       .locator('.portal-home img,.portal-home h2,.state-panel span')
       .evaluateAll((els) => els.map((el) => el.getBoundingClientRect().toJSON()))
+  await page.addInitScript(() => sessionStorage.setItem('ais.role', 'outside'))
   await home(page)
   const expected = [await coords()]
   await button(page, '展开').click()

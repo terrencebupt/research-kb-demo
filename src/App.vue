@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { defineAsyncComponent, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
+import { useInstall } from './features/knowledge/useInstall'
 import { useSession } from './application/session'
 import { roles, type Role } from './domain/model'
 import AppShell from './app/AppShell.vue'
@@ -17,6 +18,17 @@ async function enter() {
   if (session.data && !session.data.active) await session.act({ kind: 'login' })
   if (session.data?.active) await router.replace('/home')
 }
+const { job, install } = useInstall()
+watch(
+  () =>
+    job.value && /^\/(home|knowledge|flow)(\/|$)/.test(router.currentRoute.value.path)
+      ? session.data?.context.epoch + '-' + session.data?.context.session
+      : undefined,
+  (key) => {
+    if (key && job.value?.files.some((p) => !p.item && !p.error)) void install()
+  },
+  { immediate: true },
+)
 void session.refresh()
 </script>
 <template>

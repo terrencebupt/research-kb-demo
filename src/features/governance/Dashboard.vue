@@ -13,6 +13,7 @@ import { dashboard, display, grades, percent, observe } from '../../domain/gover
 import { roles } from '../../domain/model'
 import { useSession } from '../../application/session'
 import SurfaceLayer from '../../ui/SurfaceLayer.vue'
+import PaperQueue from './PaperQueue.vue'
 import Pager from './Pager.vue'
 import Trend from './Trend.vue'
 import './governance.css'
@@ -34,6 +35,18 @@ const start = ref(range.start),
   end = ref(range.end),
   error = ref('')
 const data = computed(() => dashboard(s.data?.governance ?? [], group, range.start, range.end))
+const papers = computed(() =>
+  (s.data?.paperIssues ?? []).filter((p) =>
+    data.value.rows.some((l) => l.id === p.library && !l.sample),
+  ),
+)
+const openPapers = computed(() => papers.value.filter((p) => p.pending))
+const issueTotal = computed(() => data.value.issues.length + openPapers.value.length)
+const types = computed(() =>
+  openPapers.value.length
+    ? [...data.value.types, { type: '论文复核', count: openPapers.value.length }]
+    : data.value.types,
+)
 const show = ref(false)
 const refreshFailed = ref(false)
 const colors = ['#2467e9', '#21ae92', '#f5ae37', '#f28346', '#ea5d71', '#c9d0df']
@@ -71,8 +84,10 @@ const cards = computed(() => {
     {
       icon: ClipboardList,
       label: '待处理问题',
-      value: d.issues.length,
-      sub: '含待验收问题',
+      value: issueTotal.value,
+      sub: openPapers.value.length
+        ? '含论文复核 ' + openPapers.value.length + ' 项'
+        : '含待验收问题',
       action: '待处理问题',
     },
   ]
@@ -137,7 +152,14 @@ function reset() {
 const applied = filters()
 const ranking = computed(() =>
   data.value.rows
-    .map((r) => ({ ...r, count: r.active.filter((i) => !type || i.type === type).length }))
+    .map((r) => ({
+      ...r,
+      count:
+        r.active.filter((i) => !type || i.type === type).length +
+        (!type || type === '论文复核'
+          ? openPapers.value.filter((p) => p.library === r.id).length
+          : 0),
+    }))
     .filter(
       (r) =>
         (drawer !== '待处理问题' || r.count > 0) &&
@@ -159,7 +181,14 @@ const contribution = drawer === '治理贡献',
 const page = computed(() => Math.max(1, Math.min(Number(q.page) || 1, Math.ceil(total.value / 10))))
 const url = (id: string, issues = false) => ({
   path: '/knowledge/' + id + '/health' + (issues ? '/issues' : ''),
-  query: { type },
+  query:
+    issues &&
+    (type === '论文复核' ||
+      (!type &&
+        openPapers.value.some((r) => r.library === id) &&
+        !data.value.rows.find((r) => r.id === id)?.active.length))
+      ? { view: 'papers', state: 'pending' }
+      : { type },
 })
 const top = computed(() => [
   data.value.scored.slice(0, 5),
@@ -215,6 +244,7 @@ const top = computed(() => [
         <strong class="metric">{{ c.value }}</strong><span class="caption">{{ c.sub }}</span>
       </button>
     </div>
+    <PaperQueue v-if="papers.length" class="box" :rows="papers" global />
     <div class="overview">
       <section class="box stack">
         <div class="fields">
@@ -334,16 +364,16 @@ const top = computed(() => [
         <h2>问题分布</h2>
         <button
           class="fields"
-          v-for="t in data.types"
+          v-for="t in types"
           :key="t.type"
           @click="open('待处理问题', undefined, t.type)"
         >
           {{ t.type }}
           <span class="track" style="flex: 1"
-            ><i :style="{ width: percent(t.count, data.issues.length) }" /></span
+            ><i :style="{ width: percent(t.count, issueTotal) }" /></span
           >{{ t.count }}
         </button>
-        <p v-if="!data.types.length" class="empty">暂无待处理问题</p>
+        <p v-if="!types.length" class="empty">暂无待处理问题</p>
       </section>
       <section class="box stack">
         <div class="fields">
@@ -555,6 +585,29 @@ summary:hover,
 @media (max-width: 1040px) {
   .overview {
     grid-template-columns: 1fr;
+  }
+}
+@media (max-width: 650px) {
+  .dashboard {
+    padding-top: 20px;
+    gap: 14px;
+    width: calc(100% - 24px);
+  }
+  .dashboard .cards {
+    gap: 8px;
+  }
+  .dashboard .stat,
+  .dashboard .queue {
+    padding: 12px;
+  }
+  .stat .symbol,
+  .stat .push {
+    display: none;
+  }
+  .stat .metric {
+    font-size: 22px;
+    line-height: 1.35;
+    margin: 4px 0;
   }
 }
 </style>

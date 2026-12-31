@@ -153,7 +153,8 @@ async function load() {
       result.snapshot = article.body
       if (!v.attempts.length) result.text = article.body
     }
-    if (v.source && !result.blob) throw Error('原件不可用')
+    if (v.source && !result.blob)
+      throw Error(paperMode.value ? '原件缺失，待核验。请在知识加工记录中补回原件。' : '原件不可用')
     const source = v.format === 'txt' && result.blob ? await result.blob.text() : result.text
     if (id !== request) return
     raw.value = result.snapshot ?? source
@@ -575,6 +576,7 @@ function subpage(suffix: string) {
             v-if="mode === '论文解析' && paperMode && content.blob"
             :key="current.n"
             :record="content.paper"
+            :text="content.text"
             :source="content.blob"
             :library="library"
             :item="item"

@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { ref, computed } from 'vue'
 import { Plus, Trash2 } from 'lucide-vue-next'
-import { type Book, publishSet } from '../../application/evaluations'
+import { bench, standardDescription, factLabel, standardAnchor } from '../../domain/paperBench'
+import { type Book, publishSet, type ReviewInput } from '../../application/evaluations'
 import {
   type Case,
   type Dataset,
@@ -12,17 +13,57 @@ import {
 import { presetId, presetName } from '../../domain/paperSources'
 import { useSession } from '../../application/session'
 
-const p = defineProps<{ book: Book; previous?: Dataset; initial: string }>()
+const p = defineProps<{
+  book: Book
+  previous?: Dataset
+  initial: string
+  sample?: { app: string; answer: string }
+}>()
 const emit = defineEmits<{ published: [Dataset] }>()
 const s = useSession()
 const blank = () => ({ id: '', question: '', expected: '', evidence: '' })
 const ordinary = computed(() => p.book.libraries.filter((l) => !l.research))
 const research = computed(() => p.book.libraries.filter((l) => l.research && l.id !== presetId))
+const prior = p.previous?.rows[0]
+const origin = p.sample || prior?.review
+const turn = computed(
+  () =>
+    origin &&
+    s.data?.agents
+      .find((a) => a.id === origin.app)
+      ?.turns.find(
+        (t) =>
+          t.answerId === origin.answer && t.paper?.library === (p.previous?.library || p.initial),
+      ),
+)
+const review = ref<ReviewInput>({
+  app: origin?.app || '',
+  answer: origin?.answer || '',
+  id: prior?.id || 'QA-01',
+  action: prior?.review?.action || '回答',
+  expected: prior?.expected || '',
+  condition: prior?.review?.condition || '',
+  forbid: prior?.review?.forbid || '',
+  claims:
+    turn.value?.paper?.facts
+      .filter((f) =>
+        prior?.review?.anchors.some((a) => a.path === f.source.path && a.quote === f.source.quote),
+      )
+      .map((f) => f.id) || [],
+  approved: false,
+})
 const name = ref(p.previous?.name || '')
-const library = ref(p.previous?.library || p.initial || ordinary.value[0]?.id || presetId)
+const library = ref(
+  p.previous?.library || p.initial || ordinary.value[0]?.id || p.book.libraries[0]?.id || '',
+)
 const material = computed(() => p.book.libraries.find((l) => l.id === library.value))
 const paper = computed(() => library.value === presetId || !!material.value?.research)
-const pack = ref<'70' | '20' | '50'>('70')
+const pack = ref<'70' | '20' | '50'>(
+  p.previous?.rows.length === 20 ? '20' : p.previous?.rows.length === 50 ? '50' : '70',
+)
+const preview = computed(() =>
+  bench.filter((q) => pack.value === '70' || !!q.original === (pack.value === '20')),
+)
 const rows = ref<Case[]>(p.previous ? structuredClone(p.previous.rows) : [blank()])
 const json = ref(''),
   error = ref(''),
@@ -69,7 +110,8 @@ async function publish() {
       name: name.value,
       library: library.value,
       previous: p.previous && datasetKey(p.previous),
-      pack: paper.value ? pack.value : undefined,
+      pack: paper.value && !origin ? pack.value : undefined,
+      review: origin ? review.value : undefined,
       rows: rows.value,
     })
     emit('published', d)
@@ -89,16 +131,65 @@ async function publish() {
     <div class="pair">
       <label>题集名称<input v-model="name" maxlength="80" placeholder="例如 差旅制度" /></label>
       <label
-        >绑定资料<select v-model="library" :disabled="!!previous" @change="error = ''">
+        >绑定资料<select v-model="library" :disabled="!!previous || !!origin" @change="error = ''">
           <option v-for="l in ordinary" :key="l.id" :value="l.id">
             {{ l.name }} · {{ l.docs.length }} 份
           </option>
-          <option :value="presetId">{{ presetName }} · 公开示范</option>
+          <option v-if="p.book.libraries.some((l) => l.id === presetId)" :value="presetId">
+            {{ presetName }} · 历史回放
+          </option>
           <option v-for="l in research" :key="l.id" :value="l.id">{{ l.name }} · 科研库</option>
         </select></label
       >
     </div>
-    <template v-if="paper">
+    <template v-if="origin">
+      <h3>原答入集 · 待审核草稿</h3>
+      <p v-if="!turn?.paper" role="alert">原回答不可用，无法继续发布。</p>
+      <template v-else>
+        <p>{{ turn.question }}</p>
+        <div class="pair">
+          <label>独立题号<input v-model.trim="review.id" maxlength="60" /></label>
+          <label
+            >应答方式<select v-model="review.action" @change="review.claims = []">
+              <option>回答</option>
+              <option>拒答</option>
+              <option>澄清</option>
+            </select></label
+          >
+        </div>
+        <label
+          >必答内容<input
+            v-model="review.expected"
+            maxlength="500"
+            placeholder="逐项核对的关键词，用 | 分隔"
+        /></label>
+        <label
+          >禁答内容<input
+            v-model="review.forbid"
+            maxlength="500"
+            placeholder="不得出现的词句，用 | 分隔"
+        /></label>
+        <label
+          >拒答或澄清条件<input
+            v-model="review.condition"
+            maxlength="500"
+            placeholder="说明何时不能给出结论"
+        /></label>
+        <template v-if="review.action === '回答'">
+          <strong>逐项确认标准证据</strong>
+          <label class="check" v-for="f in turn.paper.facts" :key="f.id">
+            <input v-model="review.claims" type="checkbox" :value="f.id" />{{ f.id }} ·
+            {{ f.label }} · 第 {{ f.source.page }} 页 · {{ f.text }}</label
+          >
+          <p v-if="!turn.paper.facts.length">原答没有引用，请选择拒答或澄清，或补齐材料后重问。</p>
+        </template>
+        <label class="check"
+          ><input v-model="review.approved" type="checkbox" />已核对原文和应答标准，确认发布</label
+        >
+        <small>按关键词和指定证据评分。拒答与澄清均要求无引用，并匹配对应必答内容。</small>
+      </template>
+    </template>
+    <template v-else-if="paper">
       <label
         >导入科研题包<select v-model="pack">
           <option value="70">完整 70 题（原 20 + 扩展 50）</option>
@@ -108,9 +199,29 @@ async function publish() {
       >
       <p>
         保留原题号、预期观点、上轮条件和屏蔽规则。{{
-          library === presetId ? '发布时关联公开示范助手。' : '仅使用匹配的回归原件。'
+          library === presetId ? '仅回放旧版示范摘录。' : '仅使用匹配的回归原件。'
         }}
       </p>
+      <details>
+        <summary>查看题目与审核标准 · {{ preview.length }} 题</summary>
+        <div class="matrix">
+          <details v-for="c in preview" :key="c.id">
+            <summary>{{ c.id }}　{{ c.question }}</summary>
+            <p>
+              上文 · {{ c.previous || '无' }}　{{ standardDescription(c).action }} ·
+              {{ standardDescription(c).versions.join('、') || '不限定稿别' }}
+            </p>
+            <p>必答 · {{ standardDescription(c).expected }}</p>
+            <p>禁答 · {{ standardDescription(c).forbid }}</p>
+            <p v-for="k in c.required" :key="k">{{ factLabel(k) }} · {{ standardAnchor(k) }}</p>
+            <p>
+              缺证据时仅说明可验证范围，无法定位研究时先澄清。{{
+                c.remove.length ? '屏蔽 ' + c.remove.join('、') : ''
+              }}
+            </p>
+          </details>
+        </div>
+      </details>
     </template>
     <template v-else>
       <details>
@@ -165,7 +276,13 @@ async function publish() {
     </template>
     <p role="alert" v-if="error">{{ error }}</p>
     <div class="line">
-      <button class="action primary" :disabled="saving" @click="publish">发布题集</button>
+      <button
+        class="action primary"
+        :disabled="saving || (!!origin && (!turn?.paper || !review.approved))"
+        @click="publish"
+      >
+        发布题集
+      </button>
     </div>
   </section>
 </template>

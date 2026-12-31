@@ -1,3 +1,4 @@
+import { openPaperReport, executeReport } from './evaluationFixture'
 import { test, expect, type Page } from '@playwright/test'
 async function inventory(page: Page) {
   return page.evaluate(async () => {
@@ -162,16 +163,20 @@ test('对话进入评测，注入跨版错误后复测恢复，刷新保持处�
   expect(requests).toEqual([])
 })
 test('同题比较、真实标注争议和历史错题独立显示', async ({ page }) => {
-  await page.goto('/knowledge/assistant?view=evaluation')
+  test.setTimeout(90000)
+  await openPaperReport(page)
   const button = (name: string) => page.getByRole('button', { name, exact: true })
-  await expect(page.getByText('69/70', { exact: true })).toBeVisible()
-  await button('开始评测 · 70 题').click()
-  await expect(page.getByText(/新增失败 0 题/)).toBeVisible()
-  await button('查看未通过题').click()
-  await button('诊断与跟踪').click()
-  await expect(page.getByText(/aRR 可回到预印本第 21 页/)).toBeVisible()
-  await button('实测对照').click()
-  await button('复盘历史 8 题').click()
+  await page.getByRole('link', { name: '返回评测工作区' }).click()
+  await button('新建同题集任务').click()
+  await executeReport(page)
+  await page.getByLabel('同题对比').selectOption({ index: 1 })
+  await expect(button('新增失败 0')).toBeVisible()
+  await button('持续失败 1').click()
+  await page.locator('.report .entry').click()
+  await expect(page.getByText(/预印本第 21 页 aRR 0.62/).first()).toBeVisible()
+  await page.goto('/knowledge/assistant?view=evaluation')
+  await page.getByText(/历史实测 ·/).click()
+  await page.getByText('复盘历史 8 题').click()
   await expect(page.getByText(/发表稿”未召回/)).toBeVisible()
 })
 

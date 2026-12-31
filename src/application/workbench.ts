@@ -1,5 +1,5 @@
 import { docs, type Meta, type Role } from '../domain/model'
-import { available, makeLibrary, draft, newItem, kbView } from '../domain/knowledge'
+import { libraryLevel, available, makeLibrary, draft, newItem, kbView } from '../domain/knowledge'
 import {
   initialBoard,
   normalize,
@@ -8,7 +8,38 @@ import {
   sampleVisits,
   type BoardRow,
   type Workspace,
+  type Task,
 } from '../domain/workbench'
+
+import type { PaperSummary } from './governance'
+
+// An open issue belongs to either the management queue or the assigned
+// editor. Keep one task ID across returns, resubmissions and acceptance.
+export function paperTasks(m: Meta, role: Role, rows: PaperSummary[]): Task[] {
+  return rows.flatMap((r) => {
+    if (r.status === '无变化') return []
+    const l = m.knowledge.libraries.find((l) => l.id === r.library)!
+    const manager = libraryLevel(l, role) >= 5
+    const management = r.orphan || r.status !== '处理中'
+    const assignee = management ? (manager ? role : l.owner) : r.assignee!
+    if (!manager && r.assignee !== role && r.actor !== role && !r.done.includes(role)) return []
+    const stage = r.orphan ? '待改派' : r.status === '待确认' ? '待分派' : r.status
+    return [
+      {
+        id: r.issueId,
+        issuePath: r.path,
+        initiator: r.actor ?? '系统检测',
+        assignee,
+        done: r.done,
+        paperState: stage,
+        status: r.pending ? ('待处理' as const) : ('已完成' as const),
+        at: r.updated.replace('T', ' '),
+        title: stage + ' · ' + r.title + ' · ' + r.pair,
+        detail: r.libraryName + ' · ' + r.study + ' · ' + r.category,
+      },
+    ]
+  })
+}
 
 export function prepareWorkspace(m: Meta): Workspace {
   const k = m.knowledge

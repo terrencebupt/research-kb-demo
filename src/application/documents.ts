@@ -1,3 +1,6 @@
+import { extractResults, rowStatus } from '../domain/paperClaims'
+import { paperSignals } from '../domain/paperLinks'
+import { indexPaper, originalFor } from '../domain/paperManifest'
 import { reviewFinding, type ConflictIntent } from './paperConflicts'
 import { paperShelf, decidePaperLink, type LinkIntent } from './paperLinks'
 import { paperError, type PaperRecord, type PaperFields } from '../domain/paper'
@@ -42,6 +45,15 @@ import type { WriteTable, ReadTable } from '../infra/database'
 export type DocumentIntent =
   | LinkIntent
   | ConflictIntent
+  | {
+      op: 'paperRow'
+      item: string
+      n: number
+      extraction: string
+      index: number
+      action: 'exclude' | 'correct' | 'restore'
+      target?: number
+    }
   | { op: 'paperFields'; item: string; n: number; fields: PaperFields; analysis?: PaperRecord }
   | {
       op: 'upload'
@@ -59,6 +71,7 @@ export type DocumentIntent =
     }
   | { op: 'retry' | 'cancel'; item: string; run: string }
   | { op: 'reprocess'; item: string }
+  | { op: 'restorePaper'; item: string; n: number; file: File; hash: string }
   | { op: 'revise'; item: string; n: number; parts: Part[] }
   | { op: 'properties'; item: string; labels: string[]; metadata: string; period: Period }
   | { op: 'mark'; item: string; key: 'favorite' | 'watching' | 'liked'; value?: boolean }
@@ -298,14 +311,19 @@ export async function applyDocument(m: Meta, t: WriteTable, who: Role, command: 
     const total = x.files.reduce((n, u) => n + u.file.size, 0)
     const remaining = quota(l) * 1024 * MB - used(l) + (item ? sizeOf(item) : 0)
     const fingerprints = new Set<string>()
+    let previous: PaperRecord | undefined
     if (l.research && x.files.some((u) => u.paper)) {
       const visible = kbView(m.knowledge, who).libraries.find((lib) => lib.id === l.id)!
       for (const other of visible.items) {
         if (!available(visible, other)) continue
-        const latest = other.versions?.at(-1)
-        if (latest?.format !== 'pdf') continue
-        const record: Content | undefined = await t('versions').get(key(m, l, other, latest.n))
-        if (record?.paper) fingerprints.add(record.paper.fingerprint)
+        for (const version of other.versions ?? []) {
+          if (version.format !== 'pdf') continue
+          const record: Content | undefined = await t('versions').get(key(m, l, other, version.n))
+          if (record?.paper) {
+            fingerprints.add(record.paper.fingerprint)
+            if (item?.id === other.id) previous = record.paper
+          }
+        }
       }
     }
     for (const u of x.files) {
@@ -325,6 +343,26 @@ export async function applyDocument(m: Meta, t: WriteTable, who: Role, command: 
         if (error) throw Error(error)
         if (fingerprints.has(u.paper.fingerprint))
           throw Error('已存在内容相同的论文 PDF，请移除重复文件')
+        if (previous) {
+          const a = previous.detected,
+            b = u.paper.detected
+          const from = originalFor(previous),
+            to = originalFor(u.paper)
+          const before = paperSignals(
+            (await t('versions').get(key(m, l, item!, item!.versions!.at(-1)!.n)))?.text ?? '',
+          )
+          const after = paperSignals(u.text)
+          if (
+            (from && to && from.id !== to.id) ||
+            (a.doi && b.doi && a.doi.toLowerCase() !== b.doi.toLowerCase()) ||
+            (a.kind !== '待核验' && b.kind !== '待核验' && a.kind !== b.kind) ||
+            (a.kind === '预印本' && before.date && after.date && before.date !== after.date) ||
+            (before.registration &&
+              after.registration &&
+              before.registration !== after.registration)
+          )
+            throw Error('检测到不同发表稿，请作为独立文档导入，保留原稿')
+        }
         fingerprints.add(u.paper.fingerprint)
       }
       const parent = item?.parent ?? directory(l, who, x.parent, u.path, day, editor)
@@ -363,6 +401,7 @@ export async function applyDocument(m: Meta, t: WriteTable, who: Role, command: 
         fault: u.fault,
         attempts: [],
       }
+      if (u.paper) v.paperIndex = indexPaper(u.paper, u.text)
       v.upload = true
       begin(m, l, i, v, who, now, u.text)
       const id = key(m, l, i, n)
@@ -377,7 +416,58 @@ export async function applyDocument(m: Meta, t: WriteTable, who: Role, command: 
     if (!item || !writable(l, item, who) || item.kind === 'folder') throw Error('资料不可编辑')
     const v = historyOf(item).at(-1)
     if (!v) throw Error('草稿尚未提交')
-    if (x.op === 'paperFields') {
+    if (x.op === 'paperRow') {
+      if (!l.research || v.n !== x.n || !v.publishedAt || v.stage !== '处理完成')
+        throw Error(conflict)
+      const id = key(m, l, item, v.n)
+      const data: Content = await t('versions').get(id)
+      const p = data?.paper,
+        a = p?.anchors[x.index]
+      if (
+        !p ||
+        p.extractionId !== x.extraction ||
+        !a?.statistic ||
+        !['exclude', 'correct', 'restore'].includes(x.action)
+      )
+        throw Error(conflict)
+      const check = {
+        page: a.page,
+        start: a.start,
+        excerpt: a.excerpt,
+        action: x.action,
+        target: x.target,
+        editor,
+        at,
+      }
+      if (x.action === 'correct') {
+        const target = p.anchors[x.target ?? -1]
+        if (
+          !target ||
+          target === a ||
+          target.statistic !== a.statistic ||
+          target.page !== a.page ||
+          target.locator !== a.locator ||
+          !extractResults(p, data.text).outcomes.some((o) =>
+            o.estimates.some((e) => e.anchor === target),
+          )
+        )
+          throw Error('须选择同页、同表、同口径的有效原文行')
+      } else if (x.action === 'restore' && !rowStatus(p, a)) throw Error('没有可撤销的复核')
+      ;(p.rowChecks ??= []).unshift(check)
+      p.extractionId = crypto.randomUUID()
+      await t('versions').put(data, id)
+      l.events.unshift('复核原文行 · 第 ' + a.page + ' 页 · ' + editor + ' · ' + at)
+    } else if (x.op === 'restorePaper') {
+      const target = item.versions?.find((row) => row.n === x.n)
+      if (!l.research || !target?.source || target.format !== 'pdf' || target.bytes !== x.file.size)
+        throw Error(conflict)
+      const data: Content = await t('versions').get(key(m, l, item, target.n))
+      if (!data?.paper || data.paper.fingerprint !== x.hash) throw Error('仅可补回相同指纹的原件')
+      const original = key(m, l, item, target.source)
+      if (await t('files').get(original)) throw Error('已有原件，不可覆盖')
+      await t('files').add(x.file, original)
+      l.events.unshift('补回缺失原件 · ' + at)
+    } else if (x.op === 'paperFields') {
       if (!l.research || v.format !== 'pdf' || v.n !== x.n || !v.source || v.stage !== '处理完成')
         throw Error(conflict)
       const id = key(m, l, item, v.n)
@@ -388,7 +478,30 @@ export async function applyDocument(m: Meta, t: WriteTable, who: Role, command: 
       if (!record || !record.fingerprint) throw Error('请重新读取原文件')
       const error = paperError(x.fields)
       if (error) throw Error(error)
-      data.paper = { ...record, fields: { ...x.fields }, edited: at }
+      if (data.paper?.rowChecks?.length) {
+        if (
+          !data.paper.rowChecks.every((r) =>
+            record.anchors.some(
+              (a) => a.page === r.page && a.start === r.start && a.excerpt === r.excerpt,
+            ),
+          )
+        )
+          throw Error('原文行已变化，请保留旧复核并作为新修订上传')
+        record.rowChecks = data.paper.rowChecks
+      }
+      const changed = (Object.keys(record.fields) as (keyof PaperFields)[]).some(
+        (k) => record.fields[k] !== x.fields[k],
+      )
+      data.paper = {
+        ...record,
+        fields: { ...x.fields },
+        edited: at,
+        extractionId:
+          changed || (x.analysis && x.analysis.extractionId === data.paper?.extractionId)
+            ? crypto.randomUUID()
+            : record.extractionId,
+      }
+      v.paperIndex = indexPaper(data.paper, data.text)
       await t('versions').put(data, id)
       l.events.unshift('核对论文信息 · ' + at)
     } else if (x.op === 'properties') {

@@ -27,6 +27,7 @@ const labels: Record<string, string> = {
   模型消费分析: 'Model usage',
   反馈分析: 'Feedback analysis',
   反馈明细: 'Feedback details',
+  评测中心: 'Evaluation center',
   问答明细: 'Q&A records',
   知识生产: 'Production',
   知识消费: 'Consumption',

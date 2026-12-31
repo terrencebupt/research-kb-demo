@@ -18,7 +18,15 @@ const libs = computed(
         <div class="push tools">
           <RouterLink class="action" to="/knowledge/assistant">科研助手</RouterLink>
           <template v-if="libs.length === 1">
-            <RouterLink class="action" :to="'/knowledge/' + libs[0].id + '/evaluation'"
+            <RouterLink
+              class="action"
+              v-if="
+                session.data?.evaluation.sources.some((t) => !t.app && t.library === libs[0].id)
+              "
+              :to="{
+                path: '/operation/evaluations',
+                query: { library: libs[0].id, from: 'examples' },
+              }"
               >科研评测</RouterLink
             >
             <RouterLink

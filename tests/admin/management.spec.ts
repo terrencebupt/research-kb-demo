@@ -482,8 +482,8 @@ test('U80 公告发布前取消复位保留，确认复位后旧标签不能继�
 test('A08 主站十个非首页入口、铃铛、头像、管理中心返回及四档桌面宽度', async ({ page: p }) => {
   await p.goto('/home')
   const nav = p.locator('nav a')
-  await expect(nav).toHaveCount(11)
-  for (let i = 1; i < 11; i++) {
+  await expect(nav).toHaveCount(12)
+  for (let i = 1; i < 12; i++) {
     await nav.nth(i).click()
     await expect(nav.nth(i)).toHaveClass(/active/)
     await expect(main(p).locator('h1').first()).toBeVisible()

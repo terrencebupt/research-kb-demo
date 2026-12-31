@@ -554,8 +554,14 @@ if (process.env.AIS_PREPRINT_PDF && process.env.AIS_RESEARCH_PDF) {
     expect(app().turns[0].sources).toHaveLength(4)
     const config = m.agents!.find((v) => v.id === 'research')!.versions[0].config
     config.libraries = []
-    expect(app().turns[0].paper).toBeUndefined()
-    expect(app().turns[0].question).toBe('来源版本暂不可访问')
+    // P25 omits unbound library turns from the list. A direct lookup must still redact the payload.
+    expect(app().turns).toHaveLength(0)
+    const stored = m.agents!.find((v) => v.id === 'research')!
+    const { viewTurn } = await import('../../src/application/agentAnswers')
+    const hidden = viewTurn(m, 'a', stored.turns[0], stored)
+    expect(hidden.paper).toBeUndefined()
+    expect(hidden.question).toBe('来源版本暂不可访问')
+    expect(hidden.sources).toEqual([])
     config.libraries = [library]
     expect(app().turns[0].paper).toBeDefined()
     await liveCheck(answer, prompts[0])
@@ -568,8 +574,10 @@ if (process.env.AIS_PREPRINT_PDF && process.env.AIS_RESEARCH_PDF) {
     }
     await act(decision)
     expect((await shelf()).findings[0].status).toBe('已确认')
-    expect(app().turns[0].paper).toBeUndefined()
-    expect(app().turns[0].sources).toEqual([])
+    // P28: a governance-only revision preserves the authorized original.
+    expect(app().turns[0].paper?.record?.review.pair?.status).toBe('待确认')
+    expect(app().turns[0].paper?.decision?.status).toBe('待确认')
+    expect(app().turns[0].sources).toHaveLength(4)
     expect((await prepareQuestion(m, table, 'a', input)).notice.join()).toContain('已确认')
     const op = { op: 'paperLink' as const, item: a.id, other: b.id, decision: 'separate' as const }
     await act(op)

@@ -3,7 +3,22 @@ import type { ReportRow, Trial } from './paperBench'
 import type { Source } from './agents'
 import type { Role } from './model'
 
+export type Review = {
+  app: string
+  answer: string
+  previous?: import('./paperQA').PaperContext
+  prior?: string
+  work?: string
+  action: '回答' | '拒答' | '澄清'
+  forbid: string
+  condition: string
+  guards: string[]
+  anchors: Source[]
+  by: Role
+  at: number
+}
 export type Case = {
+  review?: Review
   id: string
   question: string
   expected: string
@@ -34,6 +49,7 @@ export type Target = {
   kind: Dataset['kind']
 }
 export type Settings = {
+  caseIds?: string[]
   dataset: string
   target: Target
   rules: Dimension[]
@@ -48,6 +64,7 @@ export type Output = {
   sources: Source[]
   trace: Execution
   paper?: ReportRow
+  checksTrace?: Execution
 }
 export type Checks = Partial<Record<Dimension, boolean>>
 export type Attempt = {
@@ -66,6 +83,7 @@ export type Row = {
   attempts: Attempt[]
 }
 export type Run = Settings & {
+  exercise?: 'B01-E1'
   issueId?: string
   sealed?: boolean
   sourceAttempts?: (string | undefined)[]
@@ -113,6 +131,25 @@ export function parseCases(raw: unknown, allowed: string[]): Case[] {
     return { id, question, expected, evidence }
   })
 }
+export function range(d: Dataset, ids?: string[]) {
+  if (ids === undefined) return d.rows
+  if (!Array.isArray(ids) || !ids.length || ids.length > d.rows.length)
+    throw Error('请选择有效题号')
+  const keep = new Set(ids)
+  const rows = d.rows.filter((q) => keep.has(q.id))
+  if (rows.length !== ids.length) throw Error('题号重复或不在当前题集')
+  return rows
+}
+export function readable(d: Pick<Dataset, 'rows'>, docs: { key: string }[]) {
+  const keys = new Set(docs.map((i) => i.key))
+  return d.rows.every(
+    (q) =>
+      (!q.evidence || keys.has(q.evidence)) &&
+      (!q.review ||
+        (q.review.guards.every((k) => keys.has(k)) &&
+          q.review.anchors.every((x) => keys.has(refKey(x))))),
+  )
+}
 export function validateRules(d: Dataset, rules: Dimension[]) {
   if (
     !rules.length ||
@@ -143,8 +180,33 @@ export function scoreCase(c: Case, out: Output, rules: Dimension[]): Checks {
       checks.引用 =
         p.correct === p.cited &&
         p.links === p.landed &&
+        !p.verification?.errors.length &&
+        !p.bindings?.some((b) => b.error) &&
         out.sources.length === p.links &&
         !p.wrongVersion
+  } else if (c.review) {
+    const r = c.review
+    const matches = (s: Source, v: Source) =>
+      s.library === v.library &&
+      refKey(s) === refKey(v) &&
+      s.fingerprint === v.fingerprint &&
+      s.page === v.page &&
+      s.anchorStart === v.anchorStart &&
+      s.path === v.path &&
+      s.quote === v.quote
+    if (rules.includes('检索'))
+      checks.检索 = r.anchors.length
+        ? r.anchors.every((x) => out.retrieved.includes(refKey(x)))
+        : !out.retrieved.length
+    if (rules.includes('引用'))
+      checks.引用 =
+        r.anchors.every((x) => out.sources.some((v) => matches(x, v))) &&
+        out.sources.every((v) => r.anchors.some((x) => matches(x, v)))
+    if (rules.includes('回答'))
+      checks.回答 =
+        (r.action === '回答' ? out.sources.length > 0 : !out.sources.length) &&
+        c.expected.split('|').every((k) => out.text.includes(k.trim())) &&
+        !r.forbid.split('|').some((k) => k.trim() && out.text.includes(k.trim()))
   } else {
     if (rules.includes('检索')) checks.检索 = out.retrieved.includes(c.evidence)
     if (rules.includes('回答'))

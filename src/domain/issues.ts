@@ -6,6 +6,14 @@ export type Origin =
   | { kind: '评测'; run: string; row: string; ref: string }
 export const identity = (o: Origin) =>
   JSON.stringify(o.kind === '评测' ? [o.kind, o.run, o.row, o.ref] : [o.kind, o.app, o.turn, o.ref])
+export const responsibilities = [
+  '知识维护',
+  '知识治理',
+  '检索与问答',
+  '引用定位',
+  '标注复核',
+] as const
+export type Responsibility = (typeof responsibilities)[number]
 export type Repair = '知识修订' | '策略修订' | '标注争议' | '模拟注入'
 export type Issue = {
   id: string
@@ -13,6 +21,8 @@ export type Issue = {
   original: Target
   creator: Role
   owner: Role
+  responsibility?: Responsibility
+  retest?: { run: string; by: Role }
   revision: number
   draft?: Case
   reviewed?: string
@@ -24,7 +34,7 @@ export type Issue = {
   events: { by: Role; at: number; text: string }[]
 }
 export type Command =
-  | { op: '分派'; owner: Role }
+  | { op: '分派'; owner: Role; responsibility?: Responsibility }
   | { op: '脱敏'; question: string; expected: string; evidence: string }
   | { op: '复核'; note: string; baseline: string }
   | { op: '变更'; kind: Repair; note: string }

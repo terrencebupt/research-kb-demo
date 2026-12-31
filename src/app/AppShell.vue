@@ -46,10 +46,28 @@ const railKey = 'ais.sidebar.' + session.role
 const expanded = ref(route.path !== '/home' && sessionStorage.getItem(railKey) === 'open')
 const wide = computed(() => expanded.value || sub.value)
 const primary = computed(() =>
-  groups(main.filter((i) => canEnter(session.role, i.path, session.data?.rights))),
+  groups(
+    main.filter((i) =>
+      canEnter(
+        session.role,
+        i.path,
+        session.data?.rights,
+        !!session.data?.evaluation.sources.length,
+      ),
+    ),
+  ),
 )
 const settings = computed(() =>
-  groups(admin.filter((i) => canEnter(session.role, i.path, session.data?.rights))),
+  groups(
+    admin.filter((i) =>
+      canEnter(
+        session.role,
+        i.path,
+        session.data?.rights,
+        !!session.data?.evaluation.sources.length,
+      ),
+    ),
+  ),
 )
 function moduleLink(index: number) {
   const slug = index < 2 ? modules[index].slug : instancePath(session.data!.board, index)
@@ -95,8 +113,17 @@ const permitted = computed(() => {
       (f) => f.id === id && (route.path.startsWith('/flow/view/') || allows(f, role, 'edit')),
     )
   }
-  if (!canEnter(session.role, menu.value, session.data?.rights)) return false
+  if (
+    !canEnter(
+      session.role,
+      menu.value,
+      session.data?.rights,
+      !!session.data?.evaluation.sources.length,
+    )
+  )
+    return false
   if (route.path === '/knowledge/create') return session.role === 'a'
+  if (route.path === '/knowledge/research' && !session.data?.evaluation.presetEvidence) return false
   if (layout.value !== 'library') return true
   const lib = library.value
   if (!lib)
@@ -109,7 +136,6 @@ const permitted = computed(() => {
         ) ||
         (session.role === 'a' && route.path.endsWith('/health/issues')))
     )
-  if (route.path.endsWith('/evaluation')) return !!lib.research && lib.level >= 5
   if (route.path.endsWith('/papers')) return !!lib.research
   if (route.path.endsWith('/db-home')) return lib.type === '数据库直连'
   if (
@@ -224,6 +250,21 @@ onBeforeUnmount(() => {
   window.removeEventListener('keydown', shortcut)
   off()
 })
+const drawer = ref(false)
+const showTree = computed(
+  () =>
+    library.value &&
+    permitted.value &&
+    !editor.value &&
+    !route.path.includes('/analysis/') &&
+    !route.path.includes('/health'),
+)
+watch(
+  () => route.fullPath,
+  () => {
+    drawer.value = false
+  },
+)
 </script>
 <template>
   <div class="shell" :class="{ wide }" :data-layout="layout" @focusout="tip = undefined">
@@ -379,14 +420,16 @@ onBeforeUnmount(() => {
         <span />
       </button>
     </aside>
+    <button
+      v-if="showTree && drawer"
+      class="tree-shade"
+      aria-label="关闭目录"
+      @click="drawer = false"
+    />
     <LibraryTree
-      v-if="
-        library &&
-        permitted &&
-        !editor &&
-        !route.path.includes('/analysis/') &&
-        !route.path.includes('/health')
-      "
+      v-if="showTree && library"
+      :class="{ 'tree-visible': drawer }"
+      @keydown.esc="drawer = false"
       :library="library"
       :key="library.id"
     />
@@ -406,6 +449,12 @@ onBeforeUnmount(() => {
       }}</RouterLink>
     </div>
     <main ref="panel" class="shell-body" tabindex="-1">
+      <div v-if="showTree && library" class="compact-tree fields">
+        <button class="action" :aria-expanded="drawer" @click="drawer = !drawer">目录</button>
+        <RouterLink class="cut" :to="'/knowledge/' + library.id + '/0/folder'">{{
+          library.name
+        }}</RouterLink>
+      </div>
       <StatePanel
         v-if="!permitted || !layout"
         :text="!layout ? '页面未找到' : '资料暂不可访问'"
@@ -695,5 +744,42 @@ small {
 .tree-item:hover,
 .tree-item.router-link-active {
   background: var(--subtle);
+}
+.compact-tree,
+.tree-shade {
+  display: none;
+}
+@media (max-width: 800px) {
+  .shell .library-tree {
+    display: none;
+  }
+  .shell .library-tree.tree-visible {
+    display: flex;
+    position: fixed;
+    left: 0;
+    top: 0;
+    bottom: 0;
+    max-width: 82vw;
+    background: white;
+    z-index: 11;
+    overflow: auto;
+  }
+  .tree-shade {
+    display: block;
+    position: fixed;
+    inset: 0;
+    background: #12233f55;
+    z-index: 10;
+    border: 0;
+  }
+  .compact-tree {
+    display: flex;
+    padding: 8px 12px;
+    border-bottom: 1px solid var(--line);
+    flex-wrap: nowrap;
+  }
+  .compact-tree .action {
+    flex: none;
+  }
 }
 </style>

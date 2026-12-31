@@ -26,6 +26,8 @@ import {
 import { ancestors, available, itemPath, type LibraryView } from '../../domain/knowledge'
 import MoreMenu from './MoreMenu.vue'
 import { capacity } from './library'
+import { useSession } from '../../application/session'
+const session = useSession()
 const props = defineProps<{ library: LibraryView }>()
 const route = useRoute(),
   router = useRouter()
@@ -38,7 +40,18 @@ const rows = computed(() => {
   const items = props.library.items.filter((i) => available(props.library, i))
   if (term.value)
     return items
-      .filter((i) => i.kind !== 'folder' && i.name.toLowerCase().includes(term.value))
+      .filter(
+        (i) =>
+          i.kind !== 'folder' &&
+          [
+            i.name,
+            ...(props.library.research ? Object.values(i.versions?.at(-1)?.paperIndex ?? {}) : []),
+          ].some((t) =>
+            String(t ?? '')
+              .toLowerCase()
+              .includes(term.value),
+          ),
+      )
       .map((item) => ({ item, depth: 0 }))
   const flat: { item: (typeof items)[number]; depth: number }[] = []
   function visit(parent: string, depth: number) {
@@ -88,7 +101,7 @@ function search() {
     <form v-if="library.type !== '数据库直连'" class="tree-search" @submit.prevent="search">
       <Search :size="15" /><input
         type="search"
-        placeholder="快速搜索文档标题"
+        :placeholder="library.research ? '搜索研究、文档或 DOI' : '快速搜索文档标题'"
         aria-label="快速搜索文档标题"
         v-model="input"
         @input="term = input.trim().toLowerCase()"
@@ -100,7 +113,13 @@ function search() {
     >
     <template v-if="library.level >= 5">
       <RouterLink class="entry" :to="base + '/debug'"><ScanSearch />知识调试</RouterLink>
-      <RouterLink v-if="library.research" class="entry" :to="base + '/evaluation'"
+      <RouterLink
+        v-if="
+          library.research &&
+          session.data?.evaluation.sources.some((t) => !t.app && t.library === library.id)
+        "
+        class="entry"
+        :to="{ path: '/operation/evaluations', query: { library: library.id, from: 'library' } }"
         ><ClipboardCheck />科研评测</RouterLink
       >
       <RouterLink class="entry" :to="base + '/open-api'"><CodeXml />API 接口</RouterLink>

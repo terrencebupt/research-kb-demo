@@ -4,11 +4,13 @@ import { stopExecution } from '../domain/paperExecution'
 import {
   prepareQuestion,
   consult,
+  linkQuestion,
   saveQuestion,
   traceFor,
   accountDebug,
   type Ask,
 } from './paperQuestions'
+import { installation, installPaper, type InstallCommand } from './paperInstall'
 import { paperShelf } from './paperLinks'
 import {
   system,
@@ -41,7 +43,7 @@ import {
   type DocumentCommand,
 } from './documents'
 import { recordOpen } from '../domain/assetJournal'
-import { saveBoard, saveVisit, type BoardAction } from './workbench'
+import { paperTasks, saveBoard, saveVisit, type BoardAction } from './workbench'
 import { initialBoard, inScope } from '../domain/workbench'
 import { published, until } from '../domain/documents'
 import { available, effective, kbHits, kbView } from '../domain/knowledge'
@@ -70,6 +72,8 @@ import {
   cancelRevoked,
 } from './agentAnswers'
 import { official } from '../domain/agents'
+import { canViewTurn } from '../domain/citations'
+import { evaluationGate } from '../domain/evaluationAccess'
 import { ensurePaperAgent, applyAgent, type AgentCommand } from './agents'
 import {
   stopUnavailable,
@@ -79,28 +83,39 @@ import {
   settleWork,
   type WorkCommand,
 } from './agentWork'
-import { govern, governanceView, governanceDue, type GovernanceCommand } from './governance'
+import {
+  govern,
+  paperGovernance,
+  governanceView,
+  governanceDue,
+  type GovernanceCommand,
+} from './governance'
 import { analysis, example, table, type Tab, type Filters } from '../domain/analysis'
 import { operationView, processOperation, type OperationCommand } from './operations'
 import { assets, captureMonthEnd } from '../domain/assets'
 import { calls } from '../domain/consumption'
+import { researchStock, researchActivity } from './researchInsights'
 function requireAnalytics(m: Meta, ctx: Context) {
   if (!authorized(m.directory!, ctx.role, 'analytics')) throw Error('无权访问分析页面')
 }
 export function readAssets(ctx: Context, group: string) {
-  return transact('readonly', async (m) => {
+  return transact('readonly', async (m, t) => {
     validate(m, ctx)
     requireAnalytics(m, ctx)
     if (group === '本地记录') captureMonthEnd(m)
-    return assets(m, ctx.role, group)
+    return {
+      ...assets(m, ctx.role, group),
+      research: group === '本地记录' ? await researchStock(m, t, ctx.role) : [],
+    }
   })
 }
 export function readUsage(ctx: Context, group: string) {
-  return transact('readonly', async (m) => {
+  return transact('readonly', async (m, t) => {
     validate(m, ctx)
     requireAnalytics(m, ctx)
     return {
       ...calls(m, ctx.role, group),
+      activity: group === '本地记录' ? await researchActivity(m, t, ctx) : [],
       stops: group === '本地记录' ? m.paperStops?.filter((v) => v.actor === ctx.role) : undefined,
     }
   })
@@ -125,6 +140,7 @@ export function readAnalysis(ctx: Context, id: string, tab: Tab, filters: Filter
   })
 }
 export type Action =
+  | { kind: 'paperInstall'; command: InstallCommand }
   | { kind: 'system'; command: SystemCommand }
   | { kind: 'personal'; command: PersonalCommand }
   | { kind: 'directory'; command: Command }
@@ -161,6 +177,10 @@ export function validate(m: Meta, ctx: Context, login = false) {
     throw new StaleSessionError('会话已变化，请重新选择身份')
 }
 
+// The shell polls every 1.5 s. Reuse only the last safe summary, never
+// a full shelf or a write decision. Expiry and ACL changes also invalidate
+// without a document edit. Each review transaction reloads the source.
+let lastPapers: { key: string; rows: Awaited<ReturnType<typeof paperGovernance>> } | undefined
 export const snapshot = (role: Role, paused?: ReadonlySet<string>, tabSession?: string | null) =>
   transact('readonly', async (m, t) => {
     const count = async (name: 'audit' | 'versions' | 'chunks' | 'files' | 'receipts' | 'runs') =>
@@ -204,6 +224,36 @@ export const snapshot = (role: Role, paused?: ReadonlySet<string>, tabSession?: 
     const w = m.workspace!
     const knowledge = kbView(m.knowledge, allowed ? role : 'c')
     const governance = governanceView(m, allowed ? role : 'c')
+    const visibleResearch =
+      allowed && can('knowledge')
+        ? knowledge.libraries.filter((l) => l.research && l.level >= 4 && l.state === '使用中')
+        : []
+    let paperIssues: Awaited<ReturnType<typeof paperGovernance>> = []
+    if (!visibleResearch.length) lastPapers = undefined
+    else {
+      const key = JSON.stringify([
+        m.epoch,
+        role,
+        m.sessions[role].revision,
+        directory.changes,
+        m.knowledge.accessRevision,
+        m.seq,
+        totals.files,
+        totals.versions,
+        visibleResearch.map((l) => [
+          l.id,
+          l.level,
+          l.revision,
+          l.items.map((i) => {
+            const v = published(i)
+            return [i.id, i.access, available(l, i), v?.n, v && effective(v)]
+          }),
+        ]),
+      ])
+      if (lastPapers?.key !== key) lastPapers = { key, rows: await paperGovernance(m, t, role) }
+      paperIssues = lastPapers.rows
+    }
+    const reviews = can('workbench') ? paperTasks(m, role, paperIssues) : []
     const keys = new Set(
       knowledge.libraries.flatMap((l) =>
         l.items.filter((i) => available(l, i)).map((i) => l.id + '/' + i.id),
@@ -258,11 +308,15 @@ export const snapshot = (role: Role, paused?: ReadonlySet<string>, tabSession?: 
       related: can('team')
         ? Object.fromEntries(directory.teams.map((t) => [t.id, dependencies(m, t.id)]))
         : {},
+      evaluation: allowed
+        ? evaluationGate(m, role)
+        : { preset: 'none' as const, presetEvidence: false, sources: [] },
       agents: allowed ? agentView(m, role) : [],
       studio: project(m.studio!, allowed ? role : 'c', knowledge.libraries),
       board: w.boards[role] ?? initialBoard(role),
       visits: (w.visits[role] ?? []).filter((v) => keys.has(v.key)),
       governance: governance.rows,
+      paperIssues,
       metrics: Object.fromEntries(
         m.knowledge.libraries
           .filter(
@@ -272,7 +326,9 @@ export const snapshot = (role: Role, paused?: ReadonlySet<string>, tabSession?: 
           )
           .map((l) => [l.id, analysis(m, l, role).metrics]),
       ),
-      todos: [...w.tasks, ...governance.tasks].filter((t) => allowed && inScope(t, role, 'all')),
+      todos: [...reviews, ...w.tasks, ...governance.tasks].filter(
+        (t) => allowed && inScope(t, role, 'all'),
+      ),
       context: { epoch: m.epoch, role, session: m.sessions[role].revision, generation },
       active: allowed,
       seq: m.seq,
@@ -292,6 +348,8 @@ export const snapshot = (role: Role, paused?: ReadonlySet<string>, tabSession?: 
       ),
       displayName: m.displayNames?.[role],
       knowledge,
+      installation:
+        allowed && can('knowledge') ? installation(m, role, knowledge.libraries) : undefined,
       docs: kbHits(m.knowledge, allowed ? role : 'c').filter(
         (i) =>
           ['finance', 'office'].includes(i.libraryId) &&
@@ -410,6 +468,11 @@ export function receiveFile(ctx: Context, id: string, partId?: string) {
   })
 }
 export async function execute(ctx: Context, a: Action) {
+  if (a.kind === 'document' && a.command.intent.op === 'restorePaper') {
+    const x = a.command.intent
+    const { checkOriginal } = await import('../domain/paperEvidence')
+    await checkOriginal(x.file, x.hash)
+  }
   let blob: Blob | undefined
   if (a.kind === 'accept' || (a.kind === 'flow' && a.command.op === 'deliver')) {
     const response = await fetch(assetPath('/samples/X-v1.pdf'))
@@ -556,6 +619,7 @@ export async function execute(ctx: Context, a: Action) {
       )
       return result
     }
+    if (a.kind === 'paperInstall') return installPaper(m, t, ctx.role, a.command)
     const modules: Partial<Record<Action['kind'], string>> = {
       knowledge: 'knowledge',
       document: 'knowledge',
@@ -931,6 +995,44 @@ async function advanceFlow(ctx: Context, work: ReturnType<typeof take>) {
     return result
   }
 }
+export const readProcessing = (ctx: Context, library: string) =>
+  transact('readonly', async (m, t) => {
+    validate(m, ctx)
+    if (
+      !authorized(m.directory!, ctx.role, 'flow', '查看', 'flow') ||
+      !authorized(m.directory!, ctx.role, 'knowledge')
+    )
+      throw Error('无查看权限')
+    const l = kbView(m.knowledge, ctx.role).libraries.find((x) => x.id === library)
+    if (!l?.research || l.level < 4 || l.state !== '使用中') throw Error('知识库不可用')
+    const docs = l.items.filter((i) => i.access >= 4 && available(l, i))
+    return Promise.all(
+      docs.flatMap((i) =>
+        (i.versions ?? [])
+          .filter((v) => v.source && v.format === 'pdf')
+          .map(async (v) => {
+            const key = [m.epoch, 'kb', l.id, i.id, v.n]
+            const data:
+              { paper?: import('../domain/paper').PaperRecord; text: string } | undefined =
+              await t('versions').get(key)
+            const receipt: { count: number; attempt: string; at: string } | undefined =
+              await t('receipts').get(key)
+            const blob: Blob | undefined = await t('files').get([...key.slice(0, 4), v.source])
+            return {
+              id: i.id,
+              n: v.n,
+              pages: data?.paper?.pages,
+              chars: data?.text?.length,
+              anchors: data?.paper?.anchors.length,
+              receipt,
+              blob,
+              hash: data?.paper?.fingerprint,
+              missing: !blob?.size || blob.size !== v.bytes,
+            }
+          }),
+      ),
+    )
+  })
 export const readPaperShelf = (ctx: Context, library: string, agent?: string) =>
   transact('readonly', async (m, t) => {
     validate(m, ctx)
@@ -947,9 +1049,23 @@ export const readVersion = (
   id: string,
   n: number,
   download = false,
+  proof?: { app: string; answer: string; path: string },
 ) =>
   transact('readonly', async (m, t) => {
     validate(m, ctx)
+    if (proof) {
+      const app = m.agents?.find((a) => a.id === proof.app && !a.deleted)
+      const turn = app?.turns.find((t) => t.answerId === proof.answer)
+      if (
+        !app ||
+        !turn ||
+        !canViewTurn(m, ctx.role, turn, app) ||
+        !turn.sources.some(
+          (x) => x.library === library && x.item === id && x.v === n && x.path === proof.path,
+        )
+      )
+        throw Error('授权或回答来源已变化，已停止定位。')
+    }
     const { l, i, v } = readable(m, ctx.role, library, id, n, download)
     return contentFor(m, t, l, i, v)
   })
@@ -1061,7 +1177,15 @@ export async function askPaper(
   })
   signal?.throwIfAborted()
   const execution = traceFor(plan, x)
-  execution.started -= Math.round(performance.now() - start)
+  const planningMs = Math.round(performance.now() - start)
+  execution.started -= planningMs
+  if (plan.record)
+    execution.nodes.unshift({
+      name: '知识来源',
+      state: '完成',
+      detail: '核对应用、双方权限与已发布稿件，匹配研究和证据',
+      ms: planningMs,
+    })
   let stage: 'consult' | 'check' | 'save' = 'consult'
   try {
     const answer = await (x.agent ? consultInteractive : consult)(plan, x, signal, fetch, execution)
@@ -1077,10 +1201,21 @@ export async function askPaper(
     // 网络调用在事务外完成，返回后重新做权限、发布版本及治理结果核对。
     return await transact('readwrite', async (m, t) => {
       validate(m, ctx)
+      const checking = performance.now()
       const current = await prepareQuestion(m, t, ctx.role, x)
       signal?.throwIfAborted()
       if (scope(m) !== initial || JSON.stringify(plan) !== JSON.stringify(current))
         throw Error('权限或论文证据已变化，请重新提问')
+      if (answer.record) {
+        execution.nodes.splice(-1, 0, {
+          name: '交付复核',
+          state: '完成',
+          detail: '授权、文件修订和治理结果与提问时一致',
+          ms: Math.round(performance.now() - checking),
+        })
+        await linkQuestion(m, t, ctx.role, x, answer)
+        signal?.throwIfAborted()
+      }
       answer.elapsed = Math.round(performance.now() - start - presentationMs)
       stage = 'save'
       execution.elapsed = answer.elapsed
@@ -1091,6 +1226,9 @@ export async function askPaper(
           [m.epoch, String(m.seq)],
         )
       signal?.throwIfAborted()
+      // Standards live with the original turn and are projected only for reviewers.
+      if (answer.record?.standard)
+        return { ...answer, record: { ...answer.record, standard: undefined } }
       return answer
     })
   } catch (error) {

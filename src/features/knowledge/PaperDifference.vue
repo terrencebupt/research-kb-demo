@@ -19,6 +19,7 @@ function label(e: Estimate) {
 const columns = computed(() =>
   props.finding.papers.map((e, i) => ({
     e,
+    rows: props.finding.tableRows?.[i],
     outcome: i ? props.finding.right : props.finding.left,
   })),
 )
@@ -42,7 +43,7 @@ const endpoint = computed(() =>
     </div>
     <p>{{ finding.reason }}</p>
     <div class="columns" :class="{ single: columns.length === 1 }">
-      <article v-for="{ e, outcome } in columns" :key="e.id">
+      <article v-for="{ e, outcome, rows } in columns" :key="e.id">
         <div class="fields">
           <strong>{{ e.fields.kind }}</strong>{{ e.date || e.fields.year }}
           <RouterLink class="cut" :to="url(e)">{{ e.name }} · 文件 v{{ e.n }}</RouterLink>
@@ -69,6 +70,17 @@ const endpoint = computed(() =>
               <summary>原文片段</summary>
               <p>{{ v.quote }}</p>
             </details>
+          </div>
+        </template>
+        <template v-else-if="rows?.length">
+          <p class="caption">定位到的表头 · {{ rows[0].estimates[0].anchor.section }}</p>
+          <div v-for="row in rows" :key="row.endpoint + row.arm" class="estimate">
+            <strong>{{ row.endpoint }}</strong>
+            <p>{{ row.arm }} {{ row.counts[0] }} · {{ row.control }} {{ row.counts[1] }}</p>
+            <RouterLink :to="url(e, row.estimates[0].anchor)">
+              <LocateFixed :size="13" />第 {{ row.estimates[0].anchor.page }} 页 ·
+              {{ row.estimates[0].anchor.locator }} · {{ describe(row.estimates[0]) }}
+            </RouterLink>
           </div>
         </template>
         <template v-else-if="e.results?.withdrawal">

@@ -10,7 +10,15 @@ export async function fingerprintOf(bytes: ArrayBuffer) {
 export function evidenceRow(e: Edition, f: Claim, revision: number) {
   const x = f.source,
     a = e.anchors[x.index]
-  if (x.item !== e.id || x.v !== e.n || x.paperRevision !== revision || !a || x.page !== a.page)
+  if (
+    x.item !== e.id ||
+    x.v !== e.n ||
+    (x.anchorStart !== undefined && x.anchorStart !== a?.start) ||
+    (x.fingerprint !== undefined && x.fingerprint !== e.fingerprint) ||
+    x.paperRevision !== revision ||
+    !a ||
+    x.page !== a.page
+  )
     return
   if (f.metric === '撤回')
     return [e.results?.reason, e.results?.withdrawal].some(

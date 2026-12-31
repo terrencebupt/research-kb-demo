@@ -99,14 +99,30 @@ test('T04 首页四视口收展及侧栏坐标', async ({ page, browser }) => {
   await page.reload()
   await expect(button(page, '展开')).toBeVisible()
 })
-test('主站 11 项、库内双栏和工作台参数', async ({ page }) => {
+test('主站 12 项、库内双栏和工作台参数', async ({ page }) => {
   await page.setViewportSize({ width: 1512, height: 729 })
   await page.goto('/home')
-  const nav = page.locator('nav a')
-  await expect(nav).toHaveCount(11)
+  const nav = page.locator('.rail nav a')
+  const entries = [
+    '首页',
+    '工作台',
+    '智能体',
+    '知识库',
+    '知识加工',
+    '知识健康分析',
+    '知识资产分析',
+    '模型消费分析',
+    '反馈分析',
+    '反馈明细',
+    '问答明细',
+    '评测中心',
+  ]
+  await expect(nav).toHaveCount(entries.length)
+  for (const [index, label] of entries.entries())
+    await expect(nav.nth(index)).toHaveAccessibleName(label)
   await link(page, '工作台').hover()
   await expect(page.getByRole('tooltip')).toHaveText('工作台')
-  for (let i = 0; i < 11; i++) {
+  for (let i = 0; i < entries.length; i++) {
     await nav.nth(i).click()
     await expect(nav.nth(i)).toHaveClass(/active/)
     await expect(page.locator('nav .active')).toHaveCount(1)

@@ -1,3 +1,4 @@
+import { originalFor } from '../domain/paperManifest'
 import { stale } from '../domain/advanced'
 import { findingsFor } from './paperConflicts'
 import { extractResults } from '../domain/paperClaims'
@@ -52,9 +53,20 @@ async function load(
     ])
     const p = data?.paper
     if (!p) continue
+    const blob = await t('files').get([m.epoch, 'kb', lib.id, i.id, v.source])
+    if (!blob?.size || blob.size !== v.bytes) continue
+    const listed = originalFor(p)
+    const imported =
+      listed &&
+      m.paperInstall?.library === library &&
+      m.paperInstall.slots[listed.id]?.item === i.id &&
+      (['title', 'authors', 'doi', 'kind'] as const).every((k) => p.fields[k] === p.detected[k])
+        ? listed.topic
+        : undefined
     stamps.set(i.id, JSON.stringify([v.n, p.extractionId, p.fingerprint, p.fields]))
     editions.push({
       id: i.id,
+      imported,
       extractionId: p.extractionId,
       fingerprint: p.fingerprint,
       results: extractResults(p, data.text),
@@ -92,7 +104,49 @@ export async function paperShelf(
     })
   }
   const lib = m.knowledge.libraries.find((l) => l.id === library)!
-  return { editions, history, revision, findings: findingsFor(m, lib, who, editions, history) }
+  const findings = findingsFor(m, lib, who, editions, history)
+  // Keep superseded decisions inspectable after a split or reparse. Never
+  // return raw stamps (which may include previously visible metadata).
+  const editable = new Set(editions.filter((e) => e.editable).map((e) => e.id))
+  const active = new Set(findings.flatMap((f) => [f.stamp, f.legacy]))
+  const archive = qaOwner
+    ? []
+    : (m.paperReviews ?? [])
+        .filter(
+          (r) =>
+            r.library === library &&
+            !active.has(r.stamp) &&
+            r.items.every((id) => editable.has(id)),
+        )
+        .map(
+          ({
+            issueId,
+            items,
+            endpoint,
+            category,
+            revisions,
+            actor,
+            action,
+            assignee,
+            note,
+            at,
+          }) => ({
+            issueId,
+            endpoint,
+            category,
+            actor,
+            action,
+            assignee,
+            note,
+            at,
+            documents: items.map(
+              (id, i) =>
+                editions.find((e) => e.id === id)!.name +
+                (revisions?.[i] ? ' · v' + revisions[i] : ''),
+            ),
+          }),
+        )
+  return { editions, history, revision, findings, archive }
 }
 
 export async function decidePaperLink(

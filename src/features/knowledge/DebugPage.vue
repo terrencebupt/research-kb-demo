@@ -237,9 +237,12 @@ const results = computed(() =>
         {{ label }}
       </button>
       <RouterLink
-        v-if="library.level >= 5"
+        v-if="s.data?.evaluation.sources.some((t) => !t.app && t.library === library.id)"
         class="text-action"
-        :to="{ path: '/agent/evaluations', query: { library: library.id, mode: 'debug' } }"
+        :to="{
+          path: '/operation/evaluations',
+          query: { library: library.id, mode: 'debug', from: 'debug' },
+        }"
         >批量评测</RouterLink
       >
     </header>

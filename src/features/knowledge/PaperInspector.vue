@@ -3,11 +3,13 @@ import { ref, computed, shallowRef, toRaw } from 'vue'
 import { ScanText, Search } from 'lucide-vue-next'
 import type { LibraryView, ItemView } from '../../domain/knowledge'
 import { paperError, pendingFields, type PaperRecord, type Anchor } from '../../domain/paper'
+import { extractResults, rowStatus } from '../../domain/paperClaims'
 import { documentAction } from './library'
 import { useSession } from '../../application/session'
 import PaperFieldsForm from './PaperFieldsForm.vue'
 const props = defineProps<{
   record?: PaperRecord
+  text: string
   source: Blob
   library: LibraryView
   item: ItemView
@@ -34,7 +36,53 @@ const filtered = computed(
         .includes(q.value.toLowerCase()),
     ) ?? [],
 )
+const version = computed(() => props.item.versions?.find((v) => v.n === props.n))
 const revision = ref(props.library.revision)
+const selected = ref(-1),
+  replacement = ref(-1)
+const candidates = computed(() => {
+  const p = props.record,
+    a = p?.anchors[selected.value]
+  if (!p || !a) return []
+  const results = extractResults(p, props.text)
+  return p.anchors.flatMap((b, i) =>
+    b !== a &&
+    b.page === a.page &&
+    b.statistic === a.statistic &&
+    b.locator === a.locator &&
+    results.outcomes.some((o) => o.estimates.some((v) => v.anchor === b))
+      ? [i]
+      : [],
+  )
+})
+function locate(a: Anchor) {
+  selected.value = record.value!.anchors.indexOf(a)
+  replacement.value = -1
+  if (!edit.value) revision.value = props.library.revision
+  emit('locate', a)
+}
+async function review(action: 'exclude' | 'restore' | 'correct') {
+  const p = props.record
+  if (!p) return
+  if (
+    await documentAction(
+      props.library,
+      {
+        op: 'paperRow',
+        item: props.item.id,
+        n: props.n,
+        extraction: p.extractionId,
+        index: selected.value,
+        action,
+        target: action === 'correct' ? replacement.value : undefined,
+      },
+      revision.value,
+    )
+  ) {
+    selected.value = -1
+    emit('saved')
+  } else warning.value = s.notice
+}
 function cancel() {
   edit.value = false
   draft.value = undefined
@@ -123,6 +171,18 @@ async function save() {
         <div class="muted">{{ record.fields.authors || '作者待核验' }}</div>
         <div>{{ record.fields.venue || '来源待核验' }}　{{ record.fields.year }}</div>
         <span>DOI　{{ record.fields.doi || '未识别' }}</span>
+        <div class="caption">
+          {{ version?.paperIndex?.edition || record.fields.kind }} ·
+          {{ version?.paperIndex?.date || record.fields.year || '日期待核验' }} · 平台修订 {{ n }} ·
+          {{ version?.count }} 个切片
+        </div>
+        <details class="caption">
+          <summary>解析批次与原件校验</summary>
+          <div style="overflow-wrap: anywhere">
+            加工批次　{{ version?.batch || '未记录' }}<br />解析编号　{{ record.extractionId
+            }}<br />SHA-256　{{ record.fingerprint }}
+          </div>
+        </details>
         <small class="caption" v-if="pendingFields(record.fields)"
           >待核验　{{ pendingFields(record.fields) }}</small
         >
@@ -146,16 +206,61 @@ async function save() {
           placeholder="搜索 HR、Table、结果…"
       /></label>
       <p v-if="!filtered.length" class="caption">暂无匹配线索，可直接查阅左侧原件。</p>
+      <div v-if="editable && !edit && record.anchors[selected]?.statistic" class="stack subtle">
+        <strong
+          >复核第 {{ record.anchors[selected].page }} 页 ·
+          {{ record.anchors[selected].statistic }}</strong
+        >
+        <small>{{ record.anchors[selected].excerpt }}</small>
+        <small>错行将从新问答和评测中排除。校正仅能选择同表内已定位的原文行。</small>
+        <select
+          v-if="candidates.length"
+          class="field"
+          aria-label="校正至原文行"
+          v-model="replacement"
+        >
+          <option :value="-1">仅标记待核验</option>
+          <option v-for="index in candidates" :key="index" :value="index">
+            {{ record.anchors[index].excerpt }}
+          </option>
+        </select>
+        <div class="fields">
+          <button
+            class="action"
+            :disabled="s.busy"
+            @click="review(replacement < 0 ? 'exclude' : 'correct')"
+          >
+            {{ replacement < 0 ? '排除错行' : '校正引用行' }}
+          </button>
+          <button
+            class="text-action"
+            v-if="
+              rowStatus(record, record.anchors[selected]) &&
+              rowStatus(record, record.anchors[selected])?.action !== 'restore'
+            "
+            :disabled="s.busy"
+            @click="review('restore')"
+          >
+            恢复原行
+          </button>
+        </div>
+      </div>
       <button
         class="anchor"
         v-for="a in filtered.slice(0, limit)"
         :key="a.page + '-' + a.start"
         :aria-pressed="active?.page === a.page && active?.start === a.start"
-        @click="emit('locate', a)"
+        @click="locate(a)"
       >
         <span
           >第 {{ a.page }} 页 · {{ a.locator || a.statistic || a.section }} ·
           {{ a.box ? '定位原行' : '定位原页' }}</span
+        >
+        <small v-if="rowStatus(record, a)?.action === 'exclude'" class="field-error"
+          >待核验 · 已排除</small
+        >
+        <small v-if="rowStatus(record, a)?.action === 'correct'" class="field-error"
+          >已校正至 {{ record.anchors[rowStatus(record, a)!.target!]?.excerpt }}</small
         >
         <div>{{ a.excerpt }}</div>
       </button>

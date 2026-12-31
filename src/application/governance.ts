@@ -1,6 +1,14 @@
 import { system } from '../domain/system'
 import { bindingName } from '../domain/admissionRules'
-import { beijing, until, conclude, policies, type Policy, type Version } from '../domain/documents'
+import {
+  published,
+  beijing,
+  until,
+  conclude,
+  policies,
+  type Policy,
+  type Version,
+} from '../domain/documents'
 import { roles, type Meta, type Role } from '../domain/model'
 import { available, itemLevel, libraryLevel, type Library, type Item } from '../domain/knowledge'
 import {
@@ -15,6 +23,70 @@ import {
   type Inspection,
 } from '../domain/governance'
 import type { Task } from '../domain/workbench'
+import type { ReadTable, WriteTable } from '../infra/database'
+import { paperShelf } from './paperLinks'
+import { pendingStatus } from '../domain/paperConflicts'
+import type { Finding } from './paperConflicts'
+import { papers } from '../domain/paperManifest'
+
+export function paperSummary(library: string, libraryName: string, f: Finding, publishedAt = '') {
+  const { issueId, status, category, endpoint, orphan } = f
+  const assignee = f.assignee ?? (!pendingStatus(status) ? f.log[0]?.actor : undefined)
+  const title = endpoint
+    .replace(/^(\d+)-day mortality$/i, '$1 天死亡率')
+    .replace(/^pneumonia$/i, '肺炎发生率')
+  const pair = f.papers
+    .map(
+      (e) => (e.imported && papers.find((p) => p.fingerprint === e.fingerprint)?.edition) || e.name,
+    )
+    .join(' / ')
+  const study = f.papers[0].imported || f.papers[0].fields.title
+  const path = '/knowledge/' + library + '/health/issues?view=papers&issue=' + issueId
+  const actor = f.log.find((e) => e.action === '分派')?.actor
+  const done = [
+    ...new Set(f.log.filter((e) => !['分派', '重新打开'].includes(e.action)).map((e) => e.actor)),
+  ]
+  const updated = f.log[0]?.at ?? publishedAt
+  return {
+    issueId,
+    library,
+    libraryName,
+    study,
+    title,
+    endpoint,
+    pair,
+    category,
+    status,
+    assignee,
+    orphan,
+    path,
+    actor,
+    done,
+    updated,
+    pending: pendingStatus(status),
+    search: f.papers.flatMap((e) => [e.name, e.fields.doi, e.fields.title]).join(' '),
+  }
+}
+export type PaperSummary = ReturnType<typeof paperSummary>
+
+// Derive one projection from the visible, effective editions. No shadow issues,
+// PDF content, evidence stamps or review notes in the global session.
+export async function paperGovernance(m: Meta, t: ReadTable | WriteTable, who: Role) {
+  const rows: PaperSummary[] = []
+  for (const l of m.knowledge.libraries) {
+    if (!l.research || !usable(l) || libraryLevel(l, who) < 4) continue
+    const { findings } = await paperShelf(m, t, who, l.id)
+    for (const f of findings) {
+      if (!f.papers.every((e) => e.editable)) continue
+      const publishedAt = f.papers
+        .map((e) => published(l.items.find((i) => i.id === e.id)!)?.publishedAt ?? '')
+        .sort()
+        .at(-1)
+      rows.push(paperSummary(l.id, l.name, f, publishedAt))
+    }
+  }
+  return rows
+}
 
 export type Decision = { item: string; n: number; node: number }
 export type Operation =

@@ -7,6 +7,20 @@ import { access, agents } from './agents'
 import { stamp, type Meta, type Role } from './model'
 import { percent } from './governance'
 
+export const activityKinds = [
+  '本地核验',
+  '历史回放',
+  '模拟故障',
+  '实时执行',
+  '问答降级',
+  '请求失败',
+] as const
+export type ActivityKind = (typeof activityKinds)[number]
+export function activityKind(e: Execution): ActivityKind {
+  if (e.state === '降级') return '问答降级'
+  if (e.request && (e.error || e.state === '失败')) return '请求失败'
+  return e.request?.upstream === '已响应' ? '实时执行' : '本地核验'
+}
 export const modelGroups = ['统计样例', '分页样例', '缺测样例', '本地记录']
 export const types = ['LLM', 'Embedding', 'Rerank', '其它']
 export const behaviors = ['生成', '向量化', '重排', '其它']
@@ -154,7 +168,7 @@ export function calls(m: Meta, r: Role, group: string, now = Date.now()) {
   return {
     now: sample ? Date.parse(stamp) : now,
     amount,
-    rows,
+    rows: sample ? rows : [...new Map(rows.map((row) => [row.id, row])).values()],
     scope: m.knowledge.accessRevision,
     auth: permitted.map((a) => [a.id, a.revision]),
   }

@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { useRoute } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
+import { recordShelf } from '../../domain/paperTurnRecord'
 import ReplyProgress from './ReplyProgress.vue'
 import ExecutionTrace from '../knowledge/ExecutionTrace.vue'
 import { canEnter } from '../../app/navigation'
@@ -7,15 +8,7 @@ import PaperResponse from '../knowledge/PaperResponse.vue'
 import { usePaperTurns } from './usePaperTurns'
 import { isPages, appPath } from '../../infra/paths'
 import PaperAnswer from '../knowledge/PaperAnswer.vue'
-import {
-  defineAsyncComponent,
-  computed,
-  ref,
-  nextTick,
-  watch,
-  onMounted,
-  onBeforeUnmount,
-} from 'vue'
+import { computed, ref, nextTick, watch, onMounted, onBeforeUnmount } from 'vue'
 import {
   Search,
   ClipboardList,
@@ -46,7 +39,6 @@ import { readAgentTurns } from '../../application/service'
 import { useSession } from '../../application/session'
 import SurfaceLayer from '../../ui/SurfaceLayer.vue'
 import { send, editPath, clipboard } from './shared'
-const Evaluation = defineAsyncComponent(() => import('../knowledge/PaperEvaluation.vue'))
 const p = defineProps<{ app: AgentView; channel: Turn['channel']; debug?: Config }>()
 const s = useSession(),
   id = p.app.id
@@ -64,9 +56,14 @@ const key =
 const lastThread = paperApp
   ? p.app.turns.findLast((t) => t.user === s.role && t.channel === p.channel)?.thread
   : undefined
-const issueTurn = useRoute()?.query.issueTurn
+const route = useRoute(),
+  router = useRouter()
+const issueTurn = route?.query.issueTurn
 const linked = p.app.turns.find(
-  (t) => t.user === s.role && t.channel === p.channel && t.id === issueTurn,
+  (t) =>
+    t.user === s.role &&
+    t.channel === p.channel &&
+    (t.id === issueTurn || (!!route?.query.answer && t.answerId === route.query.answer)),
 )
 const thread = ref(
     linked?.thread ?? sessionStorage.getItem(key) ?? lastThread ?? crypto.randomUUID(),
@@ -124,11 +121,6 @@ const {
   legacy,
   selectedLibrary,
   canEvaluate,
-  evaluating,
-  evaluationDenied,
-  replayMissing,
-  closeEvaluation,
-  sample,
   evaluate,
   remote,
   work,
@@ -151,8 +143,16 @@ function prefill(question: string) {
 function remember() {
   sessionStorage.setItem(key, thread.value)
 }
+const drafts = new Map<string, string>()
+watch(
+  [() => s.role, () => s.data?.knowledge.accessRevision, () => p.app.version],
+  () => drafts.clear(),
+  { flush: 'sync' },
+)
 function change(k: string = crypto.randomUUID()) {
   if (pending.value) cancel()
+  if (paperMode.value && input.value && turns.value.length) drafts.set(thread.value, input.value)
+  else drafts.delete(thread.value)
   failure.value = ''
   selected.value = ''
   recent.value = false
@@ -162,8 +162,10 @@ function change(k: string = crypto.randomUUID()) {
     remote.value = false
     resume()
   }
-  input.value = ''
+  input.value = paperMode.value ? (drafts.get(k) ?? '') : ''
   remember()
+  if (route.query.answer)
+    void router.replace({ path: route.path, query: { ...route.query, answer: undefined } })
   bottom()
 }
 function bottom() {
@@ -306,21 +308,7 @@ async function rate(turn: string, positive: boolean, rev: number) {
 }
 </script>
 <template>
-  <div v-if="evaluationDenied || replayMissing" class="ag-empty">
-    {{ replayMissing ? '原回答不可访问，请核对权限和版本。' : '当前身份无权查看该应用的评测。' }}
-    <button class="text-action" @click="closeEvaluation">返回科研助手</button>
-  </div>
-  <section v-else-if="evaluating && canEvaluate && shelf" class="kb evaluation">
-    <Evaluation
-      :library="research"
-      :preset="preset"
-      embedded
-      :sample="sample"
-      @back="closeEvaluation"
-    />
-  </section>
   <div
-    v-show="!evaluationDenied && !replayMissing && !(evaluating && canEvaluate && shelf)"
     class="ag ag-chat"
     :class="{ debug, 'research-chat': paperMode }"
     :style="{ '--tone': config.color }"
@@ -398,10 +386,15 @@ async function rate(turn: string, positive: boolean, rev: number) {
             :value="research?.id || ''"
             @change="switchLibrary"
           >
-            <option value="">公开论文示范库</option>
+            <option v-if="s.data?.evaluation.preset !== 'none'" value="">
+              公开论文示范库（历史摘录）
+            </option>
             <option v-for="lib in switchable" :key="lib.id" :value="lib.id">{{ lib.name }}</option>
           </select>
-          <RouterLink class="fields ag-resource" to="/knowledge/research"
+          <RouterLink
+            v-if="s.data?.evaluation.presetEvidence"
+            class="fields ag-resource"
+            to="/knowledge/research"
             ><ClipboardList :size="15" />案例与错引测试</RouterLink
           >
           <RouterLink
@@ -428,7 +421,7 @@ async function rate(turn: string, positive: boolean, rev: number) {
         </button>
         <strong>{{ config.title || config.name }}</strong>
         <small v-if="!debug && paperMode && preset" class="scope-name"
-          ><Library :size="14" />公开论文示范库</small
+          ><Library :size="14" />公开论文示范库 · 只读摘录回放</small
         >
         <span v-if="debug || channel !== '站内'" class="ag-tag">{{
           debug ? '调试' : channel
@@ -534,10 +527,10 @@ async function rate(turn: string, positive: boolean, rev: number) {
                 t.paper &&
                 shelf &&
                 t.paper.library === selectedLibrary &&
-                t.paper.revision === shelf.revision
+                (t.paper.record || t.paper.revision === shelf.revision)
               "
               :answer="t.paper"
-              :shelf="shelf"
+              :shelf="t.paper.record ? recordShelf(t.paper) : shelf"
               :can-evaluate="canEvaluate"
               :active="readerTurn === t.id"
               @inspect="readerTurn = t.id"
@@ -641,7 +634,7 @@ async function rate(turn: string, positive: boolean, rev: number) {
                   v-if="app.inspect && t.feedback && !t.feedback.positive"
                   class="text-action"
                   :to="{
-                    path: '/agent/evaluations/issues',
+                    path: '/operation/evaluations/issues',
                     query: { app: id, turn: t.id, ref: t.feedback.id },
                   }"
                   >跟踪问题</RouterLink
@@ -684,7 +677,7 @@ async function rate(turn: string, positive: boolean, rev: number) {
               :key="f.attempt"
               class="text-action"
               :to="{
-                path: '/agent/evaluations/issues',
+                path: '/operation/evaluations/issues',
                 query: { app: id, turn: t.id, ref: String(f.attempt), failure: '1' },
               }"
               >跟踪第 {{ f.attempt }} 次失败</RouterLink
@@ -717,7 +710,7 @@ async function rate(turn: string, positive: boolean, rev: number) {
             <button v-if="shelfError" class="text-action" @click="reloadShelf">重试</button>
           </small>
           <small v-else-if="!shelf || !works.length">{{
-            shelf ? '尚无可用的已发布论文。' : '正在核对权限与论文…'
+            shelf ? '尚无可用的已发布论文。可以提问核对资料范围。' : '正在核对权限与论文…'
           }}</small>
         </template>
         <div>
@@ -726,7 +719,7 @@ async function rate(turn: string, positive: boolean, rev: number) {
             v-model="input"
             :aria-label="paperMode ? '科研问题' : '提问'"
             :maxlength="paperMode ? 500 : undefined"
-            :disabled="paperMode && (busy || !works.length)"
+            :disabled="paperMode && (busy || !shelf)"
             rows="2"
             :placeholder="
               paperMode
@@ -782,7 +775,7 @@ async function rate(turn: string, positive: boolean, rev: number) {
               class="icon-btn ag-push"
               title="发送"
               aria-label="发送"
-              :disabled="!input.trim() || busy || s.busy || (paperMode && !works.length)"
+              :disabled="!input.trim() || busy || s.busy || (paperMode && !shelf)"
               @click="submit"
             >
               <ArrowUp />

@@ -16,6 +16,7 @@ export type Policy = {
 }
 export type Review = Policy & { node: number; results: string[]; records: string[] }
 export type Version = Period & {
+  paperIndex?: ReturnType<typeof import('./paperManifest').indexPaper>
   review?: Review
   strategyVersion?: string
   upload?: boolean

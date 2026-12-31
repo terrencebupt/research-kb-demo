@@ -1,4 +1,6 @@
-import { canViewTurn, unavailableAnswer } from '../domain/citations'
+import { canReadPreset } from '../domain/evaluationAccess'
+import { presetId } from '../domain/paperSources'
+import { canViewTurn, turnSources, unavailableAnswer } from '../domain/citations'
 import {
   access,
   agents,
@@ -28,22 +30,64 @@ function visibleConfig(m: Meta, r: Role, c: Config): Config {
     ),
   }
 }
+// Denied records must not contribute to navigation, history, exports or aggregate counts.
+// A missing revision with intact rights is still represented by the normal unavailable state.
+export function canListPaperTurn(m: Meta, r: Role, a: Agent, t: Turn) {
+  if (!t.paper || t.paper.library === presetId) return true
+  const library = t.paper.library
+  const live = a.versions.at(-1)?.config
+  const l = m.knowledge.libraries.find((v) => v.id === library)
+  if (
+    !l ||
+    !live?.rag ||
+    !bound(live).includes(library) ||
+    libraryLevel(l, r) < 2 ||
+    libraryLevel(l, a.owner) < 2
+  )
+    return false
+  return [...t.sources, ...(t.paper.decision?.guards ?? []).map((g) => ({ ...g, library }))].every(
+    (s) => {
+      if (s.library !== library) return false
+      const item = l.items.find((i) => i.id === s.item)
+      return !item || (itemLevel(l, item, r) >= 2 && itemLevel(l, item, a.owner) >= 2)
+    },
+  )
+}
 export function viewTurn(m: Meta, r: Role, t: Turn, app?: Agent) {
   const show = (s: Source) => !s.summary && sourceLevel(m, r, s) >= 2
   const hidden = !canViewTurn(m, r, t, app)
   const redact = hidden && !!t.paper
+  const library =
+    t.paper?.record?.standard && m.knowledge.libraries.find((l) => l.id === t.paper?.library)
+  const paper =
+    t.paper?.record?.standard &&
+    (!library || libraryLevel(library, r) < 5 || !app || access(app, r) < 2)
+      ? { ...t.paper, record: { ...t.paper.record, standard: undefined } }
+      : t.paper
+  // Answer-only access never includes the underlying paper, excerpts or execution trace.
+  const summaryOnly =
+    t.paper?.library === presetId && (!canReadPreset(m, r) || !canReadPreset(m, app?.owner ?? 'a'))
   const debug =
     t.user === r && t.channel === '调试' && t.debug ? visibleConfig(m, r, t.debug) : undefined
   return {
     ...t,
-    localExecution: hidden ? undefined : t.localExecution,
+    localExecution: hidden || summaryOnly ? undefined : t.localExecution,
     question: redact ? unavailableAnswer : t.question,
     feedback: redact ? undefined : t.feedback,
-    paperWork: redact ? undefined : t.paperWork,
-    paper: redact ? undefined : t.paper,
+    paperWork: redact || summaryOnly ? undefined : t.paperWork,
+    paper: redact || summaryOnly ? undefined : paper,
     debug,
-    answer: hidden ? unavailableAnswer : t.answer,
-    sources: hidden ? [] : t.sources.filter(show),
+    answer: hidden
+      ? unavailableAnswer
+      : summaryOnly
+        ? [
+            t.paper!.summary,
+            ...t.paper!.notice.filter((n) => n !== t.paper!.basis?.governanceNotice),
+          ]
+            .join('\n')
+            .replace(/\s*\[E\d+\]/g, '')
+        : t.answer,
+    sources: hidden || summaryOnly ? [] : turnSources(t).filter(show),
     context: debug ? t.context.filter(show) : [],
     candidates: debug ? t.candidates.filter(show) : [],
   }
@@ -63,7 +107,10 @@ export function agentView(m: Meta, r: Role) {
     const level = access(a, r),
       live = a.versions.at(-1)?.config
     if (!level || (!live && level < 2)) return []
-    const turns = a.turns
+    const visible = a.turns.filter(
+      (t) => !t.paper || ((t.user === r || level >= 3) && canListPaperTurn(m, r, a, t)),
+    )
+    const turns = visible
       .filter((t) => (official(t) ? t.user === r || level >= 3 : t.user === r && level >= 2))
       .map((t) => viewTurn(m, r, t, a))
     const edit =
@@ -135,7 +182,7 @@ export function agentView(m: Meta, r: Role) {
             : a.kind === '写作'
               ? (a.articles ?? []).filter((w) => official(w) && w.editions.some((e) => e.final))
                   .length
-              : a.turns.filter((t) => official(t) && t.state === '已完成').length,
+              : visible.filter((t) => official(t) && t.state === '已完成').length,
         turns,
       },
     ]

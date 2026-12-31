@@ -28,7 +28,8 @@ export type Task = {
   id: string
   title: string
   detail: string
-  initiator: Role
+  initiator: Role | '系统检测'
+  paperState?: string
   assignee: Role
   done: Role[]
   status: '待处理' | '已完成'

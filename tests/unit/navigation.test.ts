@@ -4,7 +4,7 @@ import { routes } from '../../src/app/routes'
 describe('公共导航与首页', () => {
   it('唯一地址与分组顺序', () => {
     expect(new Set(routes.map((i) => i.path)).size).toBe(routes.length)
-    expect(groups(main).map((g) => g.items.length)).toEqual([2, 1, 2, 6])
+    expect(groups(main).map((g) => g.items.length)).toEqual([2, 1, 2, 7])
     expect(groups(admin).map((g) => g.items.length)).toEqual([9, 4, 3, 6, 2, 3])
     expect(modules.flatMap((m) => Object.keys(m.options))).toHaveLength(10)
     for (const { path } of [...main, ...admin])
@@ -16,6 +16,7 @@ describe('公共导航与首页', () => {
       '/workbench',
       '/agent',
       '/knowledge',
+      '/operation/evaluations',
     ])
     expect(admin.every((i) => canEnter('c', i.path) && !canEnter('b', i.path))).toBe(true)
     expect(canEnter('c', '/knowledge')).toBe(false)

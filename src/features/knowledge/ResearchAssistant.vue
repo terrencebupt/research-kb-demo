@@ -9,6 +9,7 @@ const session = useSession(),
   route = useRoute(),
   router = useRouter()
 const requested = route.query.library
+const installed = computed(() => session.data?.installation?.library)
 const library = computed(() =>
   session.data?.knowledge.libraries.find((l) => l.id === requested && l.research),
 )
@@ -20,15 +21,16 @@ const apps = computed(
 )
 const available = computed(() => library.value?.state === '使用中' && library.value.level >= 2)
 const manage = computed(() => available.value && library.value!.level >= 5)
-const evaluation = route.query.view === 'evaluation'
 const target = (id: string) => ({ path: chatPath(id), query: route.query })
 watch(
   () => {
-    if (!('library' in route.query)) return target(presetAgentId)
+    if (!('library' in route.query)) {
+      if (installed.value && !route.query.answer)
+        return { path: route.path, query: { ...route.query, library: installed.value } }
+      return target(presetAgentId)
+    }
     if (!available.value) return
-    if (evaluation && manage.value)
-      return { path: '/knowledge/' + library.value!.id + '/evaluation' }
-    if (!evaluation && apps.value.length === 1) return target(apps.value[0].id)
+    if (apps.value.length === 1) return target(apps.value[0].id)
   },
   (to) => {
     if (to) void router.replace(to)
@@ -46,9 +48,6 @@ async function create() {
     <template v-else>
       <p v-if="!library || library.level < 2">当前身份无权使用该科研库，或知识库已不可用。</p>
       <p v-else-if="!available">该科研知识库{{ library.state }}，请联系知识库管理员。</p>
-      <p v-else-if="evaluation">
-        {{ manage ? '正在打开评测中心…' : '当前身份无权查看该库的评测任务。' }}
-      </p>
       <template v-else-if="apps.length === 1">正在打开科研助手…</template>
       <template v-else-if="apps.length > 1">
         <h2>选择已绑定的智能体</h2>
@@ -68,7 +67,12 @@ async function create() {
         </button>
       </template>
       <RouterLink class="text-action" to="/agent">返回智能体</RouterLink>
-      <RouterLink class="text-action" to="/knowledge/assistant">回到公开示范库</RouterLink>
+      <RouterLink
+        v-if="session.data?.evaluation.preset !== 'none'"
+        class="text-action"
+        :to="chatPath(presetAgentId)"
+        >查阅历史示范摘录</RouterLink
+      >
     </template>
   </section>
 </template>

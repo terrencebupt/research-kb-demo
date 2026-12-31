@@ -15,6 +15,8 @@ import { allows } from '../../domain/flowAccess'
 import { useSession } from '../../application/session'
 import SurfaceLayer from '../../ui/SurfaceLayer.vue'
 import PeriodFields from './PeriodFields.vue'
+import { papers } from '../../domain/paperManifest'
+import { publicPDF } from './useInstall'
 import { paperError } from '../../domain/paper'
 import PaperFieldsForm from './PaperFieldsForm.vue'
 import { documentAction } from './library'
@@ -100,7 +102,7 @@ function drop(e: DragEvent) {
   over.value = false
   void pick(e.dataTransfer?.files ?? null)
 }
-async function pick(files: FileList | null) {
+async function pick(files: FileList | File[] | null) {
   if (!files || busy.value) return
   error.value = ''
   update.value = undefined
@@ -108,7 +110,7 @@ async function pick(files: FileList | null) {
   const added = Array.from(files, (f) => ({
     file: f,
     name: props.target?.name ?? f.name,
-    path: f.webkitRelativePath.split('/').slice(0, -1),
+    path: (f.webkitRelativePath || '').split('/').slice(0, -1),
   }))
   if (props.target) rows.value = added.slice(0, 1)
   else rows.value.push(...added)
@@ -125,10 +127,34 @@ async function parse() {
       try {
         row.result = await prepare(row.file, props.library.config, props.library.research)
         row.error = ''
+        // Preserve the original filename and let the user see/edit the proposed document title.
+        if (row.result.paper && !props.target && !row.path.length) {
+          const base = row.name.replace(/\.pdf$/i, '')
+          let n = 2
+          while (
+            duplicate(row) ||
+            rows.value.some((other) => other !== row && other.name === row.name)
+          ) {
+            row.name = base + ' (' + n++ + ').pdf'
+          }
+        }
       } catch (e) {
         row.error = (e as Error).message
       }
     }
+  } finally {
+    busy.value = false
+  }
+}
+const sampleId = ref(papers[0].id)
+async function addPaper() {
+  busy.value = true
+  try {
+    const file = await publicPDF(sampleId.value)
+    busy.value = false
+    await pick([file])
+  } catch (e) {
+    error.value = (e as Error).message
   } finally {
     busy.value = false
   }
@@ -309,6 +335,15 @@ const visible = computed(() => current.value?.result?.preview ?? [])
         >
           <FileText />{{ label }}
         </button>
+      </div>
+      <div class="fields" v-if="library.research && !folder">
+        <select class="field" aria-label="选择公开原件" v-model="sampleId" style="max-width: 320px">
+          <option v-for="p in papers" :key="p.id" :value="p.id">
+            {{ p.topic }} · {{ p.edition }}
+          </option>
+        </select>
+        <button class="action" :disabled="busy" @click="addPaper">添加公开原件</button>
+        <small class="caption">与本地文件使用相同的准入规则</small>
       </div>
       <div v-for="(r, n) in rows" :key="n" class="fields">
         <span class="cut" :title="r.file.name"

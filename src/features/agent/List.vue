@@ -125,10 +125,10 @@ async function create(kind: Kind) {
         </button>
       </div>
       <RouterLink
-        v-if="['a', 'b', 'editor'].includes(s.role)"
+        v-if="s.data?.evaluation?.sources.length"
         class="text-action"
         style="justify-self: start"
-        to="/agent/evaluations"
+        to="/operation/evaluations?from=agent"
         >评测工作区</RouterLink
       >
       <div class="fields ag-tools">
@@ -194,7 +194,7 @@ async function create(kind: Kind) {
             <RouterLink
               class="ag-name"
               :to="a.display ? usePath(a.id, a.kind) : editPath(a.id, a.kind)"
-              >{{ a.info.name }}</RouterLink
+              >{{ a.info.name }}{{ a.preset ? ' · 历史回放' : '' }}</RouterLink
             >
             <RouterLink
               v-if="a.edit"

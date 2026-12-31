@@ -145,7 +145,13 @@ const isSpace = computed(
           >
         </div>
         <template v-if="!isSpace">
-          <span class="scope">{{ r.task ? '发起人 · ' + person(r.author) : r.scope }}</span>
+          <span class="scope">{{
+            r.task?.paperState
+              ? '论文复核 · ' + person(r.task.assignee)
+              : r.task
+                ? '发起人 · ' + person(r.author)
+                : r.scope
+          }}</span>
           <time>{{ kind === '热门文档' ? r.item?.views + ' 次阅读' : r.at.slice(0, 16) }}</time>
         </template>
         <button

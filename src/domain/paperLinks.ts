@@ -3,6 +3,7 @@ import records from './crossref.json' with { type: 'json' }
 
 export type Edition = {
   fingerprint?: string
+  imported?: string
   results?: import('./paperClaims').Results
   extractionId: string
   id: string
@@ -85,12 +86,19 @@ export function matchEditions(a: Edition, b: Edition) {
     (source === doi(a) ? a : b).fields.kind === '预印本' &&
     (source === doi(a) ? b : a).fields.kind === '正式版'
   const related = shared >= 3 && similarity >= 0.55
-  const auto = proper && related && (trial || author) && !conflict
+  const endpoints = new Set(a.results?.outcomes.map((o) => clean(o.endpoint)))
+  const overlap = b.results?.outcomes.some((o) => endpoints.has(clean(o.endpoint)))
+  const divergence = !!endpoints.size && !!b.results?.outcomes.length && !overlap
+  const listed = !!a.imported && a.imported === b.imported && related && author && !conflict
+  const auto = !divergence && proper && related && (trial || author) && !conflict
   const candidate = !!source || same || trial || (related && (author || similarity >= 0.75))
   const reasons = [
+    listed && '两份原件指纹及题录与同一研究的导入清单相符',
+    overlap && '提取到相同研究终点',
+    divergence && '未提取到相同终点，请核验研究对象',
     source && 'Crossref 已登记预印本与正式版关系',
     source && !proper && '登记方向与发表类型不符，需核验',
-    same && 'DOI 相同，请排查重复上传或同一稿件的修订',
+    same && !listed && 'DOI 相同，请排查重复上传或同一稿件的修订',
     left.size && right.size
       ? '题名词项重合度 ' + Math.round(similarity * 100) + '%'
       : '题名信息不足',
@@ -99,7 +107,7 @@ export function matchEditions(a: Edition, b: Edition) {
     conflict && '试验注册号不同，请核对研究对象',
     !source && !same && '本地未收录该 DOI 关联',
   ].filter((r): r is string => !!r)
-  return { auto, candidate, reasons, source, similarity }
+  return { auto, candidate, reasons, source, similarity, listed }
 }
 export const pairKey = (a: string, b: string) => JSON.stringify([a, b].sort())
 export function timeline(a: Edition, b: Edition) {
@@ -139,6 +147,9 @@ export function groupStudies(editions: Edition[], history: HistoryEntry[]) {
     }
   }
   for (const h of reviews.values()) if (h.current && h.decision === 'link') join(...h.ids)
+  const imported = editions.filter((e) => e.imported)
+  for (const [i, a] of imported.entries())
+    for (const b of imported.slice(i + 1)) if (matchEditions(a, b).listed) join(a.id, b.id)
   for (const [pre, targets] of registry) {
     const a = byDoi.get(pre)
     if (a?.length !== 1) continue
@@ -160,16 +171,18 @@ export function groupStudies(editions: Edition[], history: HistoryEntry[]) {
     const separated = review?.current && review.decision === 'separate'
     const stale = review && !review.current
     const ambiguous = [a, b].some((e) => (byDoi.get(doi(e))?.length || 0) > 1)
-    if (ambiguous) evidence.reasons.push('库内存在重复 DOI，请人工核验')
+    if (ambiguous && !evidence.listed) evidence.reasons.push('库内存在重复 DOI，请人工核验')
     if (stale) evidence.reasons.push('文件修订或论文信息已变化，原决定已暂停')
     if (!linked && !separated && !stale && (manual || (evidence.auto && !ambiguous)))
       evidence.reasons.push('与组内其他排除决定冲突，请先复核相关关联')
     const label = linked
       ? manual
         ? '人工确认'
-        : evidence.auto && !ambiguous
-          ? '自动关联'
-          : '同组关联'
+        : evidence.listed
+          ? '导入关联'
+          : evidence.auto && !ambiguous
+            ? '自动关联'
+            : '同组关联'
       : separated
         ? '已解除'
         : stale

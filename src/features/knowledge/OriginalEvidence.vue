@@ -9,7 +9,13 @@ import type { Edition } from '../../domain/paperLinks'
 import type { Claim } from '../../domain/paperQA'
 import { checkRecord, checkOriginal, evidenceRow } from '../../domain/paperEvidence'
 const PdfPage = defineAsyncComponent(() => import('../PdfPage.vue'))
-const props = defineProps<{ edition: Edition; claim: Claim; revision: number; library?: string }>()
+const props = defineProps<{
+  edition: Edition
+  claim: Claim
+  revision: number
+  library?: string
+  answerId?: string
+}>()
 const session = useSession()
 const row = computed(() => evidenceRow(props.edition, props.claim, props.revision))
 const x = props.claim.source
@@ -37,7 +43,12 @@ async function locate(file?: File) {
   try {
     let blob: Blob
     if (props.library) {
-      const data = await readVersion(session.data.context, props.library, x.item, x.v)
+      const proof =
+        x.paperApp && props.answerId
+          ? { app: x.paperApp, answer: props.answerId, path: x.path }
+          : undefined
+      if (x.paperArchive && !proof) throw Error('原回答标识缺失，已停止定位。')
+      const data = await readVersion(session.data.context, props.library, x.item, x.v, false, proof)
       checkRecord(props.edition, row.value, data.paper)
       if (!data.blob) throw Error('此版本的文件暂不可用。')
       blob = data.blob
@@ -81,10 +92,11 @@ onBeforeUnmount(() => abort.abort())
         rel="noreferrer"
         >来源与许可</a
       >
-      <a :href="appPath(original)" target="_blank" rel="noreferrer"
+      <a v-if="!library || pdf" :href="appPath(original)" target="_blank" rel="noreferrer"
         >{{ library ? '库内核验原文' : '打开原始 PDF' }}<ArrowUpRight :size="14"
       /></a>
     </div>
+    <blockquote v-if="pdf">{{ x.quote }}</blockquote>
     <div v-if="pdf" class="pane pdfbox">
       <PdfPage :source="pdf" embedded evidence :focus="row" :initial="x.page" />
     </div>

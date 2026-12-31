@@ -158,6 +158,45 @@ const signature = (d: Assets) =>
         {{ data.comparisons ? '上月末对照 · 同一授权范围' : '上月末对照 · 暂无可比历史'
         }}<span class="push">热门榜按近 30 天成功访问次数排序 · 前 10 名</span>
       </div>
+      <section class="box stack" v-if="data.research.length" aria-label="科研知识资产">
+        <h2>科研知识资产</h2>
+        <p class="caption">
+          按可访问的已发布论文统计，同一研究的不同稿件合并计数。治理记录含无变化对照，待处理仅计未结事项。
+        </p>
+        <div class="grid-scroll panel">
+          <table>
+            <thead>
+              <tr>
+                <th>知识库</th>
+                <th>有效文档</th>
+                <th>研究</th>
+                <th>治理记录</th>
+                <th>待处理</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="r in data.research" :key="r.id">
+                <td>
+                  <RouterLink class="text-action" :to="'/knowledge/' + r.id + '/0/folder'">{{
+                    r.name
+                  }}</RouterLink>
+                </td>
+                <td>{{ r.documents }}</td>
+                <td>{{ r.studies }}</td>
+                <td>
+                  <RouterLink
+                    v-if="r.findings !== undefined"
+                    class="text-action"
+                    :to="'/knowledge/' + r.id + '/health/issues?view=papers'"
+                    >{{ r.findings }} ↗</RouterLink
+                  ><span v-else>—</span>
+                </td>
+                <td>{{ r.pending ?? '—' }}</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
       <div class="split">
         <section class="box stack">
           <h2>热门知识库</h2>

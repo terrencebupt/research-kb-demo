@@ -3,12 +3,15 @@ import type { Anchor, PaperRecord } from './paper'
 export type Metric = 'HR' | 'RR' | 'RD' | 'aRD' | 'aRR' | 'OR' | 'P'
 export type Estimate = {
   metric: Metric
+  unit?: string
+  adjustment?: string
   value: number
   ci?: [number, number]
   anchor: Anchor
   quote: string
 }
 export type Outcome = {
+  timeWindow?: string
   endpoint: string
   arm: string
   control: string
@@ -83,7 +86,7 @@ function pValueRow(a: Anchor, before: string): Outcome | undefined {
   )
   if (!row) return
   const endpoint = row[1] || before.trimEnd().split('\n').at(-1)?.match(label)?.[1]
-  if (!endpoint) return
+  if (!endpoint || +row[2] > +heads[2] || +row[3] > +heads[4] || +row[4] > 1) return
   return {
     endpoint: endpoint.replace(/\*+/g, '').replace(/(\d)\s+mg/gi, '$1mg'),
     arm: heads[1],
@@ -148,7 +151,20 @@ function narrative(a: Anchor, context: string): Outcome | undefined {
     ],
   }
 }
+export function rowStatus(p: PaperRecord, a: Anchor) {
+  return p.rowChecks?.find(
+    (r) => r.page === a.page && r.start === a.start && r.excerpt === a.excerpt,
+  )
+}
 export function extractResults(p: PaperRecord, text: string): Results {
+  if (p.rowChecks?.length)
+    p = {
+      ...p,
+      anchors: p.anchors.filter((a) => {
+        const review = rowStatus(p, a)
+        return !review || review.action === 'restore'
+      }),
+    }
   const pages = text.split('\n\n')
   const front = normalize(pages.slice(0, 3).join('\n'))
   const population = front.match(
@@ -221,7 +237,16 @@ export function extractResults(p: PaperRecord, text: string): Results {
   }
   const sizes = new Set(
     outcomes
-      .map((o) => o.estimates[0].anchor.section.match(/\(N\s*=\s*(\d+)\)/i)?.[1])
+      .map((o) => {
+        // A column heading such as Placebo (n=28) is an arm denominator,
+        // not an analysis population. Accept only an unambiguous table total.
+        const section = o.estimates[0].anchor.section
+        const sizes = [...section.matchAll(/\([Nn]\s*=\s*(\d+)\)/g)]
+        if (sizes.length !== 1 || !sizes[0][0].startsWith('(N')) return
+        const total = Number(sizes[0][1])
+        if (total >= o.counts.reduce((sum, c) => sum + Number(c.split('/')[1]), 0))
+          return sizes[0][1]
+      })
       .filter(Boolean),
   )
   return {

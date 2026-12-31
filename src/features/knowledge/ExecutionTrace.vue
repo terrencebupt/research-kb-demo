@@ -33,7 +33,18 @@ defineProps<{ run: Execution }>()
           <span :class="{ warn: ['失败', '拦截', '降级'].includes(node.state) }">{{
             node.state
           }}</span>
-          <div>{{ node.detail }}</div>
+          <span>
+            ·
+            {{
+              node.ms === undefined
+                ? node.state === '跳过' && node.input
+                  ? '未执行'
+                  : '耗时未单独采集'
+                : node.ms + ' ms'
+            }}</span
+          >
+          <div v-if="node.input">输入 · {{ node.input }}</div>
+          <div>{{ node.reason ? '失败原因 · ' : '' }}{{ node.detail }}</div>
         </li>
       </ol>
       <details v-if="run.evidence?.length">

@@ -61,7 +61,7 @@ function edition(id = 'one'): Edition {
     },
   }
 }
-const shelf: Shelf = { revision: 7, history: [], findings: [], editions: [edition()] }
+const shelf: Shelf = { archive: [], revision: 7, history: [], findings: [], editions: [edition()] }
 const x: Ask = {
   library: 'A',
   question: '正式版死亡率显著吗？',

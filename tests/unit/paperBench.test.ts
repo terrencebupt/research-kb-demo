@@ -1,8 +1,20 @@
 import { caseRecords } from '../../src/application/paperTracking'
 import { diagnose, createTicket, advance } from '../../src/domain/paperAudit'
-import { evidenceRow, checkRecord, checkOriginal } from '../../src/domain/paperEvidence'
+import { evidenceRow, checkRecord, checkOriginal, focusBox } from '../../src/domain/paperEvidence'
+import { pageLines } from '../../src/domain/paperExtraction'
+import { kbView } from '../../src/domain/knowledge'
+import { libraryPath } from '../../src/domain/paperSources'
+import { applyAgent } from '../../src/application/agents'
+import {
+  workspace,
+  publishSet,
+  startTask,
+  stepTask,
+  readReport,
+} from '../../src/application/evaluations'
+import { datasetKey, latest } from '../../src/domain/evaluations'
 import { reviewAnswer } from '../../src/domain/paperReview'
-import { askPaper, readPaperShelf } from '../../src/application/service'
+import { askPaper, readPaperShelf, readAgentTurns } from '../../src/application/service'
 import { publicFixture } from './presetFixture'
 import * as db from '../../src/infra/database'
 import { prepareDirectory } from '../../src/domain/directory'
@@ -19,7 +31,7 @@ import {
   editionId,
   type ReportRow,
 } from '../../src/domain/paperBench'
-import { planPaper, paperWorks, type Shelf } from '../../src/domain/paperQA'
+import { planPaper, paperWorks, textOf, type Shelf } from '../../src/domain/paperQA'
 import { consult } from '../../src/application/paperQuestions'
 import { paperShelf } from '../../src/application/paperLinks'
 import { applyDocument, processDue, type DocumentIntent } from '../../src/application/documents'
@@ -42,17 +54,26 @@ it('冻结的两批题、六种故障注入与失败分母', () => {
     covered: 0,
   })
 })
-async function ingest(names: string[]) {
-  const m = seed(),
-    lib = m.knowledge.libraries[0]
+async function ingest(
+  names: string[],
+  shared?: {
+    m: ReturnType<typeof seed>
+    table: WriteTable
+    lib: ReturnType<typeof seed>['knowledge']['libraries'][number]
+  },
+) {
+  const m = shared?.m ?? seed(),
+    lib = shared?.lib ?? m.knowledge.libraries[0]
   lib.research = true
   const values = new Map<string, unknown>()
-  const table = ((name: string) => {
-    const get = (key: unknown) => structuredClone(values.get(name + JSON.stringify(key)))
-    const put = (value: unknown, key: unknown) =>
-      values.set(name + JSON.stringify(key), structuredClone(value))
-    return { get, put, add: put }
-  }) as unknown as WriteTable
+  const table =
+    shared?.table ??
+    (((name: string) => {
+      const get = (key: unknown) => structuredClone(values.get(name + JSON.stringify(key)))
+      const put = (value: unknown, key: unknown) =>
+        values.set(name + JSON.stringify(key), structuredClone(value))
+      return { get, put, add: put }
+    }) as unknown as WriteTable)
   const act = (intent: DocumentIntent) =>
     applyDocument(m, table, 'a', { library: lib.id, revision: lib.revision, intent })
   const { getDocument } = await import('pdfjs-dist/legacy/build/pdf.mjs')
@@ -74,6 +95,19 @@ async function ingest(names: string[]) {
   }
   const read = () => paperShelf(m, table, 'a', lib.id, 'a')
   return { act, read, lib, m, table }
+}
+async function ingestPublicPapers() {
+  const state = await ingest([
+    'medRxiv-21260085-v1.pdf',
+    'PMC8686571.pdf',
+    'aimr-0125.pdf',
+    ...[1, 2, 3].map((n) => 'medRxiv-21259912-v' + n + '.pdf'),
+  ])
+  const start = await state.read()
+  const id = (key: string) => start.editions.find((e) => editionId(e) === key)!.id
+  for (const peer of ['B.notice.v2', 'B.pre.v3', 'B.journal'])
+    await state.act({ op: 'paperLink', item: id('B.pre.v1'), other: id(peer), decision: 'link' })
+  return { ...state, start, s: await state.read() }
 }
 function linkage(s: Shelf) {
   const groups = paperWorks(s).map((w) => w.editions.map(editionId))
@@ -104,10 +138,100 @@ async function record(key: string, data: unknown) {
   await writeFile(dir + '/' + key + '.json', JSON.stringify(data, null, 2))
 }
 if (process.env.AIS_P6_DIR) {
+  it('P25 T10 两个库独立上传相同 PDF，各自撤权后历史、原文、任务、统计、复制和导出隔离', async () => {
+    const files = ['medRxiv-21260085-v1.pdf', 'PMC8686571.pdf']
+    const { m, table, lib: first } = await ingest(files)
+    const second = structuredClone(seed().knowledge.libraries[0])
+    second.id = 'p25-second'
+    second.name = '独立测试库'
+    m.knowledge.libraries.push(second)
+    await ingest(files, { m, table, lib: second })
+    prepareDirectory(m)
+    const { agentView } = await import('../../src/application/agentAnswers')
+    const { operationView } = await import('../../src/application/operations')
+    const ctx = {
+      role: 'editor' as const,
+      epoch: m.epoch,
+      session: m.sessions.editor.revision,
+      generation: m.directory!.changes.editor,
+    }
+    const tx = vi.spyOn(db, 'transact').mockImplementation(async (_mode, fn) => fn(m, table))
+    const pair = [first, second]
+    const app = (id: string) => 't10-' + id
+    const task = (id: string) => 'task-' + id
+    const view = (id: string) => agentView(m, ctx.role).find((v) => v.id === app(id))!
+    try {
+      for (const l of pair) {
+        l.grants.editor = 5
+        applyAgent(m, ctx.role, { op: 'paperAssistant', id: app(l.id), library: l.id })
+        const answer = await askPaper(ctx, {
+          library: l.id,
+          question: '四药联合能显著降低28天死亡率吗？',
+          remote: false,
+          agent: { id: app(l.id), thread: app(l.id), parent: '', channel: '站内', version: 1 },
+        })
+        expect(answer.facts.length).toBeGreaterThan(1)
+        const set = await publishSet(ctx, {
+          name: '独立回归-' + l.id,
+          library: l.id,
+          pack: '20',
+          rows: [],
+        })
+        const target = (await workspace(ctx)).targets.find((t) => t.app === app(l.id))!
+        const run = await startTask(
+          ctx,
+          {
+            target,
+            remote: false,
+            rules: ['回答', '引用'],
+            mode: '重新执行',
+            dataset: datasetKey(set),
+          },
+          task(l.id),
+        )
+        await stepTask(ctx, run.id, run.revision)
+        expect((await readReport(ctx, run.id)).target.library).toBe(l.id)
+        expect(view(l.id).uses).toBe(1)
+        expect((await readAgentTurns(ctx, app(l.id), 'copy'))[0].sources.length).toBeGreaterThan(1)
+      }
+      const initial = await workspace(ctx)
+      expect(initial.tasks).toHaveLength(2)
+      expect(operationView(m, ctx.role).rows.filter((r) => r.app.startsWith('t10-'))).toHaveLength(
+        2,
+      )
+      for (const l of pair) {
+        const other = pair.find((x) => x !== l)!
+        l.grants.editor = 0
+        m.knowledge.accessRevision++
+        const scoped = await workspace(ctx)
+        expect(scoped.tasks.map((t) => t.id)).toEqual([task(other.id)])
+        expect(scoped.datasets.map((d) => d.library)).toEqual([other.id])
+        expect(scoped.libraries.some((v) => v.id === l.id)).toBe(false)
+        await expect(readReport(ctx, task(l.id))).rejects.toThrow()
+        await expect(readPaperShelf(ctx, l.id, app(l.id))).rejects.toThrow()
+        expect(view(l.id).turns).toHaveLength(0)
+        expect(view(l.id).uses).toBe(0)
+        expect(operationView(m, ctx.role).rows.some((r) => r.app === app(l.id))).toBe(false)
+        for (const operation of ['copy', 'export'] as const) {
+          expect(await readAgentTurns(ctx, app(l.id), operation)).toEqual([])
+          expect(
+            (await readAgentTurns(ctx, app(other.id), operation))[0].sources.every(
+              (s) => s.library === other.id,
+            ),
+          ).toBe(true)
+        }
+        expect((await readReport(ctx, task(other.id))).target.library).toBe(other.id)
+        l.grants.editor = 5
+        m.knowledge.accessRevision++
+        expect(view(l.id).turns).toHaveLength(1)
+      }
+    } finally {
+      tx.mockRestore()
+    }
+  }, 30000)
   it('P18 两份真实 PDF 入库，调试、正式问答、评价及撤权后的历史隔离', async () => {
     const { lib, m, table } = await ingest(['medRxiv-21260085-v1.pdf', 'PMC8686571.pdf'])
     prepareDirectory(m)
-    const { applyAgent } = await import('../../src/application/agents')
     const { agentView } = await import('../../src/application/agentAnswers')
     const { operationView } = await import('../../src/application/operations')
     const id = 'paper-18'
@@ -330,18 +454,172 @@ if (process.env.AIS_P6_DIR) {
     })
     if (!live) expect(results.filter((r) => r.pass)).toHaveLength(4)
   }, 90000)
+  it.each([
+    {
+      caseId: 'A01',
+      category: '统计口径变化',
+      pair: ['A.pre.v1', 'A.journal'],
+      note: '已核对两版原件，风险差和风险比不能直接相减。',
+      references: [
+        ['A.journal', 'HR', 3, 0.53],
+        ['A.journal', 'RD', 8, -0.08],
+        ['A.pre.v1', 'aRD', 21, -0.07],
+        ['A.pre.v1', 'aRR', 21, 0.62],
+      ],
+    },
+    {
+      caseId: 'B01',
+      category: '显著性变化',
+      pair: ['B.pre.v1', 'B.journal'],
+      note: '已核对正式版与初稿的肺炎发生率，撤回初稿的结果仅供追溯。',
+      references: [
+        ['B.journal', 'P', 3, 0.112],
+        ['B.pre.v1', 'P', 12, 0.039],
+        ['B.notice.v2', '撤回', 1, undefined],
+      ],
+    },
+  ])(
+    '同库闭环 $caseId：复核$category前后，私有助手与评测中心按同一版本核验',
+    async ({ caseId, category, pair, note, references }) => {
+      const { m, lib, table, s, act } = await ingestPublicPapers()
+      prepareDirectory(m)
+      const ctx = {
+        role: 'a' as const,
+        epoch: m.epoch,
+        session: m.sessions.a.revision,
+        generation: m.directory?.changes.a,
+      }
+      const items = kbView(m.knowledge, ctx.role).libraries.find((l) => l.id === lib.id)!.items
+      expect(s.editions).toHaveLength(6)
+      expect(paperWorks(s)).toHaveLength(2)
+      expect(s.history.filter((h) => h.current)).toHaveLength(3)
+      for (const e of s.editions) {
+        expect(editionId(e)).toBeTruthy()
+        const item = items.find((i) => i.id === e.id)!
+        expect(item).toMatchObject({ published: e.n, process: '处理完成' })
+        const key = [m.epoch, 'kb', lib.id, e.id, e.n]
+        await checkOriginal(await table('files').get(key), e.fingerprint)
+        expect((await table('versions').get(key)).text.length).toBeGreaterThan(0)
+        expect((await table('receipts').get(key)).count).toBeGreaterThan(0)
+        expect(await table('chunks').get([...key, 1])).toBeDefined()
+      }
+      expect(
+        s.findings
+          .filter((f) => f.status === '待确认')
+          .map((f) => f.category)
+          .sort(),
+      ).toEqual(['撤回声明', '显著性变化', '显著性变化', '证据不足', '统计口径变化'].sort())
+      expect(s.findings.filter((f) => f.status === '无变化')).toHaveLength(2)
+      const finding = s.findings.find(
+        (f) =>
+          f.category === category &&
+          pair.every((key) => f.papers.some((e) => editionId(e) === key)),
+      )!
+      expect(finding.status).toBe('待确认')
+      const id = 'private-paper-review'
+      applyAgent(m, ctx.role, { op: 'paperAssistant', id, library: lib.id })
+      const tx = vi.spyOn(db, 'transact').mockImplementation(async (_mode, fn) => fn(m, table))
+      const network = vi.spyOn(globalThis, 'fetch').mockRejectedValue(Error('禁止联网'))
+      try {
+        const set = await publishSet(ctx, {
+          name: '同库回归',
+          library: lib.id,
+          rows: [],
+          pack: '70',
+        })
+        const { getDocument } = await import('pdfjs-dist/legacy/build/pdf.mjs')
+        async function verify(status: '待确认' | '已确认') {
+          const shelf = await readPaperShelf(ctx, lib.id, id)
+          const target = (await workspace(ctx)).targets.find(
+            (t) => t.app === id && t.library === lib.id,
+          )!
+          expect(target.revision).toBe(shelf.revision)
+          const answer = await askPaper(ctx, {
+            library: lib.id,
+            question: set.rows.find((r) => r.id === caseId)!.question,
+            remote: false,
+            agent: { id, thread: status, version: target.version, channel: '站内' },
+          })
+          expect(answer.basis?.governanceNotice).toContain(category + ' · ' + status)
+          const actual = []
+          for (const fact of answer.facts) {
+            const e = shelf.editions.find((e) => e.id === fact.source.item)!
+            actual.push([editionId(e), fact.metric, fact.source.page, fact.value?.[0]])
+            const row = evidenceRow(e, fact, shelf.revision)!
+            const key = [m.epoch, 'kb', lib.id, e.id, e.n]
+            checkRecord(e, row, (await table('versions').get(key)).paper)
+            expect(fact.source.path).toBe(
+              libraryPath(lib.id, e.id, e.n, row.page, row.start, e.extractionId),
+            )
+            const blob = await checkOriginal(await table('files').get(key), e.fingerprint)
+            const task = getDocument({ data: await blob.arrayBuffer(), verbosity: 0 })
+            try {
+              const page = await (await task.promise).getPage(row.page)
+              const content = await page.getTextContent()
+              const { lines } = pageLines(row.page, content.items, page.getViewport({ scale: 1 }))
+              expect(focusBox(row, lines)).toBeDefined()
+            } finally {
+              await task.destroy()
+            }
+          }
+          expect(actual).toEqual(references)
+          let run = await startTask(
+            ctx,
+            {
+              target,
+              dataset: datasetKey(set),
+              rules: ['检索', '回答', '引用'],
+              mode: '重新执行',
+              remote: false,
+            },
+            'review-' + status,
+          )
+          for (let i = 0; i < set.rows.length; i++) run = await stepTask(ctx, run.id, run.revision)
+          expect(run.state).toBe('已完成')
+          expect(run.rows.filter((r) => r.status !== '通过').map((r) => r.id)).toEqual(['A01'])
+          const outputs = run.rows.map((r) => latest(r)!.output!)
+          expect(outputs[run.rows.findIndex((r) => r.id === caseId)].text).toBe(textOf(answer))
+          expect(totals(outputs.map((o) => o.paper!))).toMatchObject({
+            n: 70,
+            passed: 69,
+            covered: 137,
+            landed: 147,
+            links: 147,
+            wrong: 0,
+          })
+          return { shelf, outputs }
+        }
+        const before = await verify('待确认')
+        await act({
+          op: 'paperReview',
+          item: finding.papers[0].id,
+          stamp: finding.stamp,
+          action: '确认差异',
+          note,
+        })
+        const after = await verify('已确认')
+        expect(after.shelf.revision).toBeGreaterThan(before.shelf.revision)
+        expect(after.shelf.findings.filter((f) => f.status === '待确认')).toHaveLength(4)
+        expect(after.shelf.findings.find((f) => f.stamp === finding.stamp)?.log).toMatchObject([
+          { action: '确认差异', actor: 'a', note },
+        ])
+        const changed = after.outputs.filter((o, i) => o.text !== before.outputs[i].text)
+        expect(changed).toHaveLength(10)
+        for (const [i, output] of after.outputs.entries()) {
+          expect(output.text).toBe(
+            before.outputs[i].text.replace(category + ' · 待确认', category + ' · 已确认'),
+          )
+        }
+        expect(network).not.toHaveBeenCalled()
+      } finally {
+        network.mockRestore()
+        tx.mockRestore()
+      }
+    },
+    60000,
+  )
   it('原始 PDF 发布、关联、70 题回归、证据屏蔽与落点核对', async () => {
-    const { act, lib, read } = await ingest([
-      'medRxiv-21260085-v1.pdf',
-      'PMC8686571.pdf',
-      'aimr-0125.pdf',
-      ...[1, 2, 3].map((n) => 'medRxiv-21259912-v' + n + '.pdf'),
-    ])
-    const start = await read()
-    const id = (key: string) => start.editions.find((e) => editionId(e) === key)!.id
-    for (const peer of ['B.notice.v2', 'B.pre.v3', 'B.journal'])
-      await act({ op: 'paperLink', item: id('B.pre.v1'), other: id(peer), decision: 'link' })
-    const s = await read()
+    const { lib, start, s } = await ingestPublicPapers()
     const fixture = 'src/domain/researchPreset.json'
     const sample = JSON.parse(JSON.stringify(publicFixture(s)))
     if (process.env.AIS_EXPORT_PRESET === '1')

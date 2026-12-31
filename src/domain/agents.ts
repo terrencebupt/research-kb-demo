@@ -176,6 +176,7 @@ export function expand(prompt: string, q: string, context: string, time: number)
   return prompt.replace(/\{\{([^{}]+)\}\}/g, (_, key) => values[variables.indexOf(key)] ?? '')
 }
 export type Source = {
+  paperArchive?: boolean
   paperRevision?: number
   fingerprint?: string
   anchorStart?: number

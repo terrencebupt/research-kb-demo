@@ -13,7 +13,9 @@ const app = computed(() =>
     (a) => a.id === route.params.appId && (a.id !== presetAgentId || a.preset === 'papers'),
   ),
 )
-const opening = ref(route.params.appId === presetAgentId && !app.value)
+const opening = ref(
+  route.params.appId === presetAgentId && !app.value && s.data?.evaluation.preset !== 'none',
+)
 const error = ref('')
 onMounted(async () => {
   if (!opening.value || !s.data) return
@@ -36,6 +38,20 @@ const mode =
   route.params.channelId ?? (route.query.preview ? 'preview' : route.query.sdk ? 'sdk' : 'use')
 const channel =
   mode === 'preview' ? '预览' : mode === 'sdk' ? 'SDK' : mode === 'debug' ? '调试' : '站内'
+const validAnswer = computed(
+  () =>
+    !('answer' in route.query) ||
+    (typeof route.query.answer === 'string' &&
+      !!route.query.answer &&
+      app.value?.turns.some(
+        (t) =>
+          t.answerId === route.query.answer &&
+          t.channel === channel &&
+          t.user === s.role &&
+          t.paper &&
+          (!route.query.library || route.query.library === t.paper.library),
+      )),
+)
 const permitted = computed(
   () =>
     app.value &&
@@ -48,9 +64,19 @@ const permitted = computed(
 </script>
 <template>
   <div v-if="opening" class="ag-empty">正在打开科研论文助手…</div>
-  <div v-else-if="!app || (!app.display && mode !== 'debug')" class="ag-empty">
+  <div
+    v-else-if="
+      !app ||
+      (app.preset === 'papers' && s.data?.evaluation.preset === 'none') ||
+      (!app.display && mode !== 'debug')
+    "
+    class="ag-empty"
+  >
     {{ error || '应用或渠道不可用。应用未发布、已下线或当前身份无权访问。' }}
     <RouterLink to="/agent" class="text-action">返回智能体</RouterLink>
+  </div>
+  <div v-else-if="!validAnswer" class="ag-empty" role="alert">
+    原回答不可访问。<RouterLink to="/agent" class="text-action">返回智能体</RouterLink>
   </div>
   <div v-else-if="!validLibrary" class="ag-empty">
     绑定已变更、科研库已停用或访问权限不足。<RouterLink to="/agent" class="text-action"

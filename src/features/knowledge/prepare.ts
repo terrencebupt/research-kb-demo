@@ -81,7 +81,8 @@ export async function prepare(file: File, config?: Config, research = false) {
     pages.push(snapshots[ext])
   } else throw Error('暂不支持此文件格式')
   const text = pages.join('\n\n')
-  if (!text.trim()) throw Error('未提取到文字，请选择带文本的文件')
+  if (!text.trim())
+    throw Error((research && ext === 'pdf' ? '待核验 · ' : '') + '未提取到文字，请选择带文本的文件')
   const parts: Part[] = []
   // The bundled twelve-page guide is exactly 2 MiB. Ordinary papers need no sample request.
   const fixture =

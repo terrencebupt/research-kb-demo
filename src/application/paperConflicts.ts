@@ -9,9 +9,31 @@ import {
   type Verdict,
 } from '../domain/paperConflicts'
 import { libraryLevel, itemLevel, type Library } from '../domain/knowledge'
+import { authorized } from '../domain/permissions'
 import { roles, type Role, type Meta } from '../domain/model'
 
+// Stable per library, document pair and outcome. Never use the display ID to
+// authorize a write. Evidence and permissions are resolved again in the transaction.
+function issueNumber(library: string, ids: string[], d: Difference) {
+  const key = JSON.stringify([
+    library,
+    [...ids].sort(),
+    d.endpoint,
+    d.left?.arm,
+    d.left?.control,
+    d.left?.timeWindow,
+  ])
+  let a = 2166136261,
+    b = 5381
+  for (let i = 0; i < key.length; i++) {
+    a = Math.imul(a ^ key.charCodeAt(i), 16777619)
+    b = Math.imul(b, 33) ^ key.charCodeAt(i)
+  }
+  return 'RH-' + [a, b].map((n) => (n >>> 0).toString(36).toUpperCase().padStart(7, '0')).join('')
+}
+
 export type ConflictIntent = {
+  issueId?: string
   op: 'paperReview'
   item: string
   stamp: string
@@ -35,26 +57,41 @@ export function deriveFindings(
   scope?: { m: Meta; l: Library; who: Role },
 ) {
   const manager = !!scope && libraryLevel(scope.l, scope.who) >= 5
-  const { works } = groupStudies(editions, history)
+  const { works, relation } = groupStudies(editions, history)
   const reviews = scope?.m.paperReviews?.filter((r) => r.library === scope.l.id) || []
   function build(d: Difference, papers: Edition[], members: Edition[]) {
     const itemIds = papers.map((e) => e.id)
-    const memberIds = new Set(members.map((e) => e.id))
-    const events = history
-      .filter((h) => h.ids.every((id) => memberIds.has(id)))
-      .map((h) => h.event || h.at)
-    const signature = JSON.stringify([
-      policy,
-      d.endpoint,
-      d.left?.arm,
-      d.left?.control,
-      d.category,
-      papers.map((e) => [e.id, e.n, e.extractionId, e.fields]),
-      members.map((e) => e.id),
-      events[0],
-      events.length,
-    ])
-    const matching = reviews.filter((r) => r.stamp === signature)
+    const issueId = issueNumber(scope?.l.id ?? '', itemIds, d)
+    const source = papers.length === 2 ? relation(papers[0], papers[1]).label : '单稿核验'
+    // A direct link depends only on this pair. A third document hidden from
+    // the assignee must not make the same assignment appear unreviewed.
+    function stampFor(group: Edition[]) {
+      const ids = group.map((e) => e.id)
+      const events = history
+        .filter((h) => h.ids.every((id) => ids.includes(id)))
+        .map((h) => h.event || h.at)
+      return JSON.stringify([
+        policy,
+        d.endpoint,
+        d.left?.arm,
+        d.left?.control,
+        d.category,
+        papers.map((e) => [e.id, e.n, e.extractionId, e.fields]),
+        ids,
+        events[0],
+        events.length,
+        ...(d.left?.timeWindow ? [d.left.timeWindow] : []),
+      ])
+    }
+    const signature = stampFor(source === '同组关联' ? members : papers)
+    const previous = stampFor(members)
+    const legacy =
+      previous !== signature && reviews.some((r) => !r.issueId && r.stamp === previous)
+        ? previous
+        : undefined
+    const matching = reviews.filter(
+      (r) => r.stamp === signature || (!r.issueId && r.stamp === legacy),
+    )
     const latest = matching[0]
     const status = latest
       ? statuses[latest.action]
@@ -62,7 +99,16 @@ export function deriveFindings(
         ? '无变化'
         : '待确认'
     const editable = !!scope && papers.every((e) => e.editable)
+    const permitted = (r: Role) =>
+      !!scope &&
+      (!scope.m.directory || authorized(scope.m.directory, r, 'knowledge')) &&
+      libraryLevel(scope.l, r) >= 4 &&
+      itemIds.every((id) => {
+        const item = scope.l.items.find((i) => i.id === id)
+        return item && itemLevel(scope.l, item, r) >= 4
+      })
     const assignee = latest?.assignee
+    const orphan = !!assignee && ['处理中', '待验收'].includes(status) && !permitted(assignee)
     const log = editable
       ? matching.map(({ action, note, actor, at, assignee }) => ({
           action,
@@ -72,21 +118,7 @@ export function deriveFindings(
           assignee,
         }))
       : []
-    const people =
-      manager && editable
-        ? (Object.keys(roles) as Role[]).filter(
-            (r) =>
-              libraryLevel(scope.l, r) >= 4 &&
-              itemIds.every(
-                (id) =>
-                  itemLevel(
-                    scope.l,
-                    scope.l.items.find((i) => i.id === id)!,
-                    r,
-                  ) >= 4,
-              ),
-          )
-        : []
+    const people = manager && editable ? (Object.keys(roles) as Role[]).filter(permitted) : []
     const restricted = papers.some((e) => e.results?.withdrawal || e.fields.kind === '撤回声明')
     const effect = restricted
       ? '涉及撤回材料，仅供历史核验'
@@ -99,6 +131,9 @@ export function deriveFindings(
             : '尚未确认，不作为已核实结论'
     return {
       ...d,
+      issueId,
+      source,
+      orphan: editable && orphan,
       papers,
       status,
       effect,
@@ -106,8 +141,14 @@ export function deriveFindings(
       log,
       people,
       assignee: editable ? assignee : undefined,
-      actions: editable ? actionsFor(status, manager, scope.who === assignee, d.category) : [],
+      actions:
+        editable && permitted(scope.who)
+          ? orphan && manager
+            ? (['分派'] as Verdict[])
+            : actionsFor(status, manager, scope.who === assignee, d.category)
+          : [],
       stamp: signature,
+      legacy,
     }
   }
   const rows = []
@@ -154,7 +195,8 @@ export function reviewFinding(
   at: string,
 ) {
   const f = rows.find((r) => r.stamp === x.stamp && r.papers[0].id === x.item)
-  if (!f || !f.actions.includes(x.action)) throw Error('任务已更新或无权执行此操作，请刷新')
+  if (!f || (x.issueId !== undefined && x.issueId !== f.issueId) || !f.actions.includes(x.action))
+    throw Error('任务已更新或无权执行此操作，请刷新')
   if (typeof x.note !== 'string' || !x.note.trim() || x.note.length > 500)
     throw Error('请填写 1 至 500 字复核说明')
   if (x.action === '分派' && (!x.assignee || !f.people.includes(x.assignee)))
@@ -164,6 +206,10 @@ export function reviewFinding(
   const log = (m.paperReviews ??= [])
   log.unshift({
     library: l.id,
+    issueId: f.issueId,
+    revisions: f.papers.map((e) => e.n),
+    endpoint: f.endpoint,
+    category: f.category,
     items: f.papers.map((e) => e.id),
     stamp: f.stamp,
     action: x.action,

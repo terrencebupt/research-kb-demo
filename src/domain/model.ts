@@ -65,6 +65,7 @@ export type Run = {
   until: number
 }
 export type Meta = {
+  paperInstall?: import('../application/paperInstall').Install
   paperCases?: import('../application/paperTracking').CaseBook[]
   paperBatches?: import('../application/paperBench').Batch[]
   paperStops?: {
@@ -75,6 +76,12 @@ export type Meta = {
     state: string
     origin: string
     code?: string
+  }[]
+  paperDebugRuns?: {
+    id: string
+    at: number
+    kind: import('./consumption').ActivityKind
+    guard: NonNullable<import('./consumption').Call['guard']>
   }[]
   paperDebugCalls?: import('./consumption').Call[]
   paperReviews?: import('./paperConflicts').ReviewEntry[]

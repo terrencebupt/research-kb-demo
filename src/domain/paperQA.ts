@@ -24,6 +24,13 @@ export type Claim = {
   source: Source
 }
 export type PaperAnswer = {
+  record?: import('./paperTurnRecord').AnswerRecord
+  decision?: {
+    issueId: string
+    status: string
+    category: string
+    guards: { item: string; v: number }[]
+  }
   execution?: import('./paperExecution').Execution
   basis?: {
     range: string
@@ -88,6 +95,10 @@ export function paperPrompts(s: Shelf, work?: string) {
     .filter((w) => !work || w.id === work)
     .flatMap((w) => w.editions)
   const out: string[] = []
+  const pneumonia = list.filter((e) => rows(e).some((o) => subject(o.endpoint) === 'pneumonia'))
+  if (pneumonia.some((e) => /andrographis paniculata/i.test(e.fields.title)))
+    out.push('穿心莲提取物能显著降低肺炎发生率吗？')
+  if (pneumonia.length) out.push('肺炎发生率的 P 值有何变化？')
   if (
     list.some((e) =>
       rows(e).some(
@@ -101,15 +112,18 @@ export function paperPrompts(s: Shelf, work?: string) {
       '正式版的绝对风险差显著吗？',
       '预印本和正式版的死亡人数变了吗？',
     )
-  if (list.some((e) => rows(e).some((o) => subject(o.endpoint) === 'pneumonia')))
-    out.push('肺炎发生率的 P 值有何变化？')
   if (list.some(withdrawn)) out.push('为什么撤回预印本？')
   if (list.some((e) => rows(e).some((o) => subject(o.endpoint) === 'crp')))
     out.push('两版 CRP 的结果变了吗？')
   return out
 }
 
-export function planPaper(s: Shelf, name: string, input: Question): PaperAnswer {
+export function planPaper(
+  s: Shelf,
+  name: string,
+  input: Question,
+  record?: import('./paperExecution').RecordStep,
+): PaperAnswer {
   const q = clean(input.question.trim()).replace(
     /(?:不要|不讨论|不需要|不比较|not the )[^，。；,;？?]*/g,
     '',
@@ -128,12 +142,23 @@ export function planPaper(s: Shelf, name: string, input: Question): PaperAnswer 
     selected: [],
   }
   function stop(message: string) {
+    record?.(
+      '选证',
+      result.basis?.range || '当前范围',
+      result.facts.map((f) => f.id + ' · ' + f.label + ' · ' + f.metric).join(' / ') || message,
+    )
     result.summary = message
     return result
   }
   const works = paperWorks(s)
   result.trace.push('可用研究 ' + works.length + ' 项，发表稿 ' + s.editions.length + ' 份')
-  if (!works.length) return stop('当前可用资料中没有已发布的论文证据。')
+  if (!works.length) return stop('当前可用资料中没有已发布的论文证据。请先发布论文或切换知识库。')
+  if (
+    !input.previous &&
+    !input.work &&
+    /^(?:那|再看|换成)?(?:正式版|初稿|预印本|v[13])呢[?？]?$/.test(q)
+  )
+    return stop('请明确研究或指标，再核对所问的版本。')
   const numeric = q.replace(/10\.\d{4,9}\/[-._;()/:a-z0-9]+/g, '').match(/-?\d*\.\d+/g) || []
   const numbers = (v: Estimate) => numeric.some((n) => Number(n) === v.value)
   const status =
@@ -178,6 +203,11 @@ export function planPaper(s: Shelf, name: string, input: Question): PaperAnswer 
   const ranked = works
     .map((w) => ({ w, n: Math.max(...w.editions.map(score)) }))
     .sort((a, b) => b.n - a.n)
+  record?.(
+    '召回',
+    input.question.slice(0, 100),
+    ranked.map(({ w, n }) => w.title.slice(0, 64) + ' · 匹配分 ' + n).join(' / '),
+  )
   const prev = works.find((w) => w.id === input.previous?.work)
   const best = ranked[0]
   const clear = best.n > 0 && best.n !== ranked[1]?.n
@@ -210,7 +240,7 @@ export function planPaper(s: Shelf, name: string, input: Question): PaperAnswer 
   const notices = all.filter((e) => e.fields.kind === '撤回声明')
   result.title = work.title
   const first = /初稿|旧稿|原稿|最早|首版|首稿|初次上传|\bv1\b/.test(q)
-  const revised = /修订稿|修订版|新版预印|\bv3\b/.test(q)
+  const revised = /修订稿|修订版|新版预印|v3(?!\d)/.test(q)
   const pre = first || revised || /预印|旧版|preprint/.test(q)
   const pub =
     /正式|期刊|发表|出版|终稿|刊出|刊发|journal|eclinicalmedicine|published|publication/.test(q)
@@ -438,8 +468,8 @@ export function planPaper(s: Shelf, name: string, input: Question): PaperAnswer 
     correction &&
     !!target &&
     onlyPub &&
-    explicit === 'P' &&
-    /对吗|是不是|证明|正确吗/.test(q) &&
+    (!explicit || explicit === 'P') &&
+    /对吗|是不是|证明|正确吗|是正式版的?吗/.test(q) &&
     !/只|仅/.test(q)
   const usable = correctPair ? picked : correction ? chosen : narrowed
   if (!usable.length) return stop('当前可用材料中没有该版本或终点的可核验证据，无法给出对应结论。')
@@ -454,7 +484,20 @@ export function planPaper(s: Shelf, name: string, input: Question): PaperAnswer 
     if (four.length === 1 && /四药|四联/.test(q)) usable.splice(0, usable.length, ...four)
     else return stop('匹配到多个终点或治疗组，请指明终点、时间和组别。')
   }
+  record?.(
+    '稿件对齐',
+    scope + ' · ' + (metric || endpoint || '主要终点'),
+    usable.map(({ e, o }) => e.fields.kind + ' v' + e.n + ' · ' + o.endpoint).join(' / '),
+  )
   const paired = !!target && usable.length > 1
+  if (target && paired) {
+    result.decision = {
+      issueId: target.issueId,
+      status: target.status,
+      category: target.category,
+      guards: target.papers.map((e) => ({ item: e.id, v: e.n })),
+    }
+  }
   if (!target && usable.length > 1) return stop('不同版本的证据无法可靠对齐，请指定一个版本核验。')
   if (compare && !paired && !numericMatch)
     result.notice.push(
@@ -484,6 +527,7 @@ export function planPaper(s: Shelf, name: string, input: Question): PaperAnswer 
     result.trace.push('治理结果 · ' + target.status)
   }
   if (incomplete) {
+    result.trace.push('治理结果 · 证据不足，不推断跨版结论')
     if (list.length === 1) result.basis.partial = true
     result.notice.push('可比证据不足，仅列原始记录，不推断跨版结论。')
   }
@@ -497,6 +541,18 @@ export function planPaper(s: Shelf, name: string, input: Question): PaperAnswer 
   )
     result.notice.push('两版报告的事件数和分母一致。')
   if (ignored) result.trace.push('已排除误报，不采用原告警')
+  record?.(
+    '治理决定',
+    target?.issueId || scope,
+    result.decision
+      ? result.decision.status +
+          ' · ' +
+          result.decision.category +
+          ' · ' +
+          (result.basis.governanceNotice || list.map((x) => x.e.fields.kind).join('、'))
+      : '本次无跨版治理决定',
+    result.decision ? '完成' : '跳过',
+  )
   for (const { e, o } of list) {
     const label = outcomeName(o.endpoint)
     result.scope.endpoint = o.endpoint
@@ -583,7 +639,10 @@ export function planPaper(s: Shelf, name: string, input: Question): PaperAnswer 
     !result.facts.some((f) => f.metric.endsWith(metric))
   )
     result.notice.push('该数字对应的统计指标与问题不符，请按下方原文核对。')
-  if (result.facts.some((f) => all.some((e) => e.id === f.source.item && withdrawn(e)))) {
+  if (
+    result.facts.some((f) => all.some((e) => e.id === f.source.item && withdrawn(e))) ||
+    ((ignored || incomplete) && paired && usable.some(({ e }) => withdrawn(e)))
+  ) {
     result.notice.unshift('涉及已撤回稿件，历史数字不得作为当前结论。')
     addNotice()
   }
@@ -639,6 +698,12 @@ export function planPaper(s: Shelf, name: string, input: Question): PaperAnswer 
       primary.value?.[0] +
       '）[E1]。'
     const draft = '预印本报告 P = ' + initial.value?.[0] + ' [E2]。'
+    if (
+      !numericMatch &&
+      target?.category === '结果一致' &&
+      primary.value?.[0] === initial.value?.[0]
+    )
+      return stop(current + '预印本的这一指标与正式版一致 [E2]。')
     if (correctPair) return stop('所查数字来自预印本 [E2]。' + current)
     if (!numericMatch && target?.category === '显著性变化') {
       const notice = result.facts.find(
@@ -650,8 +715,37 @@ export function planPaper(s: Shelf, name: string, input: Question): PaperAnswer 
             notice.id +
             ']，现有摘录不足以还原具体计算过程。'
           : ''
-      return stop(current + draft + reason)
+      return stop(
+        current + draft + reason + (primary.significant === false ? '未达显著不能证明无效。' : ''),
+      )
     }
+  }
+  if (
+    !numericMatch &&
+    primary.metric === 'P' &&
+    result.facts.filter((f) => f.endpoint).length === 1
+  ) {
+    const e = list[0].e
+    const tag = e.name.match(/[-_.](v\d+)\.pdf$/i)?.[1]
+    const version = journal(e) ? '正式版' : tag ? '预印本 ' + tag : '预印本'
+    const limit = incomplete
+      ? '跨版证据不足。'
+      : !paired && !drafts.length && !onlyPre && journal(e)
+        ? '缺少可比较的预印本。'
+        : ''
+    return stop(
+      limit +
+        version +
+        '报告的' +
+        outcomeName(primary.endpoint || '') +
+        '组间差异' +
+        (primary.significant ? '达到' : '未达到') +
+        '统计显著性（P = ' +
+        primary.value?.[0] +
+        '）[' +
+        primary.id +
+        ']。',
+    )
   }
   if (!numericMatch && metric !== 'count' && result.facts.length === 1)
     return stop(

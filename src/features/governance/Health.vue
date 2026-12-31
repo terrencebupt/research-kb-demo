@@ -21,7 +21,11 @@ const { shelf, error: paperError, load } = usePapers(props)
 const paperRows = computed(
   () => shelf.value?.findings.filter((f) => f.papers.every((e) => e.editable)) || [],
 )
-const papersPending = computed(() => paperRows.value.filter((f) => pendingStatus(f.status)).length)
+const papersPending = computed(() =>
+  shelf.value
+    ? paperRows.value.filter((f) => pendingStatus(f.status)).length
+    : (s.data?.paperIssues.filter((r) => r.library === props.library.id && r.pending).length ?? 0),
+)
 const { row, base, s, error, save, reset } = useHealth(),
   route = useRoute()
 const period = ref(30),
@@ -49,7 +53,11 @@ async function submit() {
   <ReportLayout v-if="row" title="知识健康" :library="library"
     ><template #tabs>
       <RouterLink :to="base + '/health'">健康总览</RouterLink>
-      <RouterLink :to="{ path: base + '/health/issues', query: { type: route.query.type } }"
+      <RouterLink
+        :to="{
+          path: base + '/health/issues',
+          query: route.query.view === 'papers' ? { view: 'papers' } : { type: route.query.type },
+        }"
         >待处理任务 ({{ pending }})</RouterLink
       >
       <RouterLink v-if="!row.summaryOnly" :to="base + '/health/admission'">知识准入</RouterLink>
@@ -90,6 +98,8 @@ async function submit() {
           :library="library"
           :findings="paperRows"
           :revision="shelf.revision"
+          :archive="shelf.archive"
+          :history="shelf.history"
         />
         <p v-else class="caption">正在核验版本关系…</p>
       </template>

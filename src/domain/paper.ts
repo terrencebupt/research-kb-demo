@@ -23,6 +23,15 @@ export type Anchor = {
   statistic: string
 }
 export type PaperRecord = {
+  rowChecks?: {
+    page: number
+    start: number
+    excerpt: string
+    action: 'exclude' | 'restore' | 'correct'
+    target?: number
+    at: string
+    editor: string
+  }[]
   schema: 1
   extractionId: string
   extractedAt: string

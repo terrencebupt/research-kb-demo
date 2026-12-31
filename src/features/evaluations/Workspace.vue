@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ref, shallowRef, computed, onMounted, onBeforeUnmount, watch } from 'vue'
-import { useRoute } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { ArrowLeft, Plus, RefreshCw } from 'lucide-vue-next'
 import { useSession } from '../../application/session'
 import {
@@ -23,13 +23,87 @@ import {
 import { modelState } from '../../domain/paperExecution'
 import SetEditor from './SetEditor.vue'
 import TaskForm from './TaskForm.vue'
+import LinkedAnswers from './LinkedAnswers.vue'
+import ResearchReview from './ResearchReview.vue'
+import {
+  center,
+  checkedQuery,
+  scopeBook,
+  destination,
+  contextQuery,
+  reportPath,
+  issuesPath,
+  invalidLocation,
+} from '../../app/evaluationRoutes'
+import { presetId, presetAgentId } from '../../domain/paperSources'
 
+const router = useRouter()
 const s = useSession(),
   query = useRoute().query
 const book = shallowRef<Book>(),
   task = shallowRef<Run>(),
   previous = shallowRef<Dataset>()
-const tab = ref<'题集管理' | '评测任务'>('题集管理')
+const context = contextQuery(query)
+const answers = query.tab === 'answers'
+const research = query.panel === 'research' && !answers
+const libraries = computed(
+  () =>
+    book.value?.libraries.filter(
+      (l) =>
+        l.research &&
+        l.id !== presetId &&
+        book.value?.targets.some((t) => t.library === l.id && t.app) &&
+        s.data?.knowledge.libraries.some((v) => v.id === l.id && v.level >= 5),
+    ) ?? [],
+)
+function enterAnswers() {
+  void router.push({
+    path: center,
+    query: { ...context, tab: 'answers', library: query.library || libraries.value[0]?.id },
+  })
+}
+function leaveAnswers(tasks = false) {
+  void router.push({ path: center, query: { ...context, tab: tasks ? 'tasks' : undefined } })
+}
+const search = ref(String(query.search || ''))
+const includes = (name: string) => name.toLowerCase().includes(search.value.trim().toLowerCase())
+const datasets = computed(() => book.value?.datasets.filter((d) => includes(d.name)) || [])
+const tasks = computed(
+  () =>
+    book.value?.tasks.filter((t) =>
+      includes(
+        [
+          t.name,
+          t.mode,
+          t.state,
+          t.target.kind,
+          t.target.label,
+          t.id,
+          book.value?.libraries.find((l) => l.id === t.target.library)?.name,
+          ...(t.caseIds || []),
+        ].join(' '),
+      ),
+    ) || [],
+)
+const archives = computed(() => book.value?.archives.filter((t) => includes(t.name)) || [])
+const review = computed(() => {
+  const target = book.value?.targets.find(
+    (t) => t.kind === '科研' && (t.library === presetId || (!t.app && query.library === t.library)),
+  )
+  if (!target) return
+  const demo = target.library === presetId
+  return {
+    path: center,
+    query: {
+      ...context,
+      panel: 'research',
+      library: target.library,
+      app: demo ? presetAgentId : undefined,
+      from: context.from || (demo ? 'assistant' : 'library'),
+    },
+  }
+})
+const tab = ref<'题集管理' | '评测任务'>(query.tab === 'tasks' ? '评测任务' : '题集管理')
 const selected = ref(''),
   busy = ref(false),
   error = ref(''),
@@ -41,12 +115,14 @@ const initial = computed(() =>
     query.library ||
       book.value?.targets.find((t) => t.app === query.app)?.library ||
       book.value?.libraries.find((l) => l.id === 'A')?.id ||
+      book.value?.libraries[0]?.id ||
       '',
   ),
 )
 const chosen = computed(() =>
   book.value?.datasets.find((d) => datasetKey(d) === task.value?.dataset),
 )
+const question = (id: string) => chosen.value?.rows.find((q) => q.id === id)
 const done = computed(
   () =>
     task.value?.rows.filter((r) => !['待运行', '运行中', '已取消'].includes(r.status)).length || 0,
@@ -61,7 +137,7 @@ const key = () =>
     query.app || '',
     query.library || '',
     query.mode || '',
-  ].join('.')
+  ].join('.') + (query.taskId ? '@' + String(query.taskId) : '')
 let driver: AbortController | undefined
 let view = 0
 function stop() {
@@ -90,13 +166,59 @@ function form(d?: Dataset) {
 }
 function reload() {
   error.value = ''
-  return refresh()
+  return refresh(task.value?.id || String(query.taskId || '') || undefined)
 }
 async function refresh(id = task.value?.id) {
   const ticket = ++view
   const ctx = s.data!.context
   try {
-    const data = await workspace(ctx)
+    if (answers) {
+      const q = checkedQuery(query)
+      if (
+        Object.keys(q).some(
+          (k) =>
+            ![
+              'app',
+              'library',
+              'answer',
+              'tab',
+              'sdk',
+              'preview',
+              'case',
+              'from',
+              'other',
+            ].includes(k),
+        ) ||
+        (q.case && q.case !== 'B01') ||
+        !q.library ||
+        q.library === presetId ||
+        (q.answer && !q.app) ||
+        (q.other && (!q.answer || q.answer === q.other))
+      )
+        throw Error(invalidLocation)
+    }
+    const data = scopeBook(
+      await workspace(ctx),
+      answers
+        ? Object.fromEntries(
+            Object.entries(query).filter(([k]) =>
+              ['app', 'from', 'sdk', 'preview', 'library'].includes(k),
+            ),
+          )
+        : query,
+    )
+    if (
+      answers &&
+      (!data.targets.some((t) => t.app && t.kind === '科研') ||
+        !s.data?.knowledge.libraries.some((l) => l.id === query.library && l.level >= 5))
+    )
+      throw Error(invalidLocation)
+    if (ticket !== view || ctx.role !== s.role || s.data?.context.epoch !== ctx.epoch) return
+    if (id && id === query.taskId && data.archives.some((a) => a.id === id)) {
+      await router.replace({ path: reportPath(id), query: context })
+      return
+    }
+    if (id && !data.tasks.some((t) => t.id === id)) throw Error(invalidLocation)
     const current = id ? await getTask(ctx, id) : undefined
     if (ticket !== view || ctx.role !== s.role || s.data?.context.epoch !== ctx.epoch) return
     book.value = data
@@ -112,7 +234,15 @@ async function refresh(id = task.value?.id) {
     error.value = (e as Error).message
   }
 }
-onMounted(() => refresh(String(query.taskId || '') || sessionStorage.getItem(key()) || undefined))
+function restore() {
+  if (!research && s.data)
+    void refresh(
+      (!query.search && !answers && sessionStorage.getItem(key())) ||
+        String(query.taskId || '') ||
+        undefined,
+    )
+}
+onMounted(restore)
 onBeforeUnmount(() => {
   view++
   stop()
@@ -133,7 +263,9 @@ watch(
     task.value = undefined
     previous.value = undefined
     selected.value = ''
-    if (s.data) void refresh(sessionStorage.getItem(key()) || undefined)
+    notes.value = {}
+    approve.value = false
+    restore()
   },
 )
 async function published(d: Dataset) {
@@ -207,35 +339,89 @@ function act(x: Action) {
 }
 </script>
 <template>
-  <div class="evaluation stack">
+  <ResearchReview v-if="research" />
+  <div v-else class="evaluation stack">
     <header class="line">
-      <RouterLink class="icon-btn" to="/agent" aria-label="返回智能体"><ArrowLeft /></RouterLink>
-      <h1>评测工作区</h1>
-      <RouterLink
-        v-if="['a', 'editor'].includes(s.role)"
+      <RouterLink class="icon-btn" :to="book ? destination(query) : center" aria-label="返回来源"
+        ><ArrowLeft
+      /></RouterLink>
+      <h1>评测中心</h1>
+      <RouterLink v-if="review && !answers" class="text-action" :to="review">{{
+        review.query.library === presetId ? '历史回放' : '科研核验'
+      }}</RouterLink>
+      <button
+        v-if="answers && query.from === 'chat'"
         class="text-action"
-        to="/agent/evaluations/issues"
+        @click="router.push(destination(query))"
+      >
+        返回科研助手
+      </button>
+      <RouterLink
+        v-if="book && ['a', 'editor'].includes(s.role)"
+        class="text-action"
+        :to="{ path: issuesPath, query: { library: context.library, app: context.app } }"
         >问题跟踪</RouterLink
       >
-      <button class="action end" :disabled="busy || driving" @click="reload">
-        <RefreshCw />刷新
+      <button class="action end" :disabled="busy || driving" @click="reload" aria-label="刷新">
+        <RefreshCw /><span class="refresh-label">刷新</span>
       </button>
     </header>
-    <nav class="line">
-      <button :aria-pressed="tab === '题集管理'" :disabled="busy || driving" @click="edit()">
-        题集管理 · {{ book?.datasets.length || 0 }}
+    <div v-if="book && (context.library || context.app || context.mode)" class="line">
+      <span
+        >当前范围 · {{ book.libraries.map((l) => l.name).join('、')
+        }}{{ context.app ? ' / ' + book.targets.at(-1)?.label : '' }}</span
+      >
+      <RouterLink class="text-action" :to="center">查看全部</RouterLink>
+    </div>
+    <nav v-if="book" class="line">
+      <button
+        :aria-pressed="!answers && tab === '题集管理'"
+        :disabled="busy || driving"
+        @click="answers ? leaveAnswers() : edit()"
+      >
+        题集管理 · {{ datasets.length }}
       </button>
-      <button :aria-pressed="tab === '评测任务'" :disabled="busy || driving" @click="form()">
-        评测任务 · {{ book?.tasks.length || 0 }}
+      <button
+        :aria-pressed="!answers && tab === '评测任务'"
+        :disabled="busy || driving"
+        @click="answers ? leaveAnswers(true) : form()"
+      >
+        评测任务 · {{ tasks.length + archives.length }}
       </button>
+      <button
+        v-if="libraries.length"
+        :aria-pressed="answers"
+        :disabled="busy || driving"
+        @click="enterAnswers"
+      >
+        关联原答
+      </button>
+      <input
+        v-if="!answers"
+        class="end"
+        v-model="search"
+        type="search"
+        maxlength="128"
+        aria-label="搜索评测"
+        placeholder="搜索题集或任务"
+      />
     </nav>
-    <p v-if="error" role="alert">{{ error }}</p>
-    <div v-if="book" class="layout">
+    <p v-if="error" role="alert">
+      {{ error }}
+      <RouterLink v-if="!book" :to="center" class="text-action">返回评测中心</RouterLink>
+    </p>
+    <LinkedAnswers v-if="book && answers" :book="book" />
+    <div v-else-if="book" class="layout">
       <aside class="stack">
+        <p
+          v-if="search && !(tab === '题集管理' ? datasets.length : tasks.length + archives.length)"
+        >
+          没有匹配结果
+        </p>
         <template v-if="tab === '题集管理'">
           <button class="action" @click="edit()"><Plus />新建题集</button>
           <p v-if="!book.datasets.length">尚无题集。发布首个版本后即可创建评测任务。</p>
-          <article v-for="d in book.datasets" :key="datasetKey(d)">
+          <article v-for="d in datasets" :key="datasetKey(d)">
             <strong>{{ d.name }} · v{{ d.version }}</strong>
             <small
               >{{ d.kind }} · {{ d.rows.length }} 题 ·
@@ -244,7 +430,7 @@ function act(x: Action) {
             <div class="line">
               <button class="text-action" @click="form(d)">创建任务</button>
               <button
-                v-if="d.kind === '制度' && book.datasets.find((v) => v.id === d.id) === d"
+                v-if="book.datasets.find((v) => v.id === d.id) === d"
                 class="text-action"
                 @click="edit(d)"
               >
@@ -259,16 +445,30 @@ function act(x: Action) {
           </button>
           <button
             class="history"
-            v-for="v in book.tasks"
+            v-for="v in tasks"
             :key="v.id"
             :aria-pressed="v.id === task?.id"
             :disabled="busy || driving"
             @click="open(v.id)"
           >
             <strong>{{ v.name }} · v{{ v.version }}</strong>
+            <small
+              >{{ v.target.label }} ·
+              {{ book.libraries.find((l) => l.id === v.target.library)?.name }}</small
+            >
             <small>{{ v.mode }} · {{ v.done }}/{{ v.total }} · {{ v.state }}</small>
             <small>{{ new Date(v.started).toLocaleString() }} · {{ v.id.slice(0, 6) }}</small>
           </button>
+          <RouterLink
+            v-for="a in archives"
+            :key="a.id"
+            class="history"
+            :to="{ path: reportPath(a.id), query: { ...context, library: a.target.library } }"
+          >
+            <strong>{{ a.name }}</strong><small
+              >科研归档 · {{ new Date(a.started).toLocaleString() }}</small
+            >
+          </RouterLink>
         </template>
       </aside>
       <SetEditor
@@ -284,14 +484,17 @@ function act(x: Action) {
           <RouterLink
             v-if="task.issueId"
             class="text-action"
-            :to="{ path: '/agent/evaluations/issues', query: { id: task.issueId } }"
+            :to="{ path: issuesPath, query: { id: task.issueId } }"
             >返回问题单</RouterLink
           >
+          <button v-if="!driving && chosen" class="text-action" @click="form(chosen)">
+            新建同题集任务
+          </button>
           <h2>{{ task.name }} · v{{ task.version }}</h2>
           <strong class="state">{{ task.state }}</strong><small>{{ task.id.slice(0, 6) }}</small>
           <RouterLink
             v-if="!driving && task.state !== '运行中'"
-            :to="'/agent/evaluations/report/' + task.id"
+            :to="{ path: reportPath(task.id), query: { ...context, library: task.target.library } }"
             class="action end"
             >查看评测报告</RouterLink
           >
@@ -306,13 +509,24 @@ function act(x: Action) {
         <p>
           {{ task.policy }} · {{ task.rules.join('、') }}
           <span v-if="task.source"> · 原任务 {{ task.source.slice(0, 6) }}</span
-          ><span v-if="task.inject"> · {{ task.inject }} 已移除副本引用</span>
+          ><span v-if="task.inject">
+            · {{ task.inject }} {{ task.exercise ? '仅替换副本 E1' : '已移除副本引用' }}</span
+          >
         </p>
         <div class="line">
           <strong>已运行 {{ done }} / {{ task.rows.length }}</strong>
-          <span v-for="status in ['通过', '未通过', '失败', '待评审', '已取消']" :key="status"
-            >{{ status }} {{ count(status) }}</span
-          >
+          <template v-for="status in ['通过', '未通过', '失败', '待评审', '已取消']" :key="status">
+            <RouterLink
+              v-if="!driving && count(status)"
+              class="text-action"
+              :to="{
+                path: reportPath(task.id),
+                query: { ...context, library: task.target.library, result: status },
+              }"
+              >{{ status === '失败' ? '执行失败' : status }} {{ count(status) }}</RouterLink
+            >
+            <span v-else>{{ status === '失败' ? '执行失败' : status }} {{ count(status) }}</span>
+          </template>
         </div>
         <progress :value="done" :max="task.rows.length" aria-label="任务进度" />
         <p class="callout" v-if="task.state === '运行中' && !driving">
@@ -361,11 +575,20 @@ function act(x: Action) {
         </div>
         <details v-for="(row, i) in task.rows" :key="task.id + row.id" class="result">
           <summary>
-            <b>{{ row.id }}</b> {{ chosen?.rows[i].question }}
+            <b>{{ row.id }}</b> {{ question(row.id)?.question }}
             <strong :class="{ bad: ['未通过', '失败'].includes(row.status) }">{{
               row.status
             }}</strong>
           </summary>
+          <RouterLink
+            v-if="!driving"
+            class="text-action"
+            :to="{
+              path: reportPath(task.id),
+              query: { ...context, library: task.target.library, case: row.id },
+            }"
+            >查看逐题详情</RouterLink
+          >
           <div v-for="(a, j) in row.attempts" :key="a.id" class="attempt stack">
             <RouterLink
               v-if="
@@ -375,8 +598,14 @@ function act(x: Action) {
               "
               class="text-action"
               :to="{
-                path: '/agent/evaluations/issues',
-                query: { run: task.id, row: row.id, ref: a.id },
+                path: issuesPath,
+                query: {
+                  library: task.target.library,
+                  app: task.target.app || undefined,
+                  run: task.id,
+                  row: row.id,
+                  ref: a.id,
+                },
               }"
               >跟踪问题</RouterLink
             >
@@ -387,8 +616,8 @@ function act(x: Action) {
             <p v-if="a.error" class="bad">{{ a.error }}</p>
             <template v-if="a.output">
               <p v-if="chosen?.kind === '制度'">
-                预期关键词 · {{ chosen.rows[i].expected || '未设置' }}　预期证据 ·
-                {{ chosen.rows[i].evidence || '未设置' }}
+                预期关键词 · {{ question(row.id)?.expected || '未设置' }}　预期证据 ·
+                {{ question(row.id)?.evidence || '未设置' }}
               </p>
               <p v-if="a.output.paper?.issues.length" class="bad">
                 {{ a.output.paper.issues.join('、') }}
@@ -610,6 +839,18 @@ progress {
   }
   .evaluation {
     padding: 14px;
+  }
+}
+@media (max-width: 480px) {
+  .refresh-label {
+    display: none;
+  }
+  header .action {
+    padding-inline: 7px;
+  }
+  nav input.end {
+    width: 100%;
+    margin: 0;
   }
 }
 </style>

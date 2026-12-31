@@ -274,9 +274,11 @@ function back() {
       ><span class="ag-tag">{{ app.version ? '已发布 a' + app.version : '未发布' }}</span
       ><small v-if="dirty">未保存</small>
       <RouterLink
-        v-if="app.kind === '对话' && app.version"
+        v-if="
+          app.kind === '对话' && app.version && s.data?.evaluation.sources.some((t) => t.app === id)
+        "
         class="text-action"
-        :to="{ path: '/agent/evaluations', query: { app: id } }"
+        :to="{ path: '/operation/evaluations', query: { app: id, from: 'editor' } }"
         >评测工作区</RouterLink
       >
       <RouterLink v-if="app.display" class="text-action ag-push" :to="usePath(id, app.kind)"

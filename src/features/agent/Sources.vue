@@ -40,7 +40,9 @@ const filtered = computed(() =>
       </div>
       <label v-for="l in filtered.slice((page - 1) * 6, page * 6)" :key="l.id" class="ag-row fields"
         ><input type="checkbox" v-model="c.libraries" :value="l.id" />{{ l.name
-        }}<small class="ag-push">{{ l.type }}</small></label
+        }}<small class="ag-push">{{
+          l.research ? '科研论文 · 仅使用已授权的发布稿' : l.type
+        }}</small></label
       >
       <Pager :total="filtered.length" :size="6" v-model="page" />
     </template>

@@ -7,6 +7,7 @@ import {
   behaviors,
   states,
   modelGroups,
+  activityKinds,
   modelReport,
   details,
   totals,
@@ -16,6 +17,7 @@ import {
   type Filters,
 } from '../../domain/consumption'
 import { period } from '../../domain/assets'
+import { useSession } from '../../application/session'
 import { readUsage } from '../../application/service'
 import SurfaceLayer from '../../ui/SurfaceLayer.vue'
 import Pager from '../governance/Pager.vue'
@@ -24,7 +26,9 @@ import Export from './Export.vue'
 import Calls from './Calls.vue'
 const { data, group, change, load, last, busy, failure, readFresh } = useReport(
   readUsage,
-  modelGroups,
+  useSession().data?.knowledge.libraries.some((l) => l.research)
+    ? ['本地记录', ...modelGroups.filter((v) => v !== '本地记录')]
+    : modelGroups,
 )
 const route = useRoute()
 const category = ref('全部'),
@@ -97,6 +101,15 @@ function search() {
   resetPages()
 }
 const report = computed(() => modelReport(data.value!, from.value, to.value, category.value))
+const executions = computed(() => {
+  const entries = (data.value?.activity ?? []).filter(
+    (x) => x.day >= from.value && x.day <= to.value,
+  )
+  return activityKinds.map((kind) => ({
+    kind,
+    count: entries.filter((x) => x.kind === kind).length,
+  }))
+})
 const stats = computed(() => report.value.stats)
 const cards = computed(() => {
   const d = stats.value
@@ -107,7 +120,12 @@ const cards = computed(() => {
       Boxes,
       d.known === d.calls ? '已上报总量' : '部分缺失 · 已上报 ' + d.known + ' / ' + d.calls,
     ],
-    ['API 调用次数', d.calls, Waypoints, '含失败及在途请求'],
+    [
+      'API 调用次数',
+      d.calls,
+      Waypoints,
+      group.value === '本地记录' ? '按已确认响应去重' : '含失败及在途请求',
+    ],
     ['平均耗时', d.ms, Timer, '毫秒 · 有效样本 ' + d.samples + ' 条'],
     ['失败次数', d.failed, TriangleAlert, '失败及超时'],
   ] as const
@@ -256,6 +274,18 @@ function signature(d: Usage) {
         /><button class="action solid">查询</button>
       </form>
       <p v-if="error" role="alert" class="problem">{{ error }}</p>
+      <section class="box stack" v-if="group === '本地记录'" aria-label="科研执行方式">
+        <h2>科研执行方式</h2>
+        <div class="execution-grid">
+          <div v-for="x in executions" :key="x.kind">
+            <span>{{ x.kind }}</span><b>{{ x.count }}</b>
+          </div>
+        </div>
+        <p class="caption">
+          按日期范围内可见的问答、调试和评测执行去重。回放和模拟按副本计数，不重复计算原调用。下方
+          API 用量按已确认响应的请求编号去重。
+        </p>
+      </section>
       <div class="cards op-cards">
         <div class="box" v-for="[title, value, icon, hint] in cards" :key="title">
           <component :is="icon" :size="36" />
@@ -574,5 +604,27 @@ function signature(d: Usage) {
 .legend:hover,
 .bar:hover {
   color: var(--blue);
+}
+</style>
+
+<style scoped>
+.execution-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(112px, 1fr));
+  gap: 10px;
+}
+.execution-grid div {
+  padding: 12px;
+  background: #f5f8fd;
+  border-radius: 10px;
+}
+.execution-grid b {
+  display: block;
+  font-size: 21px;
+  margin-top: 5px;
+}
+.execution-grid span {
+  font-size: 13px;
+  color: var(--secondary);
 }
 </style>

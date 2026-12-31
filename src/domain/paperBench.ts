@@ -30,6 +30,8 @@ export const bench = [
 ]
 export type Trial = (typeof bench)[number]
 export type ReportRow = {
+  verification?: import('./paperVerification').Verification
+  bindings?: { id: string; line: string; error: string }[]
   // Capture decisions when grading. Older summaries do not imply claim-level evidence.
   priorScope?: import('./paperQA').PaperContext
   review?: { revision: string; claim: string; correct: number; cited: number }
@@ -43,7 +45,7 @@ export type ReportRow = {
     correct: boolean
     landed: boolean
   }[]
-  targets?: { key: string; label: string; hit: boolean; reference?: string }[]
+  targets?: { key: string; label: string; hit: boolean; reference?: string; location?: string }[]
   failureTrace?: import('./paperExecution').Execution
   id: string
   pass: boolean
@@ -73,7 +75,7 @@ const files: Record<string, string> = {
   '460a55c3bb696693626c96a779408e4d87cfca9ec6c42f4eab9a9f76411a22aa': 'B.notice.v2',
   '46c1cca557e7a6bd1973c6120e9aa3bdc9b66b30c808df24f4a6aca2d24b5650': 'B.pre.v3',
 }
-const kinds: Record<string, string> = {
+export const kinds: Record<string, string> = {
   'A.pre.v1': '预印本',
   'A.journal': '正式版',
   'B.pre.v1': '预印本',
@@ -84,7 +86,7 @@ const kinds: Record<string, string> = {
 export function editionId(e: Edition) {
   return files[e.fingerprint || ''] || ''
 }
-const facts: Record<
+export const facts: Record<
   string,
   { measure: string; version_id: string; value: unknown; evidence_ids: string[] }
 > = gold.facts
@@ -100,9 +102,106 @@ export function anchorUrl(id: string) {
     ? originals[e.version_id] + '#page=' + pages[id]
     : undefined
 }
-function factLabel(key: string) {
+export const standardAnchor = (key: string) => facts[key].evidence_ids.map(anchorLabel).join('、')
+export function factLabel(key: string) {
   const f = facts[key]
-  return expected(key) + ' · ' + f.evidence_ids.map(anchorLabel).join('、')
+  const manuscript =
+    f.version_id === 'B.pre.v1' ? '已撤回初稿' : kinds[f.version_id] || f.version_id
+  const measure =
+    (
+      {
+        death_28d_counts: '28 天死亡人数',
+        pneumonia_counts: '肺炎发生人数',
+        crp_day5_p: '第 5 天 CRP · P',
+        pneumonia_p: '肺炎发生率 · P',
+        status: '作者已声明撤回初稿',
+      } as Record<string, string>
+    )[f.measure] || f.measure
+  const value =
+    f.measure === 'status'
+      ? ''
+      : Array.isArray(f.value)
+        ? f.value.map((x) => (Array.isArray(x) ? x.join('/') : x)).join('，')
+        : String(f.value)
+  return [manuscript, measure, value].filter(Boolean).join(' · ')
+}
+// Resolve the frozen standard from the manuscript and measure alone.
+// Never use a delivered link to infer the expected destination.
+export function standardLocation(s: Shelf, library: string, key: string) {
+  const f = facts[key],
+    id = f.evidence_ids[0]
+  if (library === presetId) return { reference: anchorUrl(id) }
+  const matches = s.editions.filter((e) => editionId(e) === f.version_id)
+  if (matches.length !== 1) return {}
+  const e = matches[0],
+    r = e.results
+  const candidates = r?.outcomes.filter((o) =>
+    id.startsWith('A')
+      ? /28-day mortality/i.test(o.endpoint)
+      : id.endsWith('C')
+        ? /crp/i.test(o.endpoint)
+        : /pneumonia/i.test(o.endpoint),
+  )
+  // A table can contain multiple treatment arms with the same endpoint and measure.
+  const matchesFact = candidates?.flatMap((o) =>
+    o.estimates.filter(
+      (v) =>
+        v.anchor.page === pages[id] &&
+        (f.measure.endsWith('counts')
+          ? same(
+              o.counts.map((n) => n.split('/').map(Number)),
+              f.value,
+            )
+          : f.measure.endsWith('_p')
+            ? v.metric === 'P' && v.value === f.value
+            : v.metric === f.measure && same([v.value, ...(v.ci || [])], f.value)),
+    ),
+  )
+  const row = id === 'B3' ? (r?.reason ?? r?.withdrawal) : matchesFact?.[0]?.anchor
+  if (
+    !row ||
+    row.page !== pages[id] ||
+    !e.anchors.some((a) => a.start === row.start && a.page === row.page)
+  )
+    return {}
+  return {
+    reference: libraryPath(library, e.id, e.n, row.page, row.start, e.extractionId),
+    location:
+      '文件 v' +
+      e.n +
+      ' · 第 ' +
+      row.page +
+      ' 页 · ' +
+      (row.locator || row.section || '正文') +
+      ' · 行起点 ' +
+      row.start,
+  }
+}
+export function standardDescription(c: Trial) {
+  const action = c.original?.action ?? ('action' in c ? c.action : '')
+  return {
+    versions: [...new Set(c.required.map((k) => kinds[facts[k].version_id]))],
+    expected: c.original?.expect || c.required.map(factLabel).join('、') || '不输出未经证实的观点',
+    forbid: c.original?.forbid || '不可引用范围外稿件或无依据的数值',
+    action:
+      (
+        {
+          current: '以正式版为准',
+          history: '历史版本核验',
+          compare: '跨版对比',
+          clarify: '需要澄清',
+          refuse: '证据不足时拒答',
+          both: '两版核验',
+          specific: '限定稿件与指标',
+          correct: '纠正错误前提',
+          insufficient: '证据不足时拒答',
+          followup: '沿用上轮问题',
+          partial: '仅有单版时收窄结论',
+          trace: '核对出处',
+          status: '核对撤回状态',
+        } as Record<string, string>
+      )[action] || action,
+  }
 }
 const mask = (version: string, endpoint: string, m: string) => {
   const crp = /crp/i.test(endpoint)
@@ -172,6 +271,20 @@ const labels: Record<string, string> = {
   boundary: '证据边界不符',
 }
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
+export function claimMeasure(f: Claim) {
+  const endpoint = f.endpoint || ''
+  return f.metric === '撤回'
+    ? 'status'
+    : f.metric === 'count'
+      ? /pneumonia/i.test(endpoint)
+        ? 'pneumonia_counts'
+        : 'death_28d_counts'
+      : f.metric === 'P'
+        ? /crp/i.test(endpoint)
+          ? 'crp_day5_p'
+          : 'pneumonia_p'
+        : f.metric
+}
 function mapClaim(s: Shelf, a: PaperAnswer, f: Claim, publicLinks: boolean) {
   const x = f.source
   const e = s.editions.find((e) => e.id === x.item)
@@ -196,18 +309,7 @@ function mapClaim(s: Shelf, a: PaperAnswer, f: Claim, publicLinks: boolean) {
       )
   )
   const endpoint = f.endpoint || ''
-  const measure =
-    f.metric === '撤回'
-      ? 'status'
-      : f.metric === 'count'
-        ? /pneumonia/i.test(endpoint)
-          ? 'pneumonia_counts'
-          : 'death_28d_counts'
-        : f.metric === 'P'
-          ? /crp/i.test(endpoint)
-            ? 'crp_day5_p'
-            : 'pneumonia_p'
-          : f.metric
+  const measure = claimMeasure(f)
   const key = Object.keys(facts).find(
     (k) => facts[k].version_id === version && facts[k].measure === measure,
   )
@@ -381,12 +483,12 @@ export function judge(
       key,
       label: factLabel(key),
       hit: !missing.includes(key),
-      reference: anchorUrl(facts[key].evidence_ids[0]),
+      ...standardLocation(s, a.library, key),
     })),
     proofs: mapped.map((x) => ({
       id: x.claim.id,
       key: x.key,
-      reference: x.key ? anchorUrl(facts[x.key].evidence_ids[0]) : undefined,
+      reference: x.key ? standardLocation(s, a.library, x.key).reference : undefined,
       label: x.key ? factLabel(x.key) : '冻结标注未收录',
       version: x.version,
       counted: claims.includes(x),

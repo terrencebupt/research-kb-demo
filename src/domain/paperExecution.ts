@@ -2,7 +2,14 @@ import type { PaperAnswer, Question } from './paperQA'
 
 export type Origin = '正式' | '调试' | '评测'
 type NodeState = '完成' | '跳过' | '失败' | '取消' | '降级' | '拦截'
-type Step = { name: string; state: NodeState; detail: string }
+export type Step = {
+  input?: string
+  reason?: string
+  ms?: number
+  name: string
+  state: NodeState
+  detail: string
+}
 export type Execution = {
   id: string
   answerId?: string
@@ -36,6 +43,22 @@ export type Execution = {
   }
 }
 
+export type RecordStep = (name: string, input: string, detail: string, state?: NodeState) => void
+export function recorder(run: Execution): RecordStep {
+  let last = performance.now()
+  return (name, input, detail, state = '完成') => {
+    const now = performance.now()
+    run.nodes.push({
+      name,
+      input,
+      detail,
+      state,
+      ms: Math.round((now - last) * 100) / 100,
+      ...(state === '失败' ? { reason: detail } : {}),
+    })
+    last = now
+  }
+}
 export function beginExecution(a: PaperAnswer, origin: Origin, parent?: string): Execution {
   return {
     id: crypto.randomUUID(),
@@ -66,22 +89,28 @@ export function beginExecution(a: PaperAnswer, origin: Origin, parent?: string):
 }
 export function finishExecution(e: Execution, a: PaperAnswer, x: Question) {
   if (!e.request)
-    e.nodes.push({ name: '模型核验', state: '跳过', detail: x.remote ? '无可用证据' : '本地规则' })
+    e.nodes.push({
+      name: '模型核验',
+      input: x.remote ? '申请模型核验' : '本地模式',
+      state: '跳过',
+      detail: x.remote ? '无可用证据' : '本地规则',
+    })
+  const finish = recorder(e)
   if (a.selected.length) {
     e.selected = [...a.selected]
     e.restored = a.facts.filter((f) => !a.selected.includes(f.id)).map((f) => f.id)
-    e.nodes.push(
-      { name: '原始选择', state: '完成', detail: e.selected.join('、') },
-      {
-        name: '证据补齐',
-        state: e.restored.length ? '完成' : '跳过',
-        detail: e.restored.join('、') || '无需补齐',
-      },
+    finish('原始选择', a.facts.map((f) => f.id).join('、'), e.selected.join('、'))
+    finish(
+      '证据补齐',
+      e.selected.join('、'),
+      e.restored.join('、') || '无需补齐',
+      e.restored.length ? '完成' : '跳过',
     )
-  }
+  } else if (e.origin === '评测' || e.origin === '调试')
+    finish('证据补齐', '本地证据', '没有模型选证结果', '跳过')
   e.answerId = crypto.randomUUID()
   e.final = a.facts.map((f) => f.id)
-  e.nodes.push({ name: '最终输出', state: '完成', detail: e.final.join('、') || '无证据回答' })
+  finish('最终输出', a.basis?.range || '当前范围', e.final.join('、') || '无证据回答')
   e.elapsed = Date.now() - e.started
   a.execution = e
   return a

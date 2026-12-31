@@ -1,3 +1,4 @@
+import { openPaperReport } from './evaluationFixture'
 import { test, expect, type Page } from '@playwright/test'
 
 const click = (page: Page, name: string) => page.getByRole('button', { name, exact: true }).click()
@@ -56,9 +57,7 @@ test('P22 单次执行超时，原题重试后仅登记模拟恢复', async ({ p
   await expect(page.locator('.issues aside')).toContainText('模拟恢复')
 })
 test('P22 科研错题 A01 补标与重开保留首轮及审批记录', async ({ page }) => {
-  await page.goto('/knowledge/assistant?view=evaluation')
-  await expect(page.getByText('69/70', { exact: true })).toBeVisible()
-  await click(page, '查看评测报告')
+  await openPaperReport(page)
   await page.locator('.entry[data-id="A01"]').click()
   await follow(page, '跟踪问题')
   await click(page, '登记问题')

@@ -6,7 +6,7 @@ import {
 } from '../domain/paperExecution'
 import { askPreset, openPreset, presetId } from './researchPreset'
 import { isPages } from '../infra/paths'
-import { executionCall } from '../domain/consumption'
+import { activityKind, executionCall } from '../domain/consumption'
 import { access, agents, bound, type Turn } from '../domain/agents'
 import { libraryLevel } from '../domain/knowledge'
 import type { Meta, Role } from '../domain/model'
@@ -16,6 +16,8 @@ import type { ReadTable, WriteTable } from '../infra/database'
 import { usable } from './agentSources'
 import { applyAgent } from './agents'
 import { paperShelf } from './paperLinks'
+import { captureAnswer, isB01, referenceFor, regressionSet } from '../domain/paperTurnRecord'
+import type { Dataset } from '../domain/evaluations'
 
 export type Ask = Question & {
   agent?: { parent?: string; id: string; thread: string; channel: Turn['channel']; version: number }
@@ -81,6 +83,12 @@ export async function prepareQuestion(m: Meta, t: ReadTable | WriteTable, r: Rol
   if (!answer.facts.length) {
     answer.title = ''
     answer.scope = undefined
+  }
+  if (agent) {
+    // A single-version response must not retain the title of another manuscript.
+    const cited = shelf.editions.find((e) => e.id === answer.facts[0]?.source.item)
+    if (cited) answer.title = cited.fields.title || cited.name
+    answer.record = captureAnswer(shelf, answer)
   }
   checkTransfer(m, x, answer)
   return answer
@@ -241,21 +249,67 @@ export async function consult(
     throw error
   } finally {
     request.ms = Math.round(performance.now() - start)
+    const step = e.nodes.find((n) => n.name === '模型核验')
+    if (step) {
+      step.input = a.facts.map((f) => f.id).join('、')
+      step.ms = request.ms
+      if (e.error) step.reason = e.error
+    }
     e.elapsed = Date.now() - e.started
   }
 }
 export function accountDebug(m: Meta, r: Role, library: string, e: Execution) {
   const c = executionCall(e, null)
-  if (!c) return
+  if (!c || m.paperDebugCalls?.some((v) => v.id === c.id)) return
   c.guard = { library, owner: r, access: m.knowledge.accessRevision, revision: e.revision }
   ;(m.paperDebugCalls ??= []).push(c)
   m.seq++
+}
+// Bind after planning, in the same write transaction as the turn. A benchmark
+// must never supply an answer or fill a gap in the active library's evidence.
+export async function linkQuestion(m: Meta, t: WriteTable, r: Role, x: Ask, a: PaperAnswer) {
+  if (!a.record || !x.agent || !isB01(x.question) || x.agent.channel === '预览') return
+  const owner = m.agents?.find((v) => v.id === x.agent?.id)?.owner
+  if (!owner) return
+  const key = [m.epoch, 'evaluations', owner, 'index']
+  const catalog: { datasets: Dataset[]; tasks: unknown[] } = (await t('meta').get(key)) ?? {
+    datasets: [],
+    tasks: [],
+  }
+  let d = catalog.datasets.find(
+    (d) =>
+      d.kind === '科研' &&
+      d.library === x.library &&
+      d.rows.some((c) => c.id === 'B01' && c.trial?.original && isB01(c.question)),
+  )
+  // Upgrade a pre-P28 installation only in the owner's transaction.
+  if (!d && m.paperInstall?.library === x.library && owner === 'a' && r === owner) {
+    d = regressionSet(x.library)
+    catalog.datasets.push(d)
+    await t('meta').put(catalog, key)
+  }
+  const trial = d?.rows.find((row) => row.id === 'B01')?.trial
+  if (d && trial) a.record.standard = referenceFor(d, trial, a)
 }
 export function saveQuestion(m: Meta, r: Role, x: Ask, answer: PaperAnswer) {
   if (!answer.execution) finishExecution(traceFor(answer, x), answer, x)
   const execution = answer.execution!
   if (!x.agent) {
     if (execution.origin === '正式') throw Error('正式回答不能重复计入调试')
+    if (!(m.paperDebugRuns ??= []).some((v) => v.id === execution.id)) {
+      m.paperDebugRuns.push({
+        id: execution.id,
+        at: execution.started,
+        kind: activityKind(execution),
+        guard: {
+          library: x.library,
+          owner: r,
+          access: m.knowledge.accessRevision,
+          revision: execution.revision,
+        },
+      })
+      m.seq++
+    }
     accountDebug(m, r, x.library, execution)
     return
   }
@@ -265,7 +319,10 @@ export function saveQuestion(m: Meta, r: Role, x: Ask, answer: PaperAnswer) {
   )
     throw Error('回答已保存或已失效')
   const { id, thread, channel } = x.agent
-  for (const f of answer.facts) f.source.paperApp = id
+  for (const f of answer.facts) {
+    f.source.paperApp = id
+    if (answer.record) f.source.paperArchive = true
+  }
   const turn = crypto.randomUUID()
   const msg = applyAgent(
     m,

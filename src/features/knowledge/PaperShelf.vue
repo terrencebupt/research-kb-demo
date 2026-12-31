@@ -34,7 +34,16 @@ const primary = computed(() =>
 )
 const study = computed(() => studies.value.works.find((w) => w.editions.includes(primary.value!)))
 const rank = (label: string) =>
-  ['自动关联', '人工确认', '同组关联', '需重新核验', '待确认', '已解除', '未匹配'].indexOf(label)
+  [
+    '导入关联',
+    '自动关联',
+    '人工确认',
+    '同组关联',
+    '需重新核验',
+    '待确认',
+    '已解除',
+    '未匹配',
+  ].indexOf(label)
 const peers = computed(() =>
   primary.value
     ? editions.value

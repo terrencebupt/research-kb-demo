@@ -1,16 +1,8 @@
 import { test, expect, type Page } from '@playwright/test'
 import type { Snapshot } from '../../src/domain/evaluationReport'
 import { readFile } from 'node:fs/promises'
-async function center(page: Page) {
-  await page.goto('/knowledge/assistant?view=evaluation')
-  await expect(page.getByText('69/70', { exact: true })).toBeVisible()
-}
+import { openPaperReport, executeReport } from './evaluationFixture'
 const button = (p: Page, name: string) => p.getByRole('button', { name, exact: true })
-async function openReport(p: Page) {
-  await center(p)
-  await button(p, '查看评测报告').click()
-  await expect(p.locator('.report .entry')).toHaveCount(70)
-}
 test('P21 遍历 70 题，按保存批次逐项验证问题、上轮、屏蔽、回答、引文、判定和执行', async ({
   page,
 }) => {
@@ -19,7 +11,7 @@ test('P21 遍历 70 题，按保存批次逐项验证问题、上轮、屏蔽、
   page.on('request', (r) => {
     if (r.url().includes('/api/')) requests.push(r.url())
   })
-  await openReport(page)
+  await openPaperReport(page)
   const saved = await page.evaluate(async () => {
     const db = await new Promise<IDBDatabase>((resolve, reject) => {
       const op = indexedDB.open('ais-knowledge-demo')
@@ -32,7 +24,12 @@ test('P21 遍历 70 题，按保存批次逐项验证问题、上轮、屏蔽、
       req.onerror = () => reject(req.error)
     })
     db.close()
-    return rows.find((r) => r.legacy)!
+    const entries = rows as unknown as (Snapshot['task'] & { datasets?: Snapshot['dataset'][] })[]
+    const task = entries.find((x) => x.name === '历史摘录回归' && x.rows?.length === 70)!
+    const dataset = entries
+      .flatMap((x) => x.datasets || [])
+      .find((d) => d.id + '@' + d.version === task.dataset)!
+    return { task, dataset }
   })
   expect(saved.task.rows).toHaveLength(70)
   await page.locator('.entry').first().click()
@@ -88,9 +85,9 @@ test('P21 遍历 70 题，按保存批次逐项验证问题、上轮、屏蔽、
   await expect(page.locator('.snapshot')).toHaveAttribute('data-case', prev)
   expect(requests).toEqual([])
 })
-test('P21 指标分母、漏标 E4、版本零命中、筛选导出和未测', async ({ page }) => {
-  await center(page)
-  await page.getByRole('button', { name: /引用正确.*138\/139/ }).click()
+test('P21 指标分母、漏标 E4、版本零命中、筛选导出和不适用', async ({ page }) => {
+  await openPaperReport(page)
+  await page.getByRole('button', { name: /观点支持.*138\/139/ }).click()
   await expect(page.locator('.entry')).toHaveCount(139)
   await button(page, '未命中 1').click()
   await expect(page.locator('.entry')).toHaveCount(1)
@@ -113,30 +110,37 @@ test('P21 指标分母、漏标 E4、版本零命中、筛选导出和未测', a
     await page.locator('.cards button').filter({ hasText: metric }).click()
     await expect(page.locator('.entry')).toHaveCount(count)
   }
-  await page.locator('.cards button').filter({ hasText: '版本不符' }).click()
+  await page.locator('.cards button').filter({ hasText: '跨版错引' }).click()
   await expect(page.locator('.empty')).toContainText('已筛选 70 道题')
-  await button(page, '全部对象 70').click()
-  await expect(page.locator('.entry')).toHaveCount(70)
+  await button(page, '全部对象 66').click()
+  await expect(page.locator('.entry')).toHaveCount(66)
   await page.getByLabel('搜索题号或问题').fill('not-present-in-dataset')
   await button(page, '搜索').click()
-  await expect(page.locator('.cards button:disabled')).toHaveCount(6)
-  await expect(page.locator('.cards').first()).toContainText('未测')
+  await expect(page.locator('.cards button:disabled')).toHaveCount(12)
+  await expect(page.locator('.cards').first()).toContainText('不适用')
 })
 test('P21 六个错误注入副本与同题比较分类均可下钻', async ({ page }) => {
-  await center(page)
+  test.setTimeout(90000)
+  await openPaperReport(page)
   await button(page, '错误注入').click()
   for (let i = 0; i < 6; i++) {
-    await button(page, '对比副本').nth(i).click()
+    await page.locator('.faults .experiment-list button').nth(i).click()
+    await button(page, '注入并验证').click()
     const columns = page.locator('.faults .pair section')
     await expect(columns).toHaveCount(2)
-    expect(await columns.first().locator('article').allTextContents()).not.toEqual(
-      await columns.last().locator('article').allTextContents(),
-    )
-    await button(page, '收起').click()
+    await expect(page.locator('.faults .result')).toContainText('已检出')
+    if (i === 4) {
+      await expect(columns.first().getByText('打开实际落点')).toHaveAttribute('href', /#page=3$/)
+      await expect(columns.last().getByText('打开实际落点')).toHaveAttribute('href', /#page=21$/)
+    }
+    await button(page, '恢复并复跑').click()
+    await expect(page.locator('.faults .result')).toContainText('复跑通过')
   }
-  await button(page, '示范库回归').click()
-  await button(page, '开始评测 · 70 题').click()
-  await button(page, '并排比较').click()
+  await expect(page.locator('.faults')).toContainText('已恢复 6 / 6')
+  await page.getByRole('link', { name: '返回评测工作区' }).click()
+  await button(page, '新建同题集任务').click()
+  await executeReport(page)
+  await page.getByLabel('同题对比').selectOption({ index: 1 })
   await button(page, '持续失败 1').click()
   await expect(page.locator('.entry')).toHaveCount(1)
   await page.locator('.entry').click()
@@ -149,7 +153,7 @@ test('P21 六个错误注入副本与同题比较分类均可下钻', async ({ p
   await button(page, '关闭详情').click()
   await button(page, '两次均通过 69').click()
   await expect(page.locator('.entry')).toHaveCount(69)
-  for (const filter of ['新增失败', '修复', '不可比']) {
+  for (const filter of ['新增失败', '已修复', '不可比']) {
     await button(page, filter + ' 0').click()
     await expect(page.locator('.empty')).toBeVisible()
   }

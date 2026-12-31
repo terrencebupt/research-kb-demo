@@ -15,7 +15,9 @@ import { reviewAnswer, statistic, versionName } from '../../domain/paperReview'
 
 const props = defineProps<{ answer: PaperAnswer; shelf: Shelf; inline?: boolean }>()
 const emit = defineEmits<{ inspect: [claim: Claim] }>()
-const detail = computed(() => reviewAnswer(props.shelf, props.answer))
+const detail = computed(
+  () => props.answer.record?.review ?? reviewAnswer(props.shelf, props.answer),
+)
 const pair = computed(() => detail.value.pair)
 const expanded = ref(false)
 const countOnly = computed(() =>
@@ -28,7 +30,10 @@ const alignedCounts = computed(
 const notes = computed(() =>
   props.answer.notice.filter((n) => {
     if (n === props.answer.basis?.governanceNotice) return false
-    if (detail.value.old && (n.startsWith('涉及已撤回') || n.startsWith('已撤回稿仅供')))
+    if (
+      (detail.value.old || detail.value.withdrawal) &&
+      (n.startsWith('涉及已撤回') || n.startsWith('已撤回稿仅供'))
+    )
       return false
     return true
   }),
@@ -66,7 +71,15 @@ function open(c: Claim) {
     </p>
     <p v-for="n in notes" :key="n">{{ n }}</p>
     <div v-if="detail.old || detail.withdrawal" class="warning">
-      <span v-if="detail.old">所引预印本已撤回，仅供历史追溯。</span>
+      <span v-if="detail.old || detail.withdrawal"
+        >{{
+          detail.old || detail.withdrawal?.text.includes('统计分析错误')
+            ? '初稿已撤回，仅供追溯。'
+            : '该稿已撤回，仅供追溯。'
+        }}{{
+          detail.withdrawal?.text.includes('统计分析错误') ? '作者说明原统计分析有误。' : ''
+        }}</span
+      >
       <button v-if="detail.withdrawal" @click="open(detail.withdrawal)">
         {{ detail.withdrawal.id }} · 核对撤回依据 <ArrowUpRight :size="13" />
       </button>

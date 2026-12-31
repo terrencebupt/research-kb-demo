@@ -1,10 +1,15 @@
 import { latest, type Run, type Dataset, type Case, type Row, type Attempt } from './evaluations'
-import { bench, previousBad, type ReportRow } from './paperBench'
+import { standardDescription, bench, previousBad, type ReportRow } from './paperBench'
 import type { Batch } from '../application/paperBench'
 import { textOf } from './paperQA'
 import { presetId } from './paperSources'
 
-export type Snapshot = { task: Run; dataset: Dataset; legacy?: boolean }
+export type Snapshot = {
+  tracking?: { id: string; state: string; related?: string }[]
+  task: Run
+  dataset: Dataset
+  legacy?: boolean
+}
 export type Point = { id: string; label: string; hit: boolean; anchor?: string }
 export type Item = { question: Case; row: Row; attempt?: Attempt; report: Snapshot }
 export const changes = ['新增失败', '修复', '持续失败', '两次均通过', '不可比'] as const
@@ -14,11 +19,46 @@ export const metrics = [
   '引用正确',
   '原文落点',
   '版本不符',
-  '差异完整',
+  '差异漏报',
+  '差异误报',
+  '漏报撤回',
+  '缺引',
+  '无法验证',
+  '系统补齐',
+  '执行失败',
 ] as const
-export type Metric = (typeof metrics)[number] | '检索命中' | '回答通过'
+export type Metric = (typeof metrics)[number] | '检索命中' | '回答通过' | '差异完整'
+export const definitions: Record<Metric, string> = {
+  题目通过: '严格通过题数 / 计划题数。执行失败保留在计划分母中。',
+  观点覆盖: '已覆盖必答观点 / 全部必答观点。',
+  引用正确:
+    '有证据支持且稿件归属正确的已答观点 / 需核验的已答观点。同一组事件数的多条证据合并为一个观点。',
+  原文落点: '目标正确的链接 / 实际检查的链接。缺引不算链接，公开 PDF 仅核到页。',
+  版本不符:
+    '跨版错引题数 / 有版本要求且能够判定的题数。同题多处错引只计一次，单纯缺引或无法验证另报。',
+  差异漏报: '未正确提示变化的题数 / 应提示统计口径或显著性变化的题数。',
+  差异误报: '误报变化的题数 / 明确无差异的对照题数。',
+  漏报撤回: '遗漏撤回提示或有效依据的题数 / 需提示撤回的题数。',
+  缺引: '缺少出处的观点 / 需核验的已答观点。',
+  无法验证: '无法核验文件或行位置的观点 / 需核验的已答观点。历史未采集的明细不补算。',
+  系统补齐: '模型漏选后系统追加的证据条数，每次补齐按证据编号列出。',
+  执行失败: '执行失败题数 / 计划题数。失败与评分未通过分列。',
+  检索命中: '命中指定证据的题数 / 检索评分题数。',
+  回答通过: '回答通过题数 / 回答评分题数。',
+  差异完整: '历史口径，整题通过且引用齐全的应提示题数 / 应提示题数。',
+}
+export const negative: Metric[] = [
+  '版本不符',
+  '缺引',
+  '无法验证',
+  '差异误报',
+  '差异漏报',
+  '漏报撤回',
+  '执行失败',
+]
 export const groups = [
   '全部',
+  '通过',
   '未通过',
   '有上轮',
   '屏蔽来源',
@@ -53,6 +93,8 @@ export function difference(now?: Item, old?: Item): (typeof changes)[number] {
     now.question.question !== old.question.question ||
     now.report.dataset.kind !== old.report.dataset.kind ||
     JSON.stringify(now.question.trial) !== JSON.stringify(old.question.trial) ||
+    now.report.dataset.library !== old.report.dataset.library ||
+    JSON.stringify(now.question.review) !== JSON.stringify(old.question.review) ||
     now.question.expected !== old.question.expected ||
     now.question.evidence !== old.question.evidence ||
     now.report.task.policy !== old.report.task.policy ||
@@ -76,6 +118,7 @@ export function points(item: Item, m: Metric): Point[] {
   const out = attempt?.output,
     p = out?.paper
   const one = (hit: boolean, label = row.id): Point[] => [{ id: row.id, label, hit }]
+  if (m === '执行失败') return one(row.status === '失败', attempt?.error || row.id)
   if (m === '题目通过') return verdict(item) === undefined ? [] : one(verdict(item)!)
   if (!question.trial) {
     const rule =
@@ -87,11 +130,45 @@ export function points(item: Item, m: Metric): Point[] {
   }
   if (!p || !out) return []
   const rules = item.report.task.rules
-  if ((m === '引用正确' || m === '原文落点' || m === '版本不符') && !rules.includes('引用'))
+  const trial = question.trial
+  const checks = p.verification?.checks
+  const missing = (i: number) => !out.sources[i]?.path || checks?.[i]?.error === '缺引'
+  const unknown = (i: number) => !missing(i) && checks?.[i]?.error === '无法验证'
+  if (
+    ['引用正确', '原文落点', '版本不符', '缺引', '无法验证'].includes(m) &&
+    !rules.includes('引用')
+  )
     return []
-  if (m === '差异完整' && !rules.includes('回答')) return []
+  if (['差异完整', '差异漏报', '差异误报', '漏报撤回'].includes(m) && !rules.includes('回答'))
+    return []
   if (m === '观点覆盖' && !rules.includes('回答') && !rules.includes('检索')) return []
-  if (m === '版本不符') return one(p.wrongVersion)
+  if (m === '版本不符') {
+    if (!trial.required.length || !checks?.length) return []
+    const wrong = checks.some((x, i) => !missing(i) && !unknown(i) && x.foreign)
+    if (!wrong && checks.some((_, i) => missing(i) || unknown(i))) return []
+    return one(wrong || p.wrongVersion, trial.question)
+  }
+  if (m === '差异漏报')
+    return ['method', 'significance'].includes(trial.difference)
+      ? one(p.difference !== trial.difference, trial.question)
+      : []
+  if (m === '差异误报')
+    return trial.difference === 'unchanged'
+      ? one(['method', 'significance'].includes(p.difference), trial.question)
+      : []
+  if (m === '漏报撤回') {
+    if (!trial.required.some((k) => k === 'withdraw') || !p.verification) return []
+    const index = checks?.findIndex((v) => v.key === 'withdraw') ?? -1
+    return one(p.verification.missedWithdrawal || index < 0 || missing(index), trial.question)
+  }
+  if (m === '系统补齐')
+    return (out.trace?.restored ?? p.rawMissing ?? []).map((id) => ({
+      id: row.id,
+      label: id + ' · ' + (p.answer?.facts.find((f) => f.id === id)?.text || trial.question),
+      hit: true,
+      anchor: 'claim-' + id,
+    }))
+  if ((m === '缺引' || m === '无法验证') && !checks) return []
   if (m === '差异完整')
     return p.change === null ? [] : one(p.change && out.sources.length === p.links, p.difference)
   if (m === '观点覆盖')
@@ -104,13 +181,31 @@ export function points(item: Item, m: Metric): Point[] {
   const links = m === '原文落点'
   return (p.proofs || []).flatMap((x, i) => {
     if (!links && !x.counted) return []
-    const src = out.sources[i]
+    if (links && missing(i)) return []
+    const fact = p.answer?.facts[i]
+    const members =
+      fact?.metric === 'count' && !links
+        ? p.proofs!.flatMap((y, j) => (y.key === x.key ? [j] : []))
+        : [i]
+    const absent = members.some(missing)
+    const unverified = members.some(unknown)
+    const valid = members.every(
+      (j) =>
+        !missing(j) &&
+        !checks?.[j]?.error &&
+        !p.bindings?.find((b) => b.id === p.proofs![j].id)?.error,
+    )
     return [
       {
         id: row.id,
         label: x.id + ' · ' + (p.answer?.facts[i]?.text || x.label),
         anchor: 'claim-' + x.id,
-        hit: !!src && (links ? x.landed : x.correct),
+        hit:
+          m === '缺引'
+            ? absent
+            : m === '无法验证'
+              ? unverified
+              : valid && (links ? x.landed : x.correct),
       },
     ]
   })
@@ -123,7 +218,16 @@ export function aggregate(lines: Line[], metric: Metric) {
     all,
     hits,
     total: all.length,
-    ratio: all.length ? hits + '/' + all.length : '未测',
+    ratio:
+      metric === '系统补齐' && lines.some((l) => l.now?.attempt?.output?.paper?.rawMissing)
+        ? hits + ' 次'
+        : all.length
+          ? hits + '/' + all.length
+          : '不适用',
+    definition:
+      metric === '引用正确' && lines.some((l) => l.now && !l.now.question.trial)
+        ? '引用通过题数 / 引用评分题数。'
+        : definitions[metric],
   }
 }
 export function executionDifference(line: Line) {
@@ -132,11 +236,21 @@ export function executionDifference(line: Line) {
   const left = a?.output?.trace ?? a?.failure,
     right = b?.output?.trace ?? b?.failure
   if (!left || !right) return '执行轨迹不完整，无法核对节点差异。'
+  if (line.old?.report.task.exercise !== line.now?.report.task.exercise) {
+    const failed = (line.old?.report.task.exercise ? a : b)?.output?.checksTrace?.nodes.find(
+      (x) => x.state === '失败',
+    )
+    if (failed) return '错引副本的失败节点 · ' + failed.name + ' · ' + failed.detail
+  }
   if (left.id === right.id) return '两次评分使用同一次执行。'
   for (let i = 0; i < Math.max(left.nodes.length, right.nodes.length); i++) {
     const before = left.nodes[i],
       after = right.nodes[i]
-    if (JSON.stringify(before) !== JSON.stringify(after)) {
+    if (
+      before?.name !== after?.name ||
+      before?.state !== after?.state ||
+      before?.detail !== after?.detail
+    ) {
       const label = (n: typeof before | undefined) =>
         n ? n.name + ' · ' + n.state + ' · ' + n.detail : '没有该节点'
       return '首个不同节点（第 ' + (i + 1) + ' 步）　' + label(before) + ' → ' + label(after)
@@ -158,6 +272,7 @@ export function delta(line: Line) {
   check('模式', (x) => [x.report.task.mode, x.report.task.remote, x.report.task.inject])
   check('回答', (x) => x.attempt?.output?.text)
   check('引用', (x) => x.attempt?.output?.sources)
+  check('治理状态', (x) => x.attempt?.output?.paper?.answer?.decision?.status)
   check('执行记录', (x) => x.attempt?.output?.trace ?? x.attempt?.failure)
   check('判定', (x) => [x.row.status, x.attempt?.checks, x.attempt?.error])
   return keys
@@ -233,7 +348,50 @@ function batchRow(c: Case, r?: ReportRow): Row {
   return { id: c.id, status: r.failed ? '失败' : r.pass ? '通过' : '未通过', attempts: [attempt] }
 }
 
-export type Scope = {
+export const filters = {
+  edition: ['正式版', '预印本', '撤回声明'],
+  result: ['通过', '未通过', '失败', '待评审', '待运行', '运行中', '已取消'],
+  faultType: [
+    '执行失败',
+    '版本不符',
+    '材料缺失',
+    '检索未命中',
+    '回答不符',
+    '观点支持不足',
+    '引用不符',
+    '落点错误',
+    '人工驳回',
+    '缺引',
+    '无法验证',
+    '漏报撤回',
+    '同稿错指标',
+    '错终点或表格行',
+    '实际目标错',
+  ],
+  progress: ['未登记', '待处理', '处理中', '已关闭'],
+}
+export function details(item: Item) {
+  const p = item.attempt?.output?.paper,
+    checks = item.attempt?.checks,
+    c = item.question
+  const errors = [
+    item.row.status === '失败' && '执行失败',
+    p?.wrongVersion && '版本不符',
+    (p?.issues.includes('所需原件未入库') || item.attempt?.error?.includes('科研原件')) &&
+      '材料缺失',
+    checks?.检索 === false && '检索未命中',
+    checks?.回答 === false && (item.report.task.exercise ? '观点支持不足' : '回答不符'),
+    checks?.引用 === false && '引用不符',
+    (p?.proofs?.some((x) => !x.landed) || p?.bindings?.some((b) => b.error)) && '落点错误',
+    ...(p?.verification?.errors || []),
+    p?.verification && item.attempt!.output!.sources.length < p.links && '缺引',
+    checks?.人工评审 === false && '人工驳回',
+  ].filter((x): x is string => !!x)
+  const progress = item.report.tracking?.find((r) => r.id === item.row.id)?.state
+  const versions = c.trial ? standardDescription(c.trial).versions : []
+  return { errors, progress, versions }
+}
+export type Scope = Partial<Record<keyof typeof filters, string>> & {
   group?: string
   search?: string
   change?: string
@@ -243,6 +401,11 @@ export type Scope = {
 export function selectReport(current: Snapshot, previous: Snapshot | undefined, scope: Scope) {
   const lines = compare(current, previous).filter((l) => {
     const c = l.item.question
+    const { errors, progress, versions } = details(l.item)
+    if (scope.edition && !versions.includes(scope.edition)) return false
+    if (scope.result && l.now?.row.status !== scope.result) return false
+    if (scope.faultType && !errors.includes(scope.faultType)) return false
+    if (scope.progress && scope.progress !== progress) return false
     if (
       scope.search &&
       !(c.id + ' ' + c.question).toLowerCase().includes(scope.search.trim().toLowerCase())
@@ -250,6 +413,8 @@ export function selectReport(current: Snapshot, previous: Snapshot | undefined, 
       return false
     if (previous && scope.change && l.change !== scope.change) return false
     switch (scope.group) {
+      case '通过':
+        return verdict(l.now) === true
       case '未通过':
         return verdict(l.now) === false
       case '有上轮':
@@ -268,11 +433,19 @@ export function selectReport(current: Snapshot, previous: Snapshot | undefined, 
         return true
     }
   })
-  const cards = (
-    current.dataset.kind === '科研'
-      ? metrics
-      : (['题目通过', '检索命中', '回答通过', '引用正确'] as const)
-  ).map((m) => aggregate(lines, m))
+  const planned = current.task.rows.length
+  const done = current.task.rows.filter((r) => ['通过', '未通过', '失败'].includes(r.status)).length
+  const failed = current.task.rows.filter((r) => r.status === '失败').length
+  const complete = current.task.state === '已完成' && done === planned
+  const progress = { planned, done, failed, complete, state: current.task.state }
+  const cards = !complete
+    ? []
+    : (current.dataset.kind === '科研' && current.dataset.rows.some((r) => r.trial)
+        ? scope.metric === '差异完整'
+          ? [...metrics, '差异完整' as const]
+          : metrics
+        : (['题目通过', '检索命中', '回答通过', '引用正确'] as const)
+      ).map((m) => aggregate(lines, m))
   const active = cards.find((c) => c.metric === scope.metric)
   const drill = active?.all.filter((x) =>
     scope.part === '命中' ? x.hit : scope.part === '未命中' ? !x.hit : true,
@@ -287,7 +460,7 @@ export function selectReport(current: Snapshot, previous: Snapshot | undefined, 
       anchor: undefined,
       hit: verdict(l.now),
     }))
-  return { cards, active, lines, visible, entries }
+  return { cards, active, lines, visible, entries, progress }
 }
 export function exportReport(current: Snapshot, previous: Snapshot | undefined, scope: Scope) {
   const v = selectReport(current, previous, scope)
@@ -296,14 +469,32 @@ export function exportReport(current: Snapshot, previous: Snapshot | undefined, 
     comparison: previous?.task.id,
     dataset: current.task.dataset,
     policy: current.task.policy,
+    reportRevision: 'EV5.1',
+    verificationRevisions: [
+      ...new Set(
+        v.lines.flatMap((l) =>
+          l.now?.attempt?.output?.paper?.verification?.revision
+            ? [l.now.attempt.output.paper.verification.revision]
+            : [],
+        ),
+      ),
+    ],
     scope,
     range: v.lines.map((l) => l.id),
-    metrics: v.cards.map(({ metric, hits, total, ratio }) => ({ metric, hits, total, ratio })),
+    progress: v.progress,
+    metrics: v.cards.map(({ metric, hits, total, ratio, definition }) => ({
+      metric,
+      hits,
+      total,
+      ratio,
+      definition,
+    })),
     objects: v.entries,
     rows: v.visible.map((l) => ({
       id: l.id,
       question: l.item.question.question,
       status: l.now?.row.status,
+      ...details(l.item),
       checks: l.now?.attempt?.checks,
       previous: previous ? l.old?.row.status : undefined,
       change: previous ? l.change : undefined,

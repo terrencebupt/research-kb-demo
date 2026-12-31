@@ -3,6 +3,7 @@ import { createSSRApp, h } from 'vue'
 import { renderToString } from 'vue/server-renderer'
 import { createMemoryHistory, createRouter, RouterView } from 'vue-router'
 import { routes } from '../../src/app/routes'
+import { evaluationGate } from '../../src/domain/evaluationAccess'
 import { agentView } from '../../src/application/agentAnswers'
 import { applyAgent, ensurePaperAgent } from '../../src/application/agents'
 import { prepareQuestion, saveQuestion } from '../../src/application/paperQuestions'
@@ -27,6 +28,7 @@ async function render(m: Meta, path: string, role: Role = 'a', legacy?: string) 
   Object.assign(session, {
     role,
     data: {
+      evaluation: evaluationGate(m, role),
       agents: agentView(m, role),
       knowledge: kbView(m.knowledge, role),
       rights: ['agent.查看', 'knowledge.查看', 'analytics.查看'],
@@ -132,13 +134,12 @@ it('同库多个可用智能体由用户选择，无授权、无绑定、库归�
   expect(await render(m, '/knowledge/assistant?library=missing')).toContain('无权')
   expect(await render(m, path + '?library=missing')).not.toContain('科研问题')
 })
-it('默认入口区分本机首页与 Pages 对话，评测深链读取演示结果且不写正式回答', async () => {
+it('本机与 Pages 默认进入平台首页，评测深链读取演示结果且不写正式回答', async () => {
   const m = setup()
-  expect(routes.find((r) => r.path === '/')?.redirect).toBe(
-    import.meta.env.MODE === 'pages' ? path : '/home',
-  )
+  expect(routes.find((r) => r.path === '/')?.redirect).toBe('/home')
   const html = await render(m, path + '?view=evaluation')
-  expect(html).toContain('科研评测中心')
+  expect(html).toContain('评测中心')
+  expect(html).toContain('科研核验')
   expect(html).toContain('69/70')
   expect(html).toContain('返回科研助手')
   expect(agentView(m, 'a').find((a) => a.id === id)!.uses).toBe(0)
@@ -186,9 +187,44 @@ it('P19 按回答标识深链回看送评，错误标识不切换到其他题目
   const send = vi.fn()
   vi.stubGlobal('fetch', send)
   const direct = await render(m, link + a.execution!.answerId)
-  expect(direct).toContain('科研评测中心')
+  expect(direct).toContain('评测中心')
+  expect(direct).toContain('科研核验')
   expect(direct).toContain('data-execution="' + a.execution!.id + '"')
   expect(await render(m, link + 'unknown')).toContain('原回答不可访问')
   expect(await render(m, link + a.execution!.answerId, 'b')).not.toContain(a.execution!.id)
   expect(send).not.toHaveBeenCalled()
+})
+
+it('P25 丁可问公开案例，投影中只留答复，不返回证据原文、评测与执行详情', async () => {
+  const m = setup()
+  const x = {
+    library: presetId,
+    question: '穿心莲提取物能显著降低肺炎发生率吗？',
+    remote: false,
+    agent: { id, version: 1, thread: 'qa', channel: '站内' as const, parent: '' },
+  }
+  const a = await prepareQuestion(m, vi.fn() as ReadTable, 'qa', x)
+  saveQuestion(m, 'qa', x, a)
+  const t = agentView(m, 'qa')
+    .find((v) => v.id === id)!
+    .turns.at(-1)!
+  expect(t.answer).toContain('0.112')
+  expect(t.answer).not.toContain('待确认')
+  expect(t.paper).toBeUndefined()
+  expect(t.sources).toEqual([])
+  expect(evaluationGate(m, 'qa')).toMatchObject({
+    preset: 'chat',
+    presetEvidence: false,
+    sources: [],
+  })
+  const html = await render(m, path, 'qa')
+  expect(html).toContain('0.112')
+  for (const text of [
+    '评测中心',
+    '评测回答',
+    '案例与错引测试',
+    a.execution!.id,
+    a.facts[0].source.quote,
+  ])
+    expect(html).not.toContain(text)
 })

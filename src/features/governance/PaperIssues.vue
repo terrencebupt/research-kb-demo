@@ -1,67 +1,71 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
-import { useRoute, useRouter } from 'vue-router'
+import { useRoute } from 'vue-router'
 import { roles, type Role } from '../../domain/model'
-import { pendingStatus, type Verdict } from '../../domain/paperConflicts'
+import type { Verdict } from '../../domain/paperConflicts'
 import type { Finding } from '../../application/paperConflicts'
 import type { LibraryView } from '../../domain/knowledge'
 import { useLibrary, documentAction } from '../knowledge/library'
 import PaperDifference from '../knowledge/PaperDifference.vue'
-const props = defineProps<{ library: LibraryView; findings: Finding[]; revision: number }>()
+import PaperQueue from './PaperQueue.vue'
+import { paperSummary } from '../../application/governance'
+import type { paperShelf } from '../../application/paperLinks'
+type Shelf = Awaited<ReturnType<typeof paperShelf>>
+const props = defineProps<{
+  library: LibraryView
+  findings: Finding[]
+  revision: number
+  archive: Shelf['archive']
+  history: Shelf['history']
+}>()
 const { base, s } = useLibrary(),
-  route = useRoute(),
-  router = useRouter()
-const state = ref(''),
-  query = ref(''),
-  category = ref(''),
-  active = ref(''),
-  note = ref(''),
+  route = useRoute()
+const note = ref(''),
   person = ref<Role>(),
   failure = ref('')
 const pair = computed(() => route.query.item && route.query.other)
-const filtered = computed(() =>
-  props.findings.filter(
-    (f) =>
-      (!pair.value ||
-        [route.query.item, route.query.other].every((id) => f.papers.some((e) => e.id === id))) &&
-      (!category.value || f.category === category.value) &&
-      (!state.value ||
-        (state.value === 'mine'
-          ? f.assignee === s.role && pendingStatus(f.status)
-          : state.value === 'pending'
-            ? pendingStatus(f.status)
-            : state.value === f.status)) &&
-      (!query.value ||
-        [f.endpoint, ...f.papers.flatMap((e) => [e.name, e.fields.title, e.fields.doi])]
-          .join(' ')
-          .toLowerCase()
-          .includes(query.value.toLowerCase())),
-  ),
-)
-const selected = computed(
-  () =>
-    filtered.value.find((f) => f.stamp === active.value) ??
-    filtered.value.find(
+const rows = computed(() =>
+  props.findings
+    .filter(
       (f) =>
-        f.papers[0].id === route.query.focus &&
+        !pair.value ||
+        [route.query.item, route.query.other].every((id) => f.papers.some((e) => e.id === id)),
+    )
+    .map((f) => paperSummary(props.library.id, props.library.name, f)),
+)
+const detail = computed(() => route.query.issue !== undefined || !!route.query.focus)
+const selected = computed(() =>
+  props.findings.find((f) =>
+    route.query.issue !== undefined
+      ? f.issueId === route.query.issue
+      : f.papers[0].id === route.query.focus &&
         f.papers[1]?.id === route.query.peer &&
         f.endpoint === route.query.endpoint &&
         f.left?.arm === route.query.arm,
-    ) ??
-    filtered.value[0],
+  ),
 )
-function choose(f: Finding) {
-  active.value = f.stamp
-  void router.replace({
-    query: {
-      ...route.query,
-      focus: f.papers[0].id,
-      peer: f.papers[1]?.id,
-      endpoint: f.endpoint,
-      arm: f.left?.arm,
-    },
-  })
-}
+const summary = computed(
+  () => selected.value && paperSummary(props.library.id, props.library.name, selected.value),
+)
+const notice = computed(() =>
+  props.findings.find(
+    (f) =>
+      f.category === '撤回声明' &&
+      f !== selected.value &&
+      f.papers.some((e) => selected.value?.papers.some((p) => p.id === e.id)),
+  ),
+)
+const associations = computed(() =>
+  props.history.filter((h) => h.ids.every((id) => selected.value?.papers.some((e) => e.id === id))),
+)
+const archived = computed(() =>
+  props.archive.filter(
+    (event) =>
+      !detail.value ||
+      (!!event.issueId && event.issueId === (selected.value?.issueId ?? route.query.issue)),
+  ),
+)
+const list = computed(() => base.value + '/health/issues?view=papers')
 watch(
   () => selected.value?.stamp,
   () => {
@@ -86,6 +90,7 @@ async function act(x: Verdict) {
     props.library,
     {
       op: 'paperReview',
+      issueId: f.issueId,
       item: f.papers[0].id,
       stamp: f.stamp,
       action: x,
@@ -102,61 +107,27 @@ async function act(x: Verdict) {
 }
 </script>
 <template>
-  <div class="fields filters">
-    <input
-      class="field"
-      type="search"
-      v-model.trim="query"
-      aria-label="搜索科研任务"
-      placeholder="文件、题名或 DOI"
-    />
-    <select class="field" aria-label="结论差异类型" v-model="category">
-      <option value="">全部差异类型</option>
-      <option v-for="c in new Set(findings.map((f) => f.category))" :key="c">{{ c }}</option>
-    </select>
-    <select class="field" aria-label="科研任务状态" v-model="state">
-      <option value="">全部状态</option>
-      <option value="pending">待处理</option>
-      <option value="mine">分派给我</option>
-      <option v-for="c in new Set(findings.map((f) => f.status))" :key="c">{{ c }}</option>
-    </select>
-    <RouterLink v-if="pair" class="text-action" :to="base + '/health/issues?view=papers'"
-      >清除版本限定</RouterLink
-    >
+  <PaperQueue v-if="!detail" :rows="rows" :pending="route.query.state === 'pending'">
+    <RouterLink v-if="pair" class="text-action" :to="list">清除版本限定</RouterLink>
     <RouterLink class="text-action push" :to="base + '/papers'">论文版本 →</RouterLink>
+  </PaperQueue>
+  <div v-else class="fields filters">
+    <RouterLink class="text-action" :to="list">← 治理记录</RouterLink>
+    <span class="caption">{{ library.name }}</span>
+    <span v-if="selected" class="caption">{{ selected.issueId }}</span>
   </div>
-  <p v-if="!filtered.length" class="hint">
-    暂无匹配的科研任务。请检查筛选条件、版本关联、有效期及访问权限。
+  <p v-if="detail && !selected" class="hint" role="alert">
+    当前问题已失效或无访问权限，请重新检查版本关系及稿件权限。
   </p>
-  <div v-else class="grid-scroll">
-    <table>
-      <thead>
-        <tr>
-          <th>差异类型</th>
-          <th>核验对象</th>
-          <th>研究终点</th>
-          <th>状态</th>
-          <th>处理人</th>
-        </tr>
-      </thead>
-      <tbody>
-        <tr v-for="f in filtered" :key="f.stamp" :class="{ chosen: selected === f }">
-          <td>
-            <button class="text-action" @click="choose(f)">{{ f.category }}</button>
-          </td>
-          <td>{{ f.papers.map((e) => e.name).join(' / ') }}</td>
-          <td>{{ f.endpoint }}</td>
-          <td>
-            <span class="pill">{{ f.status }}</span>
-          </td>
-          <td>{{ f.assignee ? roles[f.assignee] : '—' }}</td>
-        </tr>
-      </tbody>
-    </table>
-  </div>
-  <section class="box stack" v-if="selected">
-    <div class="fields">
-      <h2>证据核验</h2>
+  <section class="box stack" v-if="selected && summary">
+    <div class="fields filters">
+      <h2>{{ summary.study }} · {{ summary.title }}</h2>
+      <span class="pill">{{ selected.status }}</span>
+      <span class="caption"
+        >处理人　{{
+          summary.assignee ? roles[summary.assignee] : summary.pending ? '未分派' : '—'
+        }}</span
+      >
       <RouterLink
         class="text-action push"
         :to="{
@@ -166,8 +137,21 @@ async function act(x: Verdict) {
         >查看版本关系 →</RouterLink
       >
     </div>
+    <div class="hint" v-if="notice">
+      撤回只适用于带标记的稿件，声明与统计差异分别核验。
+      <RouterLink class="text-action" :to="list + '&issue=' + notice.issueId"
+        >核对撤回声明 →</RouterLink
+      >
+    </div>
     <PaperDifference :finding="selected" :base="base" />
+    <div v-if="selected.orphan" class="hint">
+      原处理人已失去相关稿件的编辑权限，请管理者重新分派。
+    </div>
     <template v-if="selected.actions.length">
+      <h2>复核处理</h2>
+      <p class="caption" v-if="selected.status === '待验收'">
+        请核对下方提交记录。退回时请说明需补充的依据。
+      </p>
       <textarea
         class="field"
         placeholder="填写判定依据、处理意见或退回原因"
@@ -199,21 +183,98 @@ async function act(x: Verdict) {
       </div>
       <p class="danger" role="alert" v-if="failure">{{ failure }}</p>
     </template>
-    <details v-if="selected.log.length">
-      <summary>复核记录 · {{ selected.log.length }}</summary>
-      <p class="caption" v-for="(event, i) in selected.log" :key="i">
-        {{ event.at }}　{{ roles[event.actor] }}　{{ event.action }}
-        {{ event.assignee ? roles[event.assignee] : '' }}　{{ event.note }}
-      </p>
-    </details>
+
+    <section class="timeline">
+      <h2>处理时间线</h2>
+      <div>
+        <strong>稿件关系 · {{ selected.source }}</strong
+        >　{{ summary.pair }}
+        <p v-for="(event, i) in associations" :key="i" class="caption">
+          {{ event.at.replace('T', ' ') }}　{{ event.editor }} ·
+          {{
+            event.decision === 'link'
+              ? '确认关联'
+              : event.decision === 'separate'
+                ? '解除关联'
+                : '恢复自动识别'
+          }}{{ event.current ? '' : '（旧依据）' }}
+        </p>
+      </div>
+      <div>
+        <strong>系统检测 · {{ selected.category }}</strong
+        >　{{
+          selected.category === '结果一致' ? '一致性记录，无需处理' : '依据当前有效稿件自动比对'
+        }}
+      </div>
+      <div v-for="(event, i) in [...selected.log].reverse()" :key="i">
+        <strong>{{ roles[event.actor] }} · {{ event.action }}</strong>
+        <span v-if="event.assignee && ['分派', '退回'].includes(event.action)">
+          → {{ roles[event.assignee] }}</span
+        >
+        <time>{{ event.at.replace('T', ' ') }}</time>
+        <p>{{ event.note }}</p>
+      </div>
+    </section>
   </section>
+  <details class="box" v-if="archived.length && !pair">
+    <summary>历史复核记录 · {{ archived.length }} 条（旧依据，不参与当前判定）</summary>
+    <p v-for="(event, i) in archived" :key="i">
+      {{ event.issueId }}　{{ event.endpoint }}　{{ event.category }}　{{
+        event.documents.join(' / ')
+      }}<br />
+      {{ event.at.replace('T', ' ') }}　{{ roles[event.actor] }} · {{ event.action
+      }}<span v-if="event.assignee && ['分派', '退回'].includes(event.action)">
+        → {{ roles[event.assignee] }}</span
+      >　{{ event.note }}
+    </p>
+  </details>
 </template>
 <style scoped>
 .filters {
   flex-wrap: wrap;
 }
-.gov tr.chosen td {
-  background: var(--tint);
+h2 {
+  overflow-wrap: anywhere;
+}
+.timeline {
+  border-top: 1px solid var(--line);
+  padding-top: 16px;
+  font-size: 13px;
+}
+.timeline h2 {
+  margin-bottom: 16px;
+}
+.timeline div {
+  margin-left: 6px;
+  padding: 0 0 15px 18px;
+  border-left: 1px solid var(--line);
+  position: relative;
+  line-height: 1.7;
+  overflow-wrap: anywhere;
+}
+.timeline div::before {
+  content: '';
+  position: absolute;
+  left: -5px;
+  top: 6px;
+  width: 9px;
+  height: 9px;
+  background: var(--blue);
+  border-radius: 50%;
+}
+.timeline div:last-child {
+  padding-bottom: 0;
+  border-color: transparent;
+}
+time {
+  color: var(--secondary);
+  margin-left: 12px;
+  white-space: nowrap;
+}
+details p {
+  margin-top: 12px;
+  line-height: 1.7;
+  font-size: 13px;
 }
 textarea.field {
   width: 100%;

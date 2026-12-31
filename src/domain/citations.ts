@@ -1,6 +1,6 @@
 import { presetAgentId, presetId } from './paperSources'
 import presetData from './researchPreset.json' with { type: 'json' }
-import { access } from './agents'
+import { access, type Turn } from './agents'
 import { stale } from './advanced'
 import type { Meta, Role } from './model'
 import { bound, type Source } from './agents'
@@ -35,7 +35,7 @@ export function canReadUsage(
 
 export type Citation = Pick<
   Source,
-  'library' | 'item' | 'v' | 'summary' | 'paperRevision' | 'paperApp'
+  'library' | 'item' | 'v' | 'summary' | 'paperRevision' | 'paperApp' | 'paperArchive'
 >
 
 // 聊天历史、导出与再次领取都按同一引用版本复核，历史版本需要追溯权限。
@@ -74,7 +74,9 @@ export function citationAccess(m: Meta, r: Role, s: Citation) {
   const current = published(i)
   if (
     s.paperRevision !== undefined &&
-    (!l.research || stale(l, i) || l.revision !== s.paperRevision || current?.n !== s.v)
+    (!l.research ||
+      stale(l, i) ||
+      (!s.paperArchive && (l.revision !== s.paperRevision || current?.n !== s.v)))
   )
     return
   const v =
@@ -91,13 +93,38 @@ export function canReadAnswer(m: Meta, r: Role, sources: Citation[]) {
   return sources.every((c) => sourceLevel(m, r, c) >= (c.summary ? 1 : 2))
 }
 
+// P27 already stored the delivered text and source identities. Preserve them
+// across a governance action without inventing the missing rubric or review.
+export function turnSources(t: Turn) {
+  const a = t.paper
+  if (
+    !a ||
+    a.record ||
+    a.library === presetId ||
+    !t.answerId ||
+    a.execution?.answerId !== t.answerId ||
+    !t.sources.length ||
+    t.sources.length !== a.facts.length ||
+    !t.sources.every((s, i) => {
+      const x = a.facts[i].source
+      return (
+        s.library === a.library &&
+        s.paperApp &&
+        s.paperRevision === a.revision &&
+        /^[a-f0-9]{64}$/.test(s.fingerprint ?? '') &&
+        s.fingerprint === x.fingerprint &&
+        s.item === x.item &&
+        s.v === x.v &&
+        s.path === x.path &&
+        s.anchorStart !== undefined
+      )
+    })
+  )
+    return t.sources
+  return t.sources.map((x) => ({ ...x, paperArchive: true }))
+}
 // The same source checks gate the transcript, execution, usage report and re-downloads.
-export function canViewTurn(
-  m: Meta,
-  r: Role,
-  t: import('./agents').Turn,
-  app?: import('./agents').Agent,
-) {
+export function canViewTurn(m: Meta, r: Role, t: Turn, app?: import('./agents').Agent) {
   if (app && !access(app, r)) return false
   const usable = (meta: Meta, who: Role, id: string) => {
     const l = meta.knowledge.libraries.find((x) => x.id === id)
@@ -112,20 +139,51 @@ export function canViewTurn(
     t.paper.revision === presetData.revision &&
     live?.rag &&
     bound(live).includes(presetId)
+  const originals = turnSources(t)
+  const citations: Citation[] = [...originals]
+  if (t.paper?.record || (t.paper && originals !== t.sources)) {
+    const a = t.paper
+    // A suppressed comparison may still depend on both papers. Recheck both
+    // readers, including the owner of the currently bound application.
+    if (
+      a.facts.length !== t.sources.length ||
+      a.facts.some(
+        (f) =>
+          !t.sources.some(
+            (x) =>
+              x.library === a.library &&
+              x.item === f.source.item &&
+              x.v === f.source.v &&
+              x.paperApp === app?.id,
+          ),
+      )
+    )
+      return false
+    for (const g of a.decision?.guards ?? [])
+      citations.push({
+        ...g,
+        library: a.library,
+        paperArchive: true,
+        paperRevision: a.revision,
+        paperApp: app?.id,
+      })
+  }
   const changed =
     t.paper &&
     app &&
     (!live?.rag ||
       !bound(live).includes(t.paper.library) ||
       !usable(m, app.owner, t.paper.library) ||
-      !canReadAnswer(m, app.owner, t.sources))
+      !canReadAnswer(m, app.owner, citations))
   const hidden =
     (!preset && !!changed) ||
-    !canReadAnswer(m, r, t.sources) ||
+    !canReadAnswer(m, r, citations) ||
     !!(
       !preset &&
       t.paper &&
-      (!lib?.research || lib.revision !== t.paper.revision || !usable(m, r, lib.id))
+      (!lib?.research ||
+        (!t.paper.record && originals === t.sources && lib.revision !== t.paper.revision) ||
+        !usable(m, r, lib.id))
     )
 
   return !hidden
