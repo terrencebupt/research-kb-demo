@@ -14,6 +14,7 @@ test('P25 完整首页、原回答送评、跨页返回与对象失效', async (
   await page.goto('/')
   await selected(page, '/home')
   await expect(page.locator('.rail nav a')).toHaveCount(12)
+  await expect(page.getByText(/已发布 6 .*6 份/).first()).toBeVisible({ timeout: 25000 })
   await link(page, '前往问答').click()
   await selected(page, '/agent')
   await button(page, '穿心莲提取物能显著降低肺炎发生率吗？').click()

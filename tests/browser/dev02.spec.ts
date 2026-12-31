@@ -15,6 +15,12 @@ const useHost = process.env.AIS_HOST_NODE === '1'
 const launch = () =>
   spawn(useHost ? process.execPath : join(dir, 'runtime/node'), ['scripts/serve.mjs'], {
     cwd: dir,
+    env: useHost
+      ? {
+          ...process.env,
+          AIS_PAPER_DIR: resolve(process.env.AIS_PAPER_DIR || 'artifacts/integration'),
+        }
+      : process.env,
     stdio: ['ignore', 'pipe', 'pipe'],
   })
 async function start() {
@@ -41,7 +47,13 @@ base.beforeAll(async () => {
   dir = await mkdtemp(join(tmpdir(), 'ais-dev02-'))
   if (useHost) {
     await cp('dist', join(dir, 'dist'), { recursive: true })
-    await cp('scripts/serve.mjs', join(dir, 'scripts/serve.mjs'))
+    for (const f of [
+      'scripts/serve.mjs',
+      'scripts/paper-originals.mjs',
+      'src/domain/researchPreset.json',
+    ]) {
+      await cp(f, join(dir, f))
+    }
   } else {
     const pack = (await readFile('release/latest.txt', 'utf8')).trim()
     await cp(pack, dir, { recursive: true })

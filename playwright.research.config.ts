@@ -4,7 +4,7 @@ const port = Number(process.env.AIS_RESEARCH_TEST_PORT || 4479)
 const baseURL = 'http://127.0.0.1:' + port
 export default defineConfig({
   testDir: 'tests/research-ui',
-  workers: 1,
+  workers: process.env.GITHUB_ACTIONS ? 2 : 1,
   timeout: 30000,
   use: { ...base.use, baseURL, actionTimeout: 8000 },
   webServer: {
