@@ -73,7 +73,7 @@ for (const width of [1440, 390]) {
     await p.getByText('对照原答', { exact: true }).click()
     await expect(p.getByText(/改造前 · P32 首段/)).toBeVisible()
     await button(p, '复制回答').click()
-    await expect(p.getByText('已复制', { exact: true })).toBeVisible()
+    await expect(p.locator('.feedback[role=status]')).toContainText('已复制')
     const copy = await p.evaluate(() => navigator.clipboard.readText())
     expect(
       copy.replace(/\s/g, '').startsWith((await first.innerText()).replace(/\s/g, '')),

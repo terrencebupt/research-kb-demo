@@ -75,10 +75,23 @@ async function revoke(p: Page, id: string) {
   const chat = other.url()
   const [pdf] = await report(other, id)
   const detail = other.url()
+  // Keep the original report open while access changes in the owner's tab.
+  const live = await p.context().newPage()
+  await live.addInitScript(() => sessionStorage.setItem('ais.role', 'editor'))
+  await live.goto(detail)
+  await expect(live.locator('.snapshot')).toContainText('0.112')
+  await expect(live.getByRole('button', { name: '复制链接', exact: true })).toBeVisible()
   await other.goto(pdf)
   await expect(other.locator('canvas').first()).toBeVisible()
   await save('1')
   await expect(other.getByText('资料暂不可访问')).toBeVisible()
+  await expect(live.locator('main')).toContainText(
+    /不可访问|不可用|无法访问|无权|失效|未授权|不存在|暂不可|没有权限|权限不足/,
+  )
+  await expect(live.locator('body')).not.toContainText(/0[.]112|0[.]039|独立核验 B01|穿心莲组肺炎/)
+  await expect(live.locator('.snapshot,.metrics,.execution')).toHaveCount(0)
+  await expect(live.getByRole('button', { name: /复制|导出|下载/ })).toHaveCount(0)
+  await live.close()
   for (const url of [pdf, chat, detail]) {
     await other.goto(url)
     await expect(other.locator('main')).toBeVisible()

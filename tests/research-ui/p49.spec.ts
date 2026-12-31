@@ -109,6 +109,7 @@ test('P49 报告筛选后复制、下载不带检索词，刷新原题不重跑'
   await expect(label).toHaveText(/执行 [\da-f]{8}/)
   const original = await label.innerText()
   await click('复制链接')
+  await expect(dialog.getByText('已复制，需在有权限的原浏览器中打开')).toBeVisible()
   const url = new URL(await page.evaluate(() => navigator.clipboard.readText()))
   expect(url.origin).toBe(new URL(page.url()).origin)
   expect(url.searchParams.has('search')).toBe(false)
@@ -117,6 +118,22 @@ test('P49 报告筛选后复制、下载不带检索词，刷新原题不重跑'
   await page.reload()
   await expect(label).toHaveText(original)
   await click('执行轨迹 Trace')
-  await expect(dialog.getByRole('button', { name: /^N07 证据筛选/ })).toBeVisible()
+  await expect(dialog.getByRole('button', { name: /^N07\s*证据筛选/ })).toBeVisible()
   expect(model).toBe(0)
+
+  // This logout is scoped to the fresh Playwright context and its second tab.
+  const control = await context.newPage()
+  await control.goto('/home')
+  await control.getByRole('button', { name: '用户菜单', exact: true }).click()
+  await control.getByRole('menuitem', { name: '退出登录' }).click()
+  await control.getByRole('button', { name: '退出', exact: true }).click()
+  for (const tab of [control, page]) {
+    await expect(tab.getByText('当前会话已退出', { exact: true })).toBeVisible()
+    await expect(tab.locator('.snapshot,.execution,.metrics')).toHaveCount(0)
+    await expect(tab.locator('body')).not.toContainText(/0[.]112|0[.]039|穿心莲组肺炎/)
+    await expect(tab.getByRole('button', { name: /复制|导出|下载/ })).toHaveCount(0)
+  }
+  await page.reload()
+  await expect(page.getByText('当前会话已退出', { exact: true })).toBeVisible()
+  await expect(dialog).toHaveCount(0)
 })

@@ -65,6 +65,10 @@ test('P31 反馈明细定位上轮与治理，登记去重，实库与执行记�
   await click('提交反馈')
   await expect(page.getByRole('link', { name: '跟踪问题' })).toBeVisible()
   await follow('反馈明细')
+  const scope = page.getByLabel('记录范围')
+  await expect(scope).toHaveValue('业务记录')
+  await expect(page.getByRole('row').filter({ hasText: questions[1] })).toHaveCount(0)
+  await scope.selectOption({ label: '演示记录' })
   await expect(page.getByRole('row').filter({ hasText: questions[1] })).toContainText(
     '核对预印本第 12 页',
   )

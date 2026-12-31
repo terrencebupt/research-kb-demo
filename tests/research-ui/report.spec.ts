@@ -42,7 +42,8 @@ test('P21 遍历 70 题，按保存批次逐项验证问题、上轮、屏蔽、
       out = row.attempts[0].output!
     await expect(panel.locator('.question')).toHaveText(c.question)
     await expect(panel.locator('.full-answer')).toHaveText(out.text)
-    await expect(panel.locator('header strong')).toHaveText(row.status)
+    const judgment = panel.locator('.identity > span').filter({ hasText: /^判定/ })
+    await expect(judgment).toHaveText('判定 · ' + row.status)
     await expect(panel.locator('.execution')).toHaveAttribute('data-execution', out.trace.id)
     await expect(panel.locator('.execution li')).toHaveCount(out.trace.nodes.length)
     await expect(panel.locator('.required')).toHaveCount(c.trial!.required.length)

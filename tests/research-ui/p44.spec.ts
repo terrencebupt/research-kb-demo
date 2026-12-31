@@ -20,9 +20,17 @@ for (const width of [1440, 390])
     await expect(log.locator('.verdict')).toContainText('样本原判 · 未通过')
     await expect(log.locator('.metrics > div')).toHaveCount(5)
     await expect(log.getByText(/E4 未列入.*P12.1/)).toBeVisible()
-    await log.getByText(/N12.*引用绑定/).click()
+    await log
+      .locator('summary > strong')
+      .filter({ hasText: /N12.*引用绑定/ })
+      .click()
     await expect(log.locator('article').filter({ hasText: 'E4' })).toContainText('第 21 页')
-    await log.getByText(/N13.*评分与复核/).click()
-    await expect(log.getByText(/观点 E4.*未通过/)).toBeVisible()
+    await log
+      .locator('summary > strong')
+      .filter({ hasText: /N13.*评分与复核/ })
+      .click()
+    await expect(
+      log.locator('.assertion summary').filter({ hasText: /观点 E4.*未通过/ }),
+    ).toBeVisible()
     expect(await log.evaluate((e) => e.scrollWidth - e.clientWidth)).toBeLessThanOrEqual(2)
   })
