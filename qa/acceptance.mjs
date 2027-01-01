@@ -82,7 +82,7 @@ async function checkUpgrade(browser) {
   await p.goto(root)
   await ready(p)
   expect(await state(p)).toEqual(restored)
-  console.log('PASS upgrade, P23 rollback with ordinary write, and second upgrade')
+  console.log('PASS upgrade, previous release rollback with ordinary write, and second upgrade')
   await p.close()
 }
 async function tour(browser, release, live, width) {
@@ -161,6 +161,19 @@ async function tour(browser, release, live, width) {
   await expect(page.locator('.snapshot')).toHaveAttribute('data-case', 'B01')
   await fit()
   await page.screenshot({ path: 'artifacts/online/report-' + width + '.png' })
+  // Follow the public walkthrough from the reloaded B01 detail into the isolated lab.
+  await button('关闭详情').click()
+  await button('诊断对照 · 8 题').click()
+  await button('跨题分析 · 8 题').click()
+  const cohort = page.locator('.cohort')
+  await expect(cohort.getByRole('button', { name: /^原始召回/ })).toContainText('6 / 7')
+  await button('N07 证据筛选 · 1 题').click()
+  await cohort.locator('.records button').filter({ hasText: 'T02' }).click()
+  await expect(page.locator('dialog .inspect .spread strong')).toContainText('N07')
+  await fit()
+  await page.screenshot({ path: 'artifacts/online/diagnosis-' + width + '.png' })
+  await button('关闭详情').click()
+  console.log('PASS', width, 'B01 report to eight-case diagnosis, T02 at N07')
   await page.goto(root + '#/knowledge/assistant?view=evaluation')
   await expect(page).toHaveURL(/#\/operation\/evaluations/)
   await expect(page.getByText('69/70', { exact: true })).toBeVisible()
