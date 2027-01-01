@@ -1,1 +1,0 @@
-import{l as i}from"./index-D48c7qfo.js";function t(r){const e=r.review;return e?e.reviewers.map((s,o)=>e.records[o]?.replace("T"," ")??`节点 ${o+1} · ${i[s]} · ${r.admission==="已驳回"?"已终止":"未处理"}`):[]}export{t as r};
